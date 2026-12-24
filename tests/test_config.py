@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
+from typing import TYPE_CHECKING
 from unittest import mock
 
 import pytest
 from pydantic import ValidationError
 
 from arc.config import DEFAULT_UNIVERSE, ArcEnv, ArcSettings, get_settings
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 # ---------------------------------------------------------------------------
 # Defaults
@@ -139,12 +142,16 @@ class TestValidation:
 class TestLiveEnvEnforcement:
     """ARC_ENV=live requires ~/.arc/live.env to exist."""
 
-    def test_live_without_env_file_raises(self) -> None:
-        """When live.env is absent, setting env=live must raise."""
-        # Ensure the file doesn't exist (it shouldn't in Phase 1)
-        live_path = Path.home() / ".arc" / "live.env"
-        assert not live_path.is_file(), "~/.arc/live.env must NOT exist in Phase 1"
-        with pytest.raises(ValidationError, match="live.env"):
+    def test_live_without_env_file_raises(self, tmp_path: Path) -> None:
+        """When live.env is absent, setting env=live must raise.
+
+        D142: the owner creates the real ``~/.arc/live.env`` for the Robinhood pin
+        (E29.0), so the absent file is a temp path, not the real one.
+        """
+        with (
+            mock.patch("arc.config._LIVE_ENV_PATH", tmp_path / "live.env"),
+            pytest.raises(ValidationError, match="live.env"),
+        ):
             get_settings(env="live")
 
     def test_live_with_env_file_succeeds(self, tmp_path: Path) -> None:

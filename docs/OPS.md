@@ -184,10 +184,15 @@ experiment arm's `keys_env`). The registry key is
   and exit 2.
 - `ARC_BROKER_VENUE` (`alpaca` | `robinhood`) and `ARC_BROKER_TRANSPORT`
   (`rest` | `mcp`) are NEVER_TUNABLE: process topology, changed only by env var + PR.
-- `ARC_ENV=live` still requires `~/.arc/live.env` to exist; nothing reads it, and
+- `ARC_ENV=live` still requires `~/.arc/live.env` to exist; besides that check only
+  `arc/broker/robinhood/` reads it (the `ARC_ROBINHOOD_ACCOUNT` pin, D142), and
   `alpaca/live` is a stub.
-- **Robinhood (D1):** the adapter is a separate future initiative, not a D56 card.
-  Constraints on record: no paper mode, single-leg only, localhost-only OAuth.
+- **Robinhood (D1 → D142):** the E29 chain builds the adapter. E29.1 adds the
+  read-only MCP client (`arc robinhood login|status|tools`, see the E29.1 section at
+  the end of this file); the registry still maps `robinhood/live/*` to the stub
+  until E29.4.
+  D1's constraints (re-checked in D142): no paper mode; OAuth is now DCR + PKCE, not
+  localhost-only; multi-leg is unverified until E29.2, so "single-leg only" stands.
   `arc.execution.submit()` refuses any proposal with more than one leg on an
   adapter with `supports_mleg = False` (`RefusalCode.VENUE_SINGLE_LEG_ONLY`), so a
   future Robinhood adapter can never receive a spread. The arc-gate hook blocks
@@ -3796,3 +3801,42 @@ Install: `uv sync --extra ml --extra ml-dl`. Same etiquette as M2 (no
 `data/backtest/queue.json`, `nice -n 10`, ≤ 6 workers). CPU runs are byte-deterministic
 (tested); MPS runs (`ft`, `temporal`, `surface` default to `auto`) are not, so the report
 gives the seed spread instead.
+
+
+## E29.1 Robinhood MCP client: login, status, tools (D142)
+
+`arc/broker/robinhood/` talks to Robinhood's Agentic MCP
+(`https://agent.robinhood.com/mcp/trading`) as JSON-RPC over streamable HTTP, from
+deterministic code only. The MCP is never registered in a Hermes or Claude profile;
+`hermes/hooks/arc-gate` keeps blocking every `*robinhood*` tool (E13.11).
+
+- **Allow-list (v1, read + simulate):** `get_accounts`, `get_portfolio`,
+  `get_equity_positions|orders|quotes|historicals`, `get_option_chains|instruments|
+  quotes|historicals|positions|orders`, `get_trade_approvals`,
+  `get_trade_approval_setting`, `review_option_order` (limit only, 1–4 legs). Any other
+  name raises before a token is fetched. `place_option_order` does not exist in the
+  client; E29.4 adds it behind `LIVE_ORDERS_NOT_BEFORE = 2027-01-04` (code constant)
+  and `live.orders_enabled`. Exercise, equity/crypto orders, approval declines and
+  watchlist/alert/scan writes are never allowed.
+- **Account pin:** `ARC_ROBINHOOD_ACCOUNT=<number>` in `~/.arc/live.env` (owner writes
+  it; mode 0600). Injected into every call that takes `account_number`; a different
+  caller-supplied number raises. Shown only as `••••1234`. From `get_accounts` only
+  the pinned, `agentic_allowed` row is kept.
+- **Tokens:** `~/.arc/robinhood/` (0700): `tokens.json`, `state.json` (0600, atomic
+  writes), `refresh.lock`. Refresh tokens are single-use, so refresh is single-flight
+  across processes (`flock`). A rejected refresh (4xx) sets `state.json` `auth:
+  expired` and every call refuses until the next login; network/5xx failures leave the
+  pair untouched. Tokens are never logged or printed.
+- **Schema drift:** sha256 of the allow-listed tools' `inputSchema`, pinned in
+  `arc/broker/robinhood/schema_lock.json` (from the hand-built
+  `tests/fixtures/robinhood/tools_list.json` until E29.2 re-pins it from the live
+  server).
+
+Commands:
+
+      .venv/bin/arc robinhood login [--no-browser]   # owner, once: browser sign-in
+      .venv/bin/arc robinhood status [--offline] [--json]
+          # token age/expiry, pin last-4, agentic_allowed, type, option level,
+          # approvals on/off, schema hash vs lock; exit 0 only when all is well
+      .venv/bin/arc robinhood tools [--snapshot <path>] [--write-lock]
+          # server tools vs the allow-list; E29.2 snapshots the live tools/list

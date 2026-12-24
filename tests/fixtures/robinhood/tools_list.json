@@ -1,0 +1,2471 @@
+{
+ "_source": "Hand-built for E29.1 (not a live capture): input schemas from a third-party capture of the server's tools/list (kevin1chun/robinhood-for-agents docs/official-mcp-tools.json, 2026-10-12; descriptions stripped) plus the trade-approval tools from Robinhood's public 'Trading with your agent' table. E29.2 replaces this file with the real snapshot (arc robinhood tools --snapshot).",
+ "tools": [
+  {
+   "description": "Add option contracts to the user's options watchlist. Works for both equity options (AAPL, NVDA) and index options (SPX, NDX, RUT). Source option_ids from get_option_instruments. Confirm with the user before calling \u2014 this is a real write.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "option_ids": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     },
+     "position_type": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "option_ids"
+    ],
+    "type": "object"
+   },
+   "name": "add_option_to_watchlist"
+  },
+  {
+   "description": "Add items to a watchlist. Exactly one of symbols (stocks/ETFs), currency_pair_ids (crypto), or index_ids (market indexes like SPX, NDX) is required \u2014 mutually exclusive. For options use add_option_to_watchlist (separate dedicated watchlist\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "currency_pair_ids": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     },
+     "index_ids": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     },
+     "list_id": {
+      "type": "string"
+     },
+     "symbols": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     }
+    },
+    "required": [
+     "list_id"
+    ],
+    "type": "object"
+   },
+   "name": "add_to_watchlist"
+  },
+  {
+   "description": "Cancel an open crypto order by order_id. Always confirm with the user before calling. Resolve order_id via get_crypto_orders if the user refers to it by description; pass the same rhs_account_number that owns the order. Cancellation may be\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "order_id": {
+      "type": "string"
+     },
+     "rhs_account_number": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "rhs_account_number",
+     "order_id"
+    ],
+    "type": "object"
+   },
+   "name": "cancel_crypto_order"
+  },
+  {
+   "description": "Cancel an open equity order by order_id. Always confirm with the user before calling. Resolve order_id via get_equity_orders if the user refers to it by symbol or description; pass the same account_number. Requires an agentic_allowed=true \u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "account_number": {
+      "type": "string"
+     },
+     "order_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "account_number",
+     "order_id"
+    ],
+    "type": "object"
+   },
+   "name": "cancel_equity_order"
+  },
+  {
+   "description": "Cancel all queued exercise requests for an option position. Pass the same account_number and option_id used for exercise_option. Internally looks up all queued exercise events for that option and cancels each one. Typically there is one; m\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "account_number": {
+      "type": "string"
+     },
+     "option_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "account_number",
+     "option_id"
+    ],
+    "type": "object"
+   },
+   "name": "cancel_option_exercise"
+  },
+  {
+   "description": "Cancel an open option order by account_number + order_id. Always confirm with the user before calling. Resolve order_id via get_option_orders if the user refers to it by description; pass the same account_number you used there. Requires an\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "account_number": {
+      "type": "string"
+     },
+     "order_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "account_number",
+     "order_id"
+    ],
+    "type": "object"
+   },
+   "name": "cancel_option_order"
+  },
+  {
+   "description": "Create a price or indicator alert on an equity or crypto symbol. Confirm the symbol and condition with the user before calling \u2014 this is a real write; when it fires the user gets their usual Robinhood notification.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "asset_class": {
+      "type": "string"
+     },
+     "condition_type": {
+      "type": "string"
+     },
+     "indicator": {
+      "additionalProperties": false,
+      "properties": {
+       "fast_period": {
+        "maximum": 2147483647,
+        "minimum": -2147483648,
+        "type": "integer"
+       },
+       "interval_secs": {
+        "maximum": 2147483647,
+        "minimum": -2147483648,
+        "type": "integer"
+       },
+       "ma_type": {
+        "type": "string"
+       },
+       "period": {
+        "maximum": 2147483647,
+        "minimum": -2147483648,
+        "type": "integer"
+       },
+       "signal_period": {
+        "maximum": 2147483647,
+        "minimum": -2147483648,
+        "type": "integer"
+       },
+       "slow_period": {
+        "maximum": 2147483647,
+        "minimum": -2147483648,
+        "type": "integer"
+       },
+       "std_dev": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "interval_secs"
+      ],
+      "type": [
+       "null",
+       "object"
+      ]
+     },
+     "symbol": {
+      "type": "string"
+     },
+     "threshold": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "symbol",
+     "condition_type"
+    ],
+    "type": "object"
+   },
+   "name": "create_alert"
+  },
+  {
+   "description": "Create a new saved scanner (screener) on the user's account \u2014 or, with scan_id, update an existing one by appending a new configuration version. Filters can be enum-based (from get_scanner_filter_specs) or expression-based (a raw market-da\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "columns": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "display_name": {
+         "type": "string"
+        },
+        "expression": {
+         "type": "string"
+        },
+        "order": {
+         "maximum": 2147483647,
+         "minimum": -2147483648,
+         "type": [
+          "null",
+          "integer"
+         ]
+        },
+        "visible": {
+         "type": [
+          "null",
+          "boolean"
+         ]
+        }
+       },
+       "required": [
+        "display_name"
+       ],
+       "type": "object"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     },
+     "filters": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "display_title": {
+         "type": "string"
+        },
+        "expression": {
+         "type": "string"
+        },
+        "filter_type": {
+         "type": "string"
+        },
+        "interval": {
+         "type": "string"
+        },
+        "length": {
+         "maximum": 2147483647,
+         "minimum": -2147483648,
+         "type": "integer"
+        },
+        "plot": {
+         "type": "string"
+        },
+        "predicate": {
+         "type": "string"
+        },
+        "values": {
+         "items": {
+          "type": "string"
+         },
+         "type": [
+          "null",
+          "array"
+         ]
+        }
+       },
+       "required": [
+        "predicate",
+        "values"
+       ],
+       "type": "object"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     },
+     "preset": {
+      "type": "string"
+     },
+     "scan_id": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "name": "create_scan"
+  },
+  {
+   "description": "Create a new custom watchlist for the user \u2014 a real write. When the user has already specified the name, call this directly; ask for a name first only when they have not. Do not use this to follow a Robinhood-curated list (use follow_watch\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "display_description": {
+      "type": "string"
+     },
+     "display_name": {
+      "type": "string"
+     },
+     "icon_emoji": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "display_name"
+    ],
+    "type": "object"
+   },
+   "name": "create_watchlist"
+  },
+  {
+   "description": "Decline a pending trade approval request",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "account_number": {
+      "type": "string"
+     },
+     "approval_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "account_number",
+     "approval_id"
+    ],
+    "type": "object"
+   },
+   "name": "decline_trade_approval"
+  },
+  {
+   "description": "Permanently delete a price or indicator alert, with a server-enforced confirmation step: a call without confirm deletes nothing and returns a preview of exactly what would be deleted; show that preview to the user, and only after they appr\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "alert_id": {
+      "type": "string"
+     },
+     "confirm": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "alert_id"
+    ],
+    "type": "object"
+   },
+   "name": "delete_alert"
+  },
+  {
+   "description": "Exercise a long options position \u2014 a call exercises the right to buy the underlying shares at the strike price; a put exercises the right to sell. Exercise is irrevocable once state moves past queued.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "account_number": {
+      "type": "string"
+     },
+     "allow_shorts": {
+      "type": "boolean"
+     },
+     "option_id": {
+      "type": "string"
+     },
+     "quantity": {
+      "type": "integer"
+     },
+     "reason": {
+      "type": "string"
+     },
+     "ref_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "account_number",
+     "option_id",
+     "quantity"
+    ],
+    "type": "object"
+   },
+   "name": "exercise_option"
+  },
+  {
+   "description": "Follow a Robinhood-curated list so it appears in the user's watchlists. Confirm with the user before calling. Use only for curated lists; the user already owns their custom lists.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "list_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "list_id"
+    ],
+    "type": "object"
+   },
+   "name": "follow_watchlist"
+  },
+  {
+   "description": "List the user's brokerage accounts. Each account includes an agentic_allowed field indicating whether it's tradable by you \u2014 accounts where it's false are read-only to you. Use this to look up account_number values needed by other tools. E\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "type": "object"
+   },
+   "name": "get_accounts"
+  },
+  {
+   "description": "Read the log of fired alerts \u2014 what fired, when, and at what price or indicator value \u2014 with read/unread state. Poll this to learn whether any alert has fired; alert events are not pushed to the agent.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "asset_class": {
+      "type": "string"
+     },
+     "cursor": {
+      "type": "string"
+     },
+     "limit": {
+      "maximum": 2147483647,
+      "minimum": -2147483648,
+      "type": "integer"
+     },
+     "since": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "name": "get_alert_log"
+  },
+  {
+   "description": "List the price/indicator alerts the user currently has configured (equities and crypto only), optionally filtered to one symbol. Use to look up alert_id values for update_alert/delete_alert, or to check what's currently being watched.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "asset_class": {
+      "type": "string"
+     },
+     "cursor": {
+      "type": "string"
+     },
+     "symbol": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "name": "get_alerts"
+  },
+  {
+   "description": "Get the link a user opens to sign the crypto agreement and open a crypto account. Call when the user wants to trade crypto but has no crypto account.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "type": "object"
+   },
+   "name": "get_crypto_account_onboarding_info"
+  },
+  {
+   "description": "List crypto order history for an account \u2014 newest first. Open and closed orders, including fills, cancellations, and rejections. Pass order_id to retrieve a single order by UUID.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "created_at_gte": {
+      "type": "string"
+     },
+     "cursor": {
+      "type": "string"
+     },
+     "order_id": {
+      "type": "string"
+     },
+     "rhs_account_number": {
+      "type": "string"
+     },
+     "side": {
+      "type": "string"
+     },
+     "state": {
+      "type": "string"
+     },
+     "state_group": {
+      "type": "string"
+     },
+     "symbol": {
+      "type": "string"
+     },
+     "updated_at_gte": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "rhs_account_number"
+    ],
+    "type": "object"
+   },
+   "name": "get_crypto_orders"
+  },
+  {
+   "description": "List open crypto positions for a specific brokerage account. Returns asset, quantity, transferable amount, and cost-basis breakdown.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "cursor": {
+      "type": "string"
+     },
+     "rhs_account_number": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "rhs_account_number"
+    ],
+    "type": "object"
+   },
+   "name": "get_crypto_positions"
+  },
+  {
+   "description": "Get real-time bid/ask/mark prices plus the previous close for one or more crypto pair symbols (e.g. BTC-USD).",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "rhs_account_number": {
+      "type": "string"
+     },
+     "symbols": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     },
+     "timezone": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "symbols"
+    ],
+    "type": "object"
+   },
+   "name": "get_crypto_quotes"
+  },
+  {
+   "description": "List Robinhood-supported crypto currency pairs (e.g. BTC-USD, ETH-USD), including any with an active trading halt. Catalog-only coins that Robinhood does not offer are excluded. Use this to discover symbols and per-pair order constraints b\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "cursor": {
+      "type": "string"
+     },
+     "limit": {
+      "type": "integer"
+     }
+    },
+    "type": "object"
+   },
+   "name": "get_currency_pairs"
+  },
+  {
+   "description": "List earnings reports scheduled across the market over a date window (up to 31 days), optionally limited to high-market-cap names. Returns one entry per report event \u2014 estimated/actual EPS, report date and timing (am/pm), and company-verif\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "days": {
+      "type": "integer"
+     },
+     "filter": {
+      "type": "string"
+     },
+     "start_date": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "name": "get_earnings_calendar"
+  },
+  {
+   "description": "Get recent and upcoming earnings for ONE equity symbol \u2014 estimated/actual EPS, report date and timing (am/pm), and company-verification status. Returns the trailing up to 8 quarters. Use this for earnings-timing questions (\"does AAPL repor\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "symbol": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "symbol"
+    ],
+    "type": "object"
+   },
+   "name": "get_earnings_results"
+  },
+  {
+   "description": "Get analyst price targets (high, low, average) and the Buy/Hold/Sell ratings breakdown for one or more equity symbols. Use for consensus/sentiment checks and comparing the current price to the analyst target range. Read-only.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "symbols": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     }
+    },
+    "required": [
+     "symbols"
+    ],
+    "type": "object"
+   },
+   "name": "get_equity_analyst_ratings"
+  },
+  {
+   "description": "Get today's fundamentals for one or more stock symbols \u2014 valuation ratios (PE, P/B), capitalization (market cap, shares outstanding, float), today's session OHLCV, trailing volume averages, 52-week range, dividend schedule, and company pro\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "bounds": {
+      "type": "string"
+     },
+     "symbols": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     }
+    },
+    "required": [
+     "symbols"
+    ],
+    "type": "object"
+   },
+   "name": "get_equity_fundamentals"
+  },
+  {
+   "description": "Get OHLCV bars for one or more equity symbols across an explicit time range. Use this for charting, \"recent activity\" questions, and backtesting. The server auto-selects an interval when one is not provided. If the bar's interpolated field\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "adjustment_type": {
+      "type": "string"
+     },
+     "bounds": {
+      "type": "string"
+     },
+     "end_time": {
+      "type": "string"
+     },
+     "interval": {
+      "type": "string"
+     },
+     "start_time": {
+      "type": "string"
+     },
+     "symbols": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     }
+    },
+    "required": [
+     "symbols",
+     "start_time"
+    ],
+    "type": "object"
+   },
+   "name": "get_equity_historicals"
+  },
+  {
+   "description": "Fetch equity orders for an account \u2014 list mode (newest first; open and closed, including fills, cancellations, rejections) or single-order mode by passing order_id. When the user asks broadly for \"orders\" or \"my orders\" without naming an a\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "account_number": {
+      "type": "string"
+     },
+     "agent_initiated": {
+      "type": [
+       "null",
+       "boolean"
+      ]
+     },
+     "created_at_gte": {
+      "type": "string"
+     },
+     "cursor": {
+      "type": "string"
+     },
+     "order_id": {
+      "type": "string"
+     },
+     "placed_agent": {
+      "type": "string"
+     },
+     "state": {
+      "type": "string"
+     },
+     "symbol": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "account_number"
+    ],
+    "type": "object"
+   },
+   "name": "get_equity_orders"
+  },
+  {
+   "description": "List open equity positions for a specific brokerage account. Returns symbol, quantity, average cost, and per-position hold breakdowns.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "account_number": {
+      "type": "string"
+     },
+     "cursor": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "account_number"
+    ],
+    "type": "object"
+   },
+   "name": "get_equity_positions"
+  },
+  {
+   "description": "Get a real-time bid/ask order book (Level 2) snapshot for one or more equity symbols (max 4), showing the ladder of price levels and resting share size on each side. Use to read supply/demand depth before entering or exiting a position.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "symbols": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     }
+    },
+    "required": [
+     "symbols"
+    ],
+    "type": "object"
+   },
+   "name": "get_equity_price_book"
+  },
+  {
+   "description": "Get real-time stock quotes and the official last-completed-session close for one or more symbols.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "symbols": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     }
+    },
+    "required": [
+     "symbols"
+    ],
+    "type": "object"
+   },
+   "name": "get_equity_quotes"
+  },
+  {
+   "description": "List the open tax lots for one equity holding in an account \u2014 each lot is a separate acquisition with its own quantity, cost basis, acquisition date, and long/short-term status. Requires a symbol (tax lots are tracked per instrument). Use \u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "account_number": {
+      "type": "string"
+     },
+     "cursor": {
+      "type": "string"
+     },
+     "symbol": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "account_number",
+     "symbol"
+    ],
+    "type": "object"
+   },
+   "name": "get_equity_tax_lots"
+  },
+  {
+   "description": "Compute a technical indicator (RSI, MACD, Bollinger Bands, moving averages, ATR, VWAP, and more) over the OHLCV bars of up to 10 equity symbols across a time range. For the raw OHLCV bars themselves, use get_equity_historicals.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "adjustment_type": {
+      "type": "string"
+     },
+     "bounds": {
+      "type": "string"
+     },
+     "end_time": {
+      "type": "string"
+     },
+     "fast_period": {
+      "type": [
+       "null",
+       "integer"
+      ]
+     },
+     "interval": {
+      "type": "string"
+     },
+     "method": {
+      "type": "string"
+     },
+     "multiplier": {
+      "type": [
+       "null",
+       "number"
+      ]
+     },
+     "num_std": {
+      "type": [
+       "null",
+       "number"
+      ]
+     },
+     "output": {
+      "type": "string"
+     },
+     "period": {
+      "type": [
+       "null",
+       "integer"
+      ]
+     },
+     "signal_period": {
+      "type": [
+       "null",
+       "integer"
+      ]
+     },
+     "slow_period": {
+      "type": [
+       "null",
+       "integer"
+      ]
+     },
+     "start_time": {
+      "type": "string"
+     },
+     "symbol": {
+      "type": "string"
+     },
+     "symbols": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     },
+     "type": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "interval",
+     "start_time"
+    ],
+    "type": "object"
+   },
+   "name": "get_equity_technical_indicators"
+  },
+  {
+   "description": "Check tradability for up to 10 equity symbols on a given account: per-session eligibility and fractional. Call before placing an order to surface restrictions. Exact-ticker match \u2014 no name or partial-ticker resolution.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "account_number": {
+      "type": "string"
+     },
+     "symbols": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     }
+    },
+    "required": [
+     "account_number",
+     "symbols"
+    ],
+    "type": "object"
+   },
+   "name": "get_equity_tradability"
+  },
+  {
+   "description": "Get a company's reported financial metrics over time \u2014 revenue, gross profit, net income, and net margin \u2014 by fiscal period (annual or quarterly), for one or more symbols. Use this for fundamental analysis like revenue-growth and margin-tr\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "limit": {
+      "type": "integer"
+     },
+     "period": {
+      "type": "string"
+     },
+     "symbols": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     }
+    },
+    "required": [
+     "symbols"
+    ],
+    "type": "object"
+   },
+   "name": "get_financials"
+  },
+  {
+   "description": "Get OHLC value bars for one or more market indexes (by instrument UUID) across an explicit time range. Use this for charting an index's history and \"recent movement\" questions. If the bar's interpolated field is true, bar was synthesized t\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "end_time": {
+      "type": "string"
+     },
+     "instrument_ids": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     },
+     "interval": {
+      "type": "string"
+     },
+     "start_time": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "instrument_ids",
+     "start_time",
+     "interval"
+    ],
+    "type": "object"
+   },
+   "name": "get_index_historicals"
+  },
+  {
+   "description": "Get real-time values for one or more market indexes by instrument ID. Returns current index level, state, and timestamps.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "instrument_ids": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     }
+    },
+    "required": [
+     "instrument_ids"
+    ],
+    "type": "object"
+   },
+   "name": "get_index_quotes"
+  },
+  {
+   "description": "Get index data for market indexes by symbol.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "symbols": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "name": "get_indexes"
+  },
+  {
+   "description": "Check whether a cash account is eligible to upgrade to limited margin and return the links (web and mobile) that start the upgrade flow. Limited margin lets the account trade with unsettled funds \u2014 proceeds from a sale can go into a new or\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "account_number": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "account_number"
+    ],
+    "type": "object"
+   },
+   "name": "get_limited_margin_upgrade_info"
+  },
+  {
+   "description": "List option chains for one or more underlyings. A chain describes the full set of expiration dates and contracts for a given underlying. One of underlying_symbol or ids is required.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "ids": {
+      "type": "string"
+     },
+     "underlying_symbol": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "name": "get_option_chains"
+  },
+  {
+   "description": "Get OHLC price bars for one or more option contracts (by instrument UUID) across an explicit time range. Use this for charting an option's price history and \"recent activity\" questions. The server auto-selects an interval when one is not p\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "bounds": {
+      "type": "string"
+     },
+     "end_time": {
+      "type": "string"
+     },
+     "instrument_ids": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     },
+     "interval": {
+      "type": "string"
+     },
+     "start_time": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "instrument_ids",
+     "start_time"
+    ],
+    "type": "object"
+   },
+   "name": "get_option_historicals"
+  },
+  {
+   "description": "List option contracts. One of chain_symbol, chain_id, or ids is required; narrow further with expiration_dates, strike_price, type, state. When looking up contracts for a specific expiration, call this in parallel for every chain whose exp\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "chain_id": {
+      "type": "string"
+     },
+     "chain_symbol": {
+      "type": "string"
+     },
+     "cursor": {
+      "type": "string"
+     },
+     "expiration_dates": {
+      "type": "string"
+     },
+     "ids": {
+      "type": "string"
+     },
+     "state": {
+      "type": "string"
+     },
+     "strike_price": {
+      "type": "string"
+     },
+     "tradability": {
+      "type": "string"
+     },
+     "type": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "name": "get_option_instruments"
+  },
+  {
+   "description": "Get the upgrade URL to apply for \u2014 or raise \u2014 options access on an account. The returned link routes the customer into the correct application for their target tier, including upgrading an existing option_level_2 account to option_level_3.\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "account_number": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "account_number"
+    ],
+    "type": "object"
+   },
+   "name": "get_option_level_upgrade_info"
+  },
+  {
+   "description": "Fetch options orders for an account \u2014 list mode (newest first; open and closed, including fills, cancellations, and rejections) or single-order mode by passing order_id. When the user asks broadly for \"orders\" or \"my orders\" without naming\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "account_number": {
+      "type": "string"
+     },
+     "agent_initiated": {
+      "type": [
+       "null",
+       "boolean"
+      ]
+     },
+     "chain_ids": {
+      "type": "string"
+     },
+     "created_at_gte": {
+      "type": "string"
+     },
+     "cursor": {
+      "type": "string"
+     },
+     "order_id": {
+      "type": "string"
+     },
+     "placed_agent": {
+      "type": "string"
+     },
+     "state": {
+      "type": "string"
+     },
+     "underlying_type": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "account_number"
+    ],
+    "type": "object"
+   },
+   "name": "get_option_orders"
+  },
+  {
+   "description": "List options positions for an account. Returns open and closed (zero-quantity) positions. Pass nonzero=true for \"what options do I have\" / \"show me my positions\" \u2014 the common case.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "account_number": {
+      "type": "string"
+     },
+     "chain_ids": {
+      "type": "string"
+     },
+     "cursor": {
+      "type": "string"
+     },
+     "expiration_date": {
+      "type": "string"
+     },
+     "expiration_date_gte": {
+      "type": "string"
+     },
+     "expiration_date_lte": {
+      "type": "string"
+     },
+     "nonzero": {
+      "type": "boolean"
+     },
+     "option_ids": {
+      "type": "string"
+     },
+     "option_type": {
+      "type": "string"
+     },
+     "type": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "account_number"
+    ],
+    "type": "object"
+   },
+   "name": "get_option_positions"
+  },
+  {
+   "description": "Get real-time quotes for one or more option contracts by instrument UUID, plus the official prior-session close for each.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "instrument_ids": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     }
+    },
+    "required": [
+     "instrument_ids"
+    ],
+    "type": "object"
+   },
+   "name": "get_option_quotes"
+  },
+  {
+   "description": "List the single-leg option contracts on the user's options watchlist. Use this instead of get_watchlist_items for the options watchlist \u2014 get_watchlist_items returns a generic shape that drops the option-specific title and the upstream rej\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "type": "object"
+   },
+   "name": "get_option_watchlist"
+  },
+  {
+   "description": "Get a customer's per-trade realized profit & loss \u2014 a chronological, paginated list of closed/realizing trades (equities, options, crypto, prediction markets) with symbol, side, quantity, price, and realized gain/loss. This is the same dat\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "account_number": {
+      "type": "string"
+     },
+     "cursor": {
+      "type": "string"
+     },
+     "span": {
+      "type": "string"
+     },
+     "symbol": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "account_number"
+    ],
+    "type": "object"
+   },
+   "name": "get_pnl_trade_history"
+  },
+  {
+   "description": "Get disclosed trading activity of US politicians from Tip Ranks. Use when the user asks about politician/congressional trades - either for a specific stock (\"which politicians traded NVDA?\") or a specific politician. Data comes from public\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "equity_symbol": {
+      "type": "string"
+     },
+     "politician_name": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "name": "get_politician_trades"
+  },
+  {
+   "description": "Discover Robinhood-curated lists the user can follow (e.g. '100 Most Popular', 'Daily Movers'). Use to find a list_id, then pass it to follow_watchlist.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "type": "object"
+   },
+   "name": "get_popular_watchlists"
+  },
+  {
+   "description": "Get the account's portfolio market value breakdown by asset type and buying power. Use for \"how much is my account worth?\", \"what's my portfolio breakdown?\", \"how much do I have in options?\", and \"how much can I spend / afford?\" questions.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "account_number": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "account_number"
+    ],
+    "type": "object"
+   },
+   "name": "get_portfolio"
+  },
+  {
+   "description": "Get a customer's realized profit & loss for an account over a time window \u2014 per-bucket realized gain ($ and %) and the number of closing trades, plus window totals. Read-only. Aggregate, bucketed numbers only (not individual trades). Use f\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "account_number": {
+      "type": "string"
+     },
+     "asset_classes": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     },
+     "display_currency": {
+      "type": "string"
+     },
+     "end_date": {
+      "type": "string"
+     },
+     "span": {
+      "type": "string"
+     },
+     "start_date": {
+      "type": "string"
+     },
+     "timezone": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "account_number"
+    ],
+    "type": "object"
+   },
+   "name": "get_realized_pnl"
+  },
+  {
+   "description": "List the market-data datapoints available for building raw expressions: functions (with signatures) and fields, each with a category and description. Expressions serve two purposes \u2014 filters (screen on the expression's value) and columns (\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "category": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "category"
+    ],
+    "type": "object"
+   },
+   "name": "get_scanner_datapoints"
+  },
+  {
+   "description": "List every valid scanner filter type and how to use it. Call this before constructing filters for create_scan or update_scan_filters \u2014 do not guess filter_type names.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "type": "object"
+   },
+   "name": "get_scanner_filter_specs"
+  },
+  {
+   "description": "List the authenticated user's saved scanners (also called screeners). A scan is a saved set of filters and columns that filters the market for instruments matching specific criteria (e.g. \"RSI > 70 and Volume > 1M\"). The user creates these\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "type": "object"
+   },
+   "name": "get_scans"
+  },
+  {
+   "description": "Read an SEC filing's table of contents or a specific section's text. Use get_sec_filing_index to find a filing_id first.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "filing_id": {
+      "type": "string"
+     },
+     "section": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "filing_id"
+    ],
+    "type": "object"
+   },
+   "name": "get_sec_filing"
+  },
+  {
+   "description": "Get reported facts tagged under specific GAAP concept names in one or more SEC filings \u2014 financial figures (revenue, net income, assets, debt) and disclosures (e.g. debt schedules, related-party transactions, subsequent events) alike. Use \u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "concepts": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     },
+     "filing_ids": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     }
+    },
+    "required": [
+     "filing_ids",
+     "concepts"
+    ],
+    "type": "object"
+   },
+   "name": "get_sec_filing_facts"
+  },
+  {
+   "description": "List the distinct GAAP concept names tagged in an SEC filing, with their reporting periods and dimension breakdowns. Use this only after a direct get_sec_filing_facts guess comes back empty, or for open-ended \"what's unusual/notable\" quest\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "axis_name_in": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     },
+     "concept_contains": {
+      "type": "string"
+     },
+     "filing_id": {
+      "type": "string"
+     },
+     "offset": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "filing_id"
+    ],
+    "type": "object"
+   },
+   "name": "get_sec_filing_facts_catalog"
+  },
+  {
+   "description": "List a company's SEC filings, optionally filtered by form type and date. Use this to find a specific annual report (10-K), quarterly report (10-Q), or material event disclosure (8-K).",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "cursor": {
+      "type": "string"
+     },
+     "form_type": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     },
+     "since": {
+      "type": "string"
+     },
+     "symbol": {
+      "type": "string"
+     },
+     "until": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "symbol"
+    ],
+    "type": "object"
+   },
+   "name": "get_sec_filing_index"
+  },
+  {
+   "description": "Get the current trade approval setting",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "account_number": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "account_number"
+    ],
+    "type": "object"
+   },
+   "name": "get_trade_approval_setting"
+  },
+  {
+   "description": "List pending/past trade approval requests",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "account_number": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "account_number"
+    ],
+    "type": "object"
+   },
+   "name": "get_trade_approvals"
+  },
+  {
+   "description": "List the items in a watchlist. Items may be stocks/ETFs, crypto pairs, futures, indexes \u2014 distinguished by object_type. For the options watchlist, use get_option_watchlist instead \u2014 this tool returns a generic shape that drops the strategy\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "list_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "list_id"
+    ],
+    "type": "object"
+   },
+   "name": "get_watchlist_items"
+  },
+  {
+   "description": "List the user's watchlists, including both user-created custom lists and Robinhood-curated lists the user follows. Use to look up list_id values for other watchlist tools.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "type": "object"
+   },
+   "name": "get_watchlists"
+  },
+  {
+   "description": "Mark fired alerts as read so already-handled events are not reported to the user twice. Call it after relaying fired alerts from get_alert_log.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "alert_log_ids": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     },
+     "all_through": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "name": "mark_alerts_read"
+  },
+  {
+   "description": "Place a real crypto order with real money. Parameters mirror preview_crypto_order plus the optional ref_id. Requires an agentic-enabled crypto account.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "dollar_amount": {
+      "type": "string"
+     },
+     "limit_price": {
+      "type": "string"
+     },
+     "quantity": {
+      "type": "string"
+     },
+     "ref_id": {
+      "type": "string"
+     },
+     "rhs_account_number": {
+      "type": "string"
+     },
+     "side": {
+      "type": "string"
+     },
+     "stop_price": {
+      "type": "string"
+     },
+     "symbol": {
+      "type": "string"
+     },
+     "tax_lots": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "open_lot_id": {
+         "type": "string"
+        },
+        "quantity": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "open_lot_id",
+        "quantity"
+       ],
+       "type": "object"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     },
+     "time_in_force": {
+      "type": "string"
+     },
+     "type": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "rhs_account_number",
+     "symbol",
+     "side",
+     "type"
+    ],
+    "type": "object"
+   },
+   "name": "place_crypto_order"
+  },
+  {
+   "description": "Place a real equity order with real money. Parameters mirror review_equity_order plus the optional ref_id. Requires an agentic_allowed=true account; non-agentic accounts are rejected \u2014 do not call.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "account_number": {
+      "type": "string"
+     },
+     "dollar_amount": {
+      "type": "string"
+     },
+     "limit_price": {
+      "type": "string"
+     },
+     "market_hours": {
+      "type": "string"
+     },
+     "quantity": {
+      "type": "string"
+     },
+     "ref_id": {
+      "type": "string"
+     },
+     "side": {
+      "type": "string"
+     },
+     "stop_price": {
+      "type": "string"
+     },
+     "symbol": {
+      "type": "string"
+     },
+     "tax_lots": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "open_lot_id": {
+         "type": "string"
+        },
+        "quantity": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "open_lot_id",
+        "quantity"
+       ],
+       "type": "object"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     },
+     "time_in_force": {
+      "type": "string"
+     },
+     "type": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "account_number",
+     "symbol",
+     "side",
+     "type"
+    ],
+    "type": "object"
+   },
+   "name": "place_equity_order"
+  },
+  {
+   "description": "Place a real options order with real money.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "account_number": {
+      "type": "string"
+     },
+     "direction": {
+      "type": "string"
+     },
+     "legs": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "option_id": {
+         "type": "string"
+        },
+        "position_effect": {
+         "type": "string"
+        },
+        "ratio_quantity": {
+         "type": "integer"
+        },
+        "side": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "option_id",
+        "side",
+        "position_effect"
+       ],
+       "type": "object"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     },
+     "market_hours": {
+      "type": "string"
+     },
+     "price": {
+      "type": "string"
+     },
+     "quantity": {
+      "type": "string"
+     },
+     "ref_id": {
+      "type": "string"
+     },
+     "stop_price": {
+      "type": "string"
+     },
+     "time_in_force": {
+      "type": "string"
+     },
+     "type": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "account_number",
+     "legs",
+     "quantity"
+    ],
+    "type": "object"
+   },
+   "name": "place_option_order"
+  },
+  {
+   "description": "Simulate a crypto order without placing it \u2014 returns the transient order shape with the estimated cost/credit and fees resolved, plus any pre-trade validation errors. Call this by default before place_crypto_order unless the user has very \u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "dollar_amount": {
+      "type": "string"
+     },
+     "limit_price": {
+      "type": "string"
+     },
+     "quantity": {
+      "type": "string"
+     },
+     "rhs_account_number": {
+      "type": "string"
+     },
+     "side": {
+      "type": "string"
+     },
+     "stop_price": {
+      "type": "string"
+     },
+     "symbol": {
+      "type": "string"
+     },
+     "tax_lots": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "open_lot_id": {
+         "type": "string"
+        },
+        "quantity": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "open_lot_id",
+        "quantity"
+       ],
+       "type": "object"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     },
+     "time_in_force": {
+      "type": "string"
+     },
+     "type": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "rhs_account_number",
+     "symbol",
+     "side",
+     "type"
+    ],
+    "type": "object"
+   },
+   "name": "preview_crypto_order"
+  },
+  {
+   "description": "Run a filter set against live market data and return the matching instruments WITHOUT saving a scan. Nothing is persisted and no scan_id is returned. A preview behaves exactly like creating a scan with these filters would \u2014 same filters, s\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "columns": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "display_name": {
+         "type": "string"
+        },
+        "expression": {
+         "type": "string"
+        },
+        "order": {
+         "maximum": 2147483647,
+         "minimum": -2147483648,
+         "type": [
+          "null",
+          "integer"
+         ]
+        },
+        "visible": {
+         "type": [
+          "null",
+          "boolean"
+         ]
+        }
+       },
+       "required": [
+        "display_name"
+       ],
+       "type": "object"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     },
+     "filters": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "display_title": {
+         "type": "string"
+        },
+        "expression": {
+         "type": "string"
+        },
+        "filter_type": {
+         "type": "string"
+        },
+        "interval": {
+         "type": "string"
+        },
+        "length": {
+         "maximum": 2147483647,
+         "minimum": -2147483648,
+         "type": "integer"
+        },
+        "plot": {
+         "type": "string"
+        },
+        "predicate": {
+         "type": "string"
+        },
+        "values": {
+         "items": {
+          "type": "string"
+         },
+         "type": [
+          "null",
+          "array"
+         ]
+        }
+       },
+       "required": [
+        "predicate",
+        "values"
+       ],
+       "type": "object"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     }
+    },
+    "required": [
+     "filters"
+    ],
+    "type": "object"
+   },
+   "name": "preview_scan"
+  },
+  {
+   "description": "Remove items from a watchlist. Exactly one of symbols (stocks/ETFs), currency_pair_ids (crypto), or index_ids (market indexes) is required \u2014 mutually exclusive. For options use remove_option_from_watchlist. Items not on the list are no-ops\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "currency_pair_ids": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     },
+     "index_ids": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     },
+     "list_id": {
+      "type": "string"
+     },
+     "symbols": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     }
+    },
+    "required": [
+     "list_id"
+    ],
+    "type": "object"
+   },
+   "name": "remove_from_watchlist"
+  },
+  {
+   "description": "Remove option contracts from the user's options watchlist. Specify the same position_type used when the contract was added (defaults to \"long\"). Contracts not on the list are no-ops. Confirm with the user before calling.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "option_ids": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     },
+     "position_type": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "option_ids"
+    ],
+    "type": "object"
+   },
+   "name": "remove_option_from_watchlist"
+  },
+  {
+   "description": "Simulate a stock order without placing it. Returns the current quote plus pre-trade alerts (buying power, PDT, instrument halt, etc.). Call this by default before place_equity_order unless the user has very explicitly asked to skip review.\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "account_number": {
+      "type": "string"
+     },
+     "dollar_amount": {
+      "type": "string"
+     },
+     "limit_price": {
+      "type": "string"
+     },
+     "market_hours": {
+      "type": "string"
+     },
+     "quantity": {
+      "type": "string"
+     },
+     "side": {
+      "type": "string"
+     },
+     "stop_price": {
+      "type": "string"
+     },
+     "symbol": {
+      "type": "string"
+     },
+     "tax_lots": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "open_lot_id": {
+         "type": "string"
+        },
+        "quantity": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "open_lot_id",
+        "quantity"
+       ],
+       "type": "object"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     },
+     "time_in_force": {
+      "type": "string"
+     },
+     "type": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "account_number",
+     "symbol",
+     "side",
+     "type"
+    ],
+    "type": "object"
+   },
+   "name": "review_equity_order"
+  },
+  {
+   "description": "Simulate an options order without placing it. Returns the current quote plus pre-trade alerts. Call this by default before place_option_order or replace_option_order unless the user has very explicitly asked to skip review.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "account_number": {
+      "type": "string"
+     },
+     "chain_symbol": {
+      "type": "string"
+     },
+     "direction": {
+      "type": "string"
+     },
+     "legs": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "option_id": {
+         "type": "string"
+        },
+        "position_effect": {
+         "type": "string"
+        },
+        "ratio_quantity": {
+         "type": "integer"
+        },
+        "side": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "option_id",
+        "side",
+        "position_effect"
+       ],
+       "type": "object"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     },
+     "market_hours": {
+      "type": "string"
+     },
+     "price": {
+      "type": "string"
+     },
+     "quantity": {
+      "type": "string"
+     },
+     "stop_price": {
+      "type": "string"
+     },
+     "time_in_force": {
+      "type": "string"
+     },
+     "type": {
+      "type": "string"
+     },
+     "underlying_type": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "account_number",
+     "legs",
+     "quantity"
+    ],
+    "type": "object"
+   },
+   "name": "review_option_order"
+  },
+  {
+   "description": "Execute a saved scanner (also called screener) and return live market results. A scan's filters are evaluated against current market data at request time \u2014 results are real-time, not cached.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "scan_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "scan_id"
+    ],
+    "type": "object"
+   },
+   "name": "run_scan"
+  },
+  {
+   "description": "Resolve a natural-language query to Robinhood instruments (stocks/ETFs), crypto pairs, or market indexes. Use when the user names an asset by name (or partial name) instead of a ticker/pair/index symbol, or when you need an instrument_id /\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "asset_type": {
+      "type": "string"
+     },
+     "limit": {
+      "type": "integer"
+     },
+     "query": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "query"
+    ],
+    "type": "object"
+   },
+   "name": "search"
+  },
+  {
+   "description": "Stop following a Robinhood-curated list. The list itself is unchanged \u2014 it just no longer appears in the user's watchlists. Confirm with the user before calling.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "list_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "list_id"
+    ],
+    "type": "object"
+   },
+   "name": "unfollow_watchlist"
+  },
+  {
+   "description": "Change an existing price or indicator alert: enable/disable it, adjust its threshold or indicator settings, or switch its condition within the same family. Confirm the change with the user before calling \u2014 this is a real write.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "alert_id": {
+      "type": "string"
+     },
+     "condition_type": {
+      "type": "string"
+     },
+     "enabled": {
+      "type": [
+       "null",
+       "boolean"
+      ]
+     },
+     "indicator": {
+      "additionalProperties": false,
+      "properties": {
+       "fast_period": {
+        "maximum": 2147483647,
+        "minimum": -2147483648,
+        "type": "integer"
+       },
+       "interval_secs": {
+        "maximum": 2147483647,
+        "minimum": -2147483648,
+        "type": "integer"
+       },
+       "ma_type": {
+        "type": "string"
+       },
+       "period": {
+        "maximum": 2147483647,
+        "minimum": -2147483648,
+        "type": "integer"
+       },
+       "signal_period": {
+        "maximum": 2147483647,
+        "minimum": -2147483648,
+        "type": "integer"
+       },
+       "slow_period": {
+        "maximum": 2147483647,
+        "minimum": -2147483648,
+        "type": "integer"
+       },
+       "std_dev": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "interval_secs"
+      ],
+      "type": [
+       "null",
+       "object"
+      ]
+     },
+     "threshold": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "alert_id"
+    ],
+    "type": "object"
+   },
+   "name": "update_alert"
+  },
+  {
+   "description": "Change the sort order of a saved scan's results table, and/or replace its extra result columns. The scan's filters are always preserved.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "columns": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "display_name": {
+         "type": "string"
+        },
+        "expression": {
+         "type": "string"
+        },
+        "order": {
+         "maximum": 2147483647,
+         "minimum": -2147483648,
+         "type": [
+          "null",
+          "integer"
+         ]
+        },
+        "visible": {
+         "type": [
+          "null",
+          "boolean"
+         ]
+        }
+       },
+       "required": [
+        "display_name"
+       ],
+       "type": "object"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     },
+     "scan_id": {
+      "type": "string"
+     },
+     "sorting_column": {
+      "type": "string"
+     },
+     "sorting_direction": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "scan_id"
+    ],
+    "type": "object"
+   },
+   "name": "update_scan_config"
+  },
+  {
+   "description": "Replace the filters on an existing saved scan. The complete filter set provided replaces whatever filters the scan had \u2014 this is REPLACE semantics, not merge. To add a single filter to an existing scan, the agent must first read the scan (\u2026",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "filters": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "display_title": {
+         "type": "string"
+        },
+        "expression": {
+         "type": "string"
+        },
+        "filter_type": {
+         "type": "string"
+        },
+        "interval": {
+         "type": "string"
+        },
+        "length": {
+         "maximum": 2147483647,
+         "minimum": -2147483648,
+         "type": "integer"
+        },
+        "plot": {
+         "type": "string"
+        },
+        "predicate": {
+         "type": "string"
+        },
+        "values": {
+         "items": {
+          "type": "string"
+         },
+         "type": [
+          "null",
+          "array"
+         ]
+        }
+       },
+       "required": [
+        "predicate",
+        "values"
+       ],
+       "type": "object"
+      },
+      "type": [
+       "null",
+       "array"
+      ]
+     },
+     "scan_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "scan_id",
+     "filters"
+    ],
+    "type": "object"
+   },
+   "name": "update_scan_filters"
+  },
+  {
+   "description": "Rename a custom watchlist or change its icon/description. Robinhood-curated lists cannot be renamed; the call will fail with 404. Provide at least one of display_name, icon_emoji, display_description.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "display_description": {
+      "type": "string"
+     },
+     "display_name": {
+      "type": "string"
+     },
+     "icon_emoji": {
+      "type": "string"
+     },
+     "list_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "list_id"
+    ],
+    "type": "object"
+   },
+   "name": "update_watchlist"
+  }
+ ]
+}
