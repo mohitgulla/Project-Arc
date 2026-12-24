@@ -1099,6 +1099,9 @@ class TestOptionsTape:
         line = scalp_tape_line(res)
         assert line == "Options tape: VIX 17.6 · 9D/30D 0.94 · 1 ticker · corroborated AAPL"
         res.tape = res.tape.model_copy(update={"vix9d": None, "vix": None})
+        # E2.5c: ticker snapshots alone are a fresh tape (index vols have no source)
+        assert scalp_tape_line(res) == "Options tape: 1 ticker · corroborated AAPL"
+        res.tape = res.tape.model_copy(update={"tickers": {}})
         assert scalp_tape_line(res) == res.tape.text  # not present: the stale line
         card = scalp_card(
             docs=1, accepted=0, candidates=[], rejected={}, tape_line=line, mentions=["OUTX"]

@@ -85,6 +85,7 @@ class UniverseGuard:
     screens: dict[str, ScreenResult] = field(default_factory=dict)  # last screen per ticker
     _screen_cache: dict[tuple[str, str], ScreenResult] = field(default_factory=dict, repr=False)
     details: dict[str, str] = field(default_factory=dict)  # ticker -> why it was rejected
+    settings: ArcSettings | None = field(default=None, repr=False)  # the OI reader's
     _market: MarketDataProvider | None = field(default=None, repr=False)
     _adv_market: MarketDataProvider | None = field(default=None, repr=False)
 
@@ -135,6 +136,7 @@ class UniverseGuard:
             dte_window=settings.entry_dte_window,
             market_factory=market_factory,
             adv_market_factory=adv_market_factory,
+            settings=settings,
             tiers={normalize_symbol(t): tier for t, tier in tiers.items()},
             floors={t: f for t in TIER_ORDER if (f := tier_floor(settings, t)) is not None},
         )
@@ -208,18 +210,22 @@ class UniverseGuard:
         """``(chain/quote market, ADV market)``, built once per run.
 
         Production (no *market_factory*): the chain market is
-        :class:`~arc.data.oi.CboeOpenInterestMarket` over Alpaca, the scanner's E2.5
-        (D116) wiring, so near-ATM OI is Cboe's delayed OI with Alpaca as the fallback
-        (a Cboe failure never fails the screen). An injected factory is used as given
-        (never re-wrapped). The ADV market stays the bare SIP adapter (E23.0a).
+        :class:`~arc.data.oi.RobinhoodOpenInterestMarket` over Alpaca, the scanner's
+        wiring (E2.5c), so near-ATM OI is Robinhood's with fresh Alpaca OI as the
+        fallback; with neither, OI is unknown and the screen fails. An injected factory
+        is used as given (never re-wrapped). The ADV market stays the bare SIP adapter (E23.0a).
         """
         if self._market is None:
             if self.market_factory is None:
                 from arc.data.alpaca import AlpacaMarketData
-                from arc.data.oi import CboeOpenInterestMarket
+                from arc.data.oi import RobinhoodOpenInterestMarket, robinhood_reader
 
                 today = self.today
-                self._market = CboeOpenInterestMarket(AlpacaMarketData(), today=lambda: today)
+                self._market = RobinhoodOpenInterestMarket(
+                    AlpacaMarketData(),
+                    reader=robinhood_reader(self.settings),
+                    today=lambda: today,
+                )
             else:
                 self._market = self.market_factory()
         if self._adv_market is None:
@@ -233,6 +239,12 @@ class UniverseGuard:
                 feed = self.config.liquidity_screen.adv_feed
                 self._adv_market = AlpacaMarketData(data_feed=feed)
         return self._market, self._adv_market
+
+    def record_oi_health(self, conn: sqlite3.Connection, now: _dt.datetime) -> None:
+        """E2.5c: store this run's OI coverage for the monitor (nothing if no screen ran)."""
+        from arc.data.oi import record_oi_health
+
+        record_oi_health(conn, "screen", self._market, now=now)
 
     def screen(self, ticker: str, profile: ScreenProfile | None = None) -> ScreenResult:
         """Measure + screen *ticker* with *profile* (default: its tier's), cached for the run."""

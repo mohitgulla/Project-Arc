@@ -81,6 +81,29 @@ class SymbolMaster(BaseModel):
     fetched_at: _dt.datetime
     sources: dict[str, int] = Field(default_factory=dict, description="rows per source")
     symbols: dict[str, SymbolInfo]
+    broker_as_of: _dt.datetime | None = Field(
+        default=None,
+        description="when the tradable/options flags were fetched from Alpaca (E2.5c); None on "
+        "a cache written before E2.5c or built without Alpaca",
+    )
+
+    @property
+    def optionable(self) -> int:
+        """Names Alpaca lists options for."""
+        return sum(1 for s in self.symbols.values() if s.options)
+
+    @property
+    def broker_date(self) -> _dt.datetime | None:
+        """When the broker flags were fetched; ``None`` = the master has none."""
+        if not self.optionable:
+            return None
+        return self.broker_as_of or self.fetched_at
+
+    @property
+    def broker_current(self) -> bool:
+        """The flags came with the last refetch (not carried over, not missing)."""
+        date = self.broker_date
+        return date is not None and date >= self.fetched_at
 
     def __contains__(self, symbol: object) -> bool:
         return isinstance(symbol, str) and normalize_symbol(symbol) in self.symbols
@@ -149,7 +172,15 @@ def build_symbol_master(
     *,
     now: _dt.datetime,
 ) -> SymbolMaster:
-    """Merge the two sources (pure). ``alpaca_rows=None`` = Alpaca unavailable (flags unknown)."""
+    """Merge the two sources (pure).
+
+    ``alpaca_rows`` ``None``, empty or without one optionable name = Alpaca unavailable:
+    the flags stay unknown (never "no options anywhere").
+    """
+    if alpaca_rows is not None:
+        alpaca_rows = list(alpaca_rows)
+        if not any("has_options" in (a.get("attributes") or []) for a in alpaca_rows):
+            alpaca_rows = None
     listed = set(cfg.listed_exchanges)
     rows: dict[str, dict[str, Any]] = {}
     n_sec = n_alp = 0
@@ -197,6 +228,43 @@ def build_symbol_master(
         fetched_at=now,
         sources={"sec": n_sec, "alpaca": n_alp},
         symbols={s: SymbolInfo.model_validate(r) for s, r in sorted(rows.items())},
+        broker_as_of=None if alpaca_rows is None else now,
+    )
+
+
+def carry_broker_flags(master: SymbolMaster, prior: SymbolMaster | None) -> SymbolMaster:
+    """*master* (built without Alpaca) with *prior*'s broker flags (pure, E2.5c).
+
+    Names in both take *prior*'s ``tradable`` / ``options``; names only Alpaca listed
+    (ETFs) are kept; names new to the SEC file stay unknown. ``broker_as_of`` stays the
+    date the flags were really fetched. Unchanged when *prior* has no flags either.
+    """
+    if prior is None or prior.broker_date is None:
+        return master
+    symbols = dict(master.symbols)
+    carried = 0
+    for sym, old in prior.symbols.items():
+        from_alpaca = "alpaca" in old.sources
+        new = symbols.get(sym)
+        if new is None:
+            if not from_alpaca or "sec" in old.sources:
+                continue  # delisted from the SEC file
+            symbols[sym] = old
+        else:
+            symbols[sym] = new.model_copy(
+                update={
+                    "tradable": old.tradable,
+                    "options": old.options,
+                    "sources": [*new.sources, *(["alpaca"] if from_alpaca else [])],
+                }
+            )
+        carried += from_alpaca
+    return master.model_copy(
+        update={
+            "symbols": dict(sorted(symbols.items())),
+            "sources": {**master.sources, "alpaca": carried},
+            "broker_as_of": prior.broker_date,
+        }
     )
 
 
@@ -218,8 +286,9 @@ def refresh_symbol_master(
 ) -> SymbolMaster:
     """Fetch both sources, merge, and atomically replace the cache. SEC failure raises.
 
-    An Alpaca failure is logged and the master is built from the SEC file alone
-    (broker flags unknown), so a broker outage cannot empty the universe.
+    E2.5c: when Alpaca fails, or answers without one optionable name, the last good
+    broker flags are carried over from the current cache (:func:`carry_broker_flags`),
+    never blanked. With no earlier flags the master is the SEC file alone.
     """
     now = now or now_et()
     sec = (sec_fetcher or (lambda: fetch_sec_tickers(cfg, user_agent)))()
@@ -230,6 +299,14 @@ def refresh_symbol_master(
         alpaca = None
     master = build_symbol_master(sec, alpaca, cfg, now=now)
     path = cfg.cache_path()
+    if master.broker_as_of is None:
+        master = carry_broker_flags(master, _read_cache(path) if path.is_file() else None)
+        log.warning(
+            "universe.symbol_master.broker_flags_kept",
+            alpaca_rows=None if alpaca is None else len(alpaca),
+            optionable=master.optionable,
+            broker_as_of=str(master.broker_as_of) if master.broker_as_of else None,
+        )
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(master.model_dump_json())

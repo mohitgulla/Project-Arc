@@ -1,8 +1,8 @@
 """E2.5 (D116): scanner liquidity inputs.
 
-Open interest from Cboe's delayed chain (Alpaca as fallback, stale Alpaca → unknown)
+Open interest from Robinhood (E2.5c; fresh Alpaca as fallback, stale Alpaca → unknown)
 and option volume from today's daily bar only, with the early-session pro-rated
-volume minimum. Offline: Cboe bodies are built in the test, the clock is injected.
+volume minimum. Offline: Robinhood is faked in the test, the clock is injected.
 """
 
 from __future__ import annotations
@@ -21,11 +21,16 @@ from structlog.testing import capture_logs
 
 from arc.data.base import OptionContract, OptionGreeks
 from arc.data.oi import (
-    CboeOpenInterestMarket,
+    MAX_FAILURES,
+    OiHealth,
+    RobinhoodOpenInterestMarket,
+    RobinhoodOptionReader,
     alpaca_oi_cutoff,
     apply_open_interest,
+    chain_without_oi,
     merge_open_interest,
     modal_date,
+    record_oi_health,
     stale_alpaca_oi,
 )
 from arc.data.volume import (
@@ -36,6 +41,7 @@ from arc.data.volume import (
     volume_basis,
 )
 from arc.scanner.filters import LiquidityRules, Reject, check_contract
+from arc.structures.occ import parse_occ
 from arc.utils.calendar import ET
 
 WED = dt.date(2026, 10, 14)  # a session; previous session Tue Oct 13
@@ -62,19 +68,19 @@ C = "MU261113P00800000"
 
 
 class TestMerge:
-    def test_cboe_present_wins(self) -> None:
+    def test_robinhood_present_wins(self) -> None:
         out = merge_open_interest({A: (14, TUE)}, {A: 298}, cutoff=TUE)
-        assert out == {A: (298, "cboe")}
+        assert out == {A: (298, "robinhood")}
 
-    def test_cboe_covers_contract_alpaca_lacks(self) -> None:
+    def test_robinhood_covers_contract_alpaca_lacks(self) -> None:
         out = merge_open_interest({B: (None, None)}, {B: 184}, cutoff=TUE)
-        assert out == {B: (184, "cboe")}
+        assert out == {B: (184, "robinhood")}
 
-    def test_cboe_missing_fresh_alpaca_used(self) -> None:
+    def test_robinhood_missing_fresh_alpaca_used(self) -> None:
         out = merge_open_interest({A: (14, TUE)}, {C: 5}, cutoff=TUE)
         assert out == {A: (14, "alpaca")}
 
-    def test_cboe_symbol_with_null_oi_falls_back(self) -> None:
+    def test_robinhood_symbol_with_null_oi_falls_back(self) -> None:
         out = merge_open_interest({A: (14, TUE)}, {A: None}, cutoff=TUE)
         assert out == {A: (14, "alpaca")}
 
@@ -85,13 +91,13 @@ class TestMerge:
     def test_undated_alpaca_is_unknown(self) -> None:
         assert merge_open_interest({A: (14, None)}, {}, cutoff=TUE) == {A: (None, None)}
 
-    def test_cboe_fetch_error_falls_back_to_fresh_alpaca(self) -> None:
+    def test_read_error_falls_back_to_fresh_alpaca(self) -> None:
         out = merge_open_interest({A: (14, TUE), B: (None, None)}, None, cutoff=TUE)
         assert out == {A: (14, "alpaca"), B: (None, None)}
 
     def test_padded_symbols_match(self) -> None:
         out = merge_open_interest({"MU    261113C00950000": (14, TUE)}, {A: 298}, cutoff=TUE)
-        assert out == {"MU    261113C00950000": (298, "cboe")}
+        assert out == {"MU    261113C00950000": (298, "robinhood")}
 
     @pytest.mark.parametrize(
         ("as_of", "cutoff"),
@@ -122,13 +128,13 @@ class TestMerge:
     def test_merge_properties(
         self,
         alpaca: dict[str, tuple[int | None, dt.date | None]],
-        cboe: dict[str, int | None] | None,
+        primary: dict[str, int | None] | None,
     ) -> None:
-        out = merge_open_interest(alpaca, cboe, cutoff=TUE)
+        out = merge_open_interest(alpaca, primary, cutoff=TUE)
         assert set(out) == set(alpaca)
         for sym, (oi, src) in out.items():
-            if cboe is not None and cboe.get(sym) is not None:
-                assert (oi, src) == (cboe[sym], "cboe")
+            if primary is not None and primary.get(sym) is not None:
+                assert (oi, src) == (primary[sym], "robinhood")
             elif src == "alpaca":
                 a_oi, a_date = alpaca[sym]
                 assert oi == a_oi and a_date is not None and a_date >= TUE
@@ -160,12 +166,12 @@ class TestApply:
         chain = [_contract(A, 14, TUE), _contract(B, None, None), _contract(C, 7, MON)]
         out, counts = apply_open_interest(chain, {A: 298, B: 184}, as_of=WED)
         assert [(c.open_interest, c.oi_source) for c in out] == [
-            (298, "cboe"),
-            (184, "cboe"),
+            (298, "robinhood"),
+            (184, "robinhood"),
             (None, None),
         ]
-        assert (counts.oi_cboe, counts.oi_alpaca, counts.oi_unknown) == (2, 0, 1)
-        assert counts.cboe_ok
+        assert (counts.oi_robinhood, counts.oi_alpaca, counts.oi_unknown) == (2, 0, 1)
+        assert counts.primary_ok
 
     def test_unset_sources_left_out_of_dumps(self) -> None:
         """Recordings / tapes / hashes of contracts without the new fields are unchanged."""
@@ -175,25 +181,9 @@ class TestApply:
         dumped = bare.model_dump(mode="json")
         assert not {"open_interest_date", "oi_source", "volume_source"} & set(dumped)
         assert OptionContract.model_validate(dumped) == bare
-        tagged = _contract(A, 14, TUE).model_copy(update={"oi_source": "cboe"})
-        assert tagged.model_dump(mode="json")["oi_source"] == "cboe"
+        tagged = _contract(A, 14, TUE).model_copy(update={"oi_source": "robinhood"})
+        assert tagged.model_dump(mode="json")["oi_source"] == "robinhood"
         assert OptionContract.model_validate(tagged.model_dump(mode="json")) == tagged
-
-
-def _cboe_body(rows: dict[str, int | None]) -> bytes:
-    return json.dumps(
-        {
-            "timestamp": "2026-10-14 15:00:00",
-            "data": {
-                "symbol": "MU",
-                "current_price": 900.0,
-                "options": [
-                    {"option": s, "bid": 1.0, "ask": 1.1, "open_interest": oi, "volume": 3}
-                    for s, oi in rows.items()
-                ],
-            },
-        }
-    ).encode()
 
 
 class _Inner:
@@ -213,51 +203,173 @@ class _Inner:
         return args, kw
 
 
-class TestCboeMarket:
+class _Robinhood:
+    """The instrument + quote tools over ``{occ: open_interest}`` (ids are the OCCs)."""
+
+    def __init__(self, oi: dict[str, int | None], error: Exception | None = None) -> None:
+        self.oi, self.error = oi, error
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+
+    def call(self, name: str, arguments: dict[str, Any] | None = None) -> Any:
+        args = dict(arguments or {})
+        self.calls.append((name, args))
+        if self.error is not None:
+            raise self.error
+        if name == "get_option_quotes":
+            rows = [
+                {"quote": {"instrument_id": i, "open_interest": self.oi[i]}}
+                for i in args["instrument_ids"]
+            ]
+            return {"data": {"results": rows}}
+        assert name == "get_option_instruments"  # nothing else is ever called
+        rows = []
+        for occ in self.oi:
+            o = parse_occ(occ)
+            strike = f"{o.strike:.4f}"
+            if args.get("strike_price", strike) != strike:
+                continue
+            if o.expiration.isoformat() not in args["expiration_dates"].split(","):
+                continue
+            rows.append(
+                {
+                    "id": occ,
+                    "chain_id": "c",
+                    "chain_symbol": o.root,
+                    "expiration_date": o.expiration.isoformat(),
+                    "strike_price": strike,
+                    "type": "call" if occ[-9] == "C" else "put",
+                    "state": "active",
+                }
+            )
+        return {"data": {"instruments": rows, "next": None}}
+
+    def count(self, name: str) -> int:
+        return sum(1 for n, _ in self.calls if n == name)
+
+
+def _real(sym: str, oi: int | None, oi_date: dt.date | None, **kw: Any) -> OptionContract:
+    """:func:`_contract` with the expiry, strike and type of its symbol."""
+    o = parse_occ(sym)
+    kind = "call" if sym[-9] == "C" else "put"
+    return _contract(sym, oi, oi_date).model_copy(
+        update={"expiration": o.expiration, "strike": float(o.strike), "option_type": kind, **kw}
+    )
+
+
+def _reader(rh: Any) -> RobinhoodOptionReader:
+    return RobinhoodOptionReader(rh, now=lambda: et(WED, 11))
+
+
+class TestRobinhoodMarket:
     def _market(
-        self, get: Any, chain: list[OptionContract] | None = None
-    ) -> tuple[CboeOpenInterestMarket, _Inner]:
-        inner = _Inner(chain or [_contract(A, 14, TUE), _contract(B, None, None)])
-        return CboeOpenInterestMarket(inner, get=get, today=lambda: WED), inner  # type: ignore[arg-type]
+        self, rh: Any, chain: list[OptionContract] | None = None
+    ) -> tuple[RobinhoodOpenInterestMarket, _Inner]:
+        inner = _Inner(chain or [_real(A, 14, TUE), _real(B, None, None)])
+        return (
+            RobinhoodOpenInterestMarket(inner, reader=_reader(rh), today=lambda: WED),  # type: ignore[arg-type]
+            inner,
+        )
 
-    def test_cboe_primary_and_one_fetch_per_ticker(self) -> None:
-        urls: list[str] = []
-
-        def get(url: str) -> bytes:
-            urls.append(url)
-            return _cboe_body({A: 298, B: 184})
-
-        mkt, _ = self._market(get)
+    def test_primary_and_cached_per_run(self) -> None:
+        rh = _Robinhood({A: 298, B: 184})
+        mkt, _ = self._market(rh)
         first = mkt.option_chain("MU", WED, WED)
+        calls = len(rh.calls)
         mkt.option_chain("mu", WED, WED)
-        assert [(c.open_interest, c.oi_source) for c in first] == [(298, "cboe"), (184, "cboe")]
-        assert urls == ["https://cdn.cboe.com/api/global/delayed_quotes/options/MU.json"]
+        assert [(c.open_interest, c.oi_source) for c in first] == [
+            (298, "robinhood"),
+            (184, "robinhood"),
+        ]
+        assert len(rh.calls) == calls == mkt.reader.calls  # second read is free
+        assert rh.count("get_option_quotes") == 1
+        assert not any("account" in str(args) for _, args in rh.calls)
 
-    def test_fetch_error_falls_back_to_alpaca_and_is_cached(self) -> None:
-        n = 0
-
-        def get(url: str) -> bytes:
-            nonlocal n
-            n += 1
-            raise ConnectionError("cdn down")
-
-        mkt, _ = self._market(get)
-        with capture_logs() as logs:
-            out = mkt.option_chain("MU", WED, WED)
-            mkt.option_chain("MU", WED, WED)
-        assert [(c.open_interest, c.oi_source) for c in out] == [(14, "alpaca"), (None, None)]
-        assert n == 1
-        (ev,) = [e for e in logs if e["event"] == "scanner.oi_source"]
-        assert ev["oi_source"] == "alpaca_fallback" and ev["ticker"] == "MU"
-
-    @pytest.mark.parametrize("body", [b"<html>blocked</html>", _cboe_body({})])
-    def test_bad_body_falls_back(self, body: bytes) -> None:
-        mkt, _ = self._market(lambda url: body)
+    def test_only_two_sided_contracts_are_asked(self) -> None:
+        rh = _Robinhood({A: 298, C: 5})
+        mkt, _ = self._market(rh, [_real(A, None, None), _real(C, None, None, bid=0.0)])
         out = mkt.option_chain("MU", WED, WED)
-        assert out[0].oi_source == "alpaca"
+        assert [c.open_interest for c in out] == [298, None]
+        assert mkt.asked == {"MU": 1} and mkt.known == {"MU": 1}
+
+    def test_quotes_are_batched(self) -> None:
+        syms = [f"MU261113C{k:08d}" for k in range(100_000, 100_000 + 1000 * 450, 1000)]
+        rh = _Robinhood(dict.fromkeys(syms, 7))
+        mkt, _ = self._market(rh, [_real(s, None, None) for s in syms])
+        out = mkt.option_chain("MU", WED, WED)
+        assert all(c.open_interest == 7 for c in out)
+        assert rh.count("get_option_quotes") == 3  # 200 + 200 + 50
+        assert rh.count("get_option_instruments") == 1  # many strikes: one listing
+
+    def test_failure_falls_back_to_fresh_alpaca_only_and_stops_asking(self) -> None:
+        rh = _Robinhood({}, error=ConnectionError("rate limited"))
+        chain = [_real(A, 14, TUE), _real(C, 9, MON)]
+        mkt, _ = self._market(rh, chain)
+        with capture_logs() as logs:
+            outs = [mkt.option_chain("MU", WED, WED) for _ in range(5)]
+        for out in outs:  # Monday's OI is older than the cutoff: unknown, fails closed
+            assert [(c.open_interest, c.oi_source) for c in out] == [(14, "alpaca"), (None, None)]
+            rules = LiquidityRules(min_open_interest=1)
+            assert check_contract(out[1], rules) is Reject.LOW_OPEN_INTEREST
+        assert len(rh.calls) == MAX_FAILURES
+        evs = [e for e in logs if e["event"] == "scanner.oi_source"]
+        assert [e["gave_up"] for e in evs] == [False, True]
+        assert "rate limited" in str(mkt.error)
+
+    def test_unlisted_contracts_fall_back(self) -> None:
+        """A name Robinhood does not list is no outage: the run keeps asking for others."""
+        rh = _Robinhood({})
+        mkt, inner = self._market(rh)
+        for _ in range(MAX_FAILURES + 1):
+            assert mkt.option_chain("MU", WED, WED)[0].oi_source == "alpaca"
+        rh.oi = {C: 5}
+        inner.chain = [_real(C, None, None)]
+        assert mkt.option_chain("MU", WED, WED)[0].open_interest == 5
+
+    def test_near_atm_chain_asks_the_counted_strikes(self) -> None:
+        ks = (900, 940, 950, 960, 1000)
+        syms = [f"MU261113C{k * 1000:08d}" for k in ks]
+        mkt, _ = self._market(_Robinhood(dict.fromkeys(syms, 7)), [_real(s, 1, MON) for s in syms])
+        out = mkt.near_atm_chain("MU", WED, WED, price=951.0, strikes=3)
+        assert [c.open_interest for c in out] == [None, 7, 7, 7, None]
+
+    def test_chain_without_oi_never_calls_robinhood(self) -> None:
+        """Portfolio marks and order re-pricing read quotes only, under any wrapper."""
+        rh = _Robinhood({A: 298})
+        mkt, _ = self._market(rh)
+        wrapped = SimpleNamespace(inner=mkt, option_chain=mkt.option_chain)
+        assert chain_without_oi(wrapped, "MU", WED, WED)  # type: ignore[arg-type]
+        assert rh.calls == [] and mkt.asked == {}
+        assert mkt.option_chain("MU", WED, WED)[0].open_interest == 298
+        assert len(chain_without_oi(_Inner([_real(A, 1, TUE)]), "MU", WED, WED)) == 1  # type: ignore[arg-type]
+
+    def test_health_is_stored(self, conn: sqlite3.Connection) -> None:
+        from arc.routines.runs import RoutineStateRepo
+
+        mkt, _ = self._market(_Robinhood({}, error=ConnectionError("down")), [_real(A, 1, MON)])
+        now = et(WED, 11)
+        assert record_oi_health(conn, "scan", mkt, now=now) is None  # nothing asked yet
+        mkt.option_chain("MU", WED, WED)
+        record_oi_health(conn, "scan", SimpleNamespace(inner=mkt), now=now)
+        raw = RoutineStateRepo(conn).get("oi_health:scan")
+        assert raw is not None
+        h = OiHealth.model_validate_json(raw)
+        assert h.unknown_names == ["MU"] and "down" in str(h.error)
+        assert record_oi_health(conn, "scan", _Inner([]), now=now) is None
+
+    def test_implied_vols(self) -> None:
+        class Iv(_Robinhood):
+            def call(self, name: str, arguments: dict[str, Any] | None = None) -> Any:
+                out = super().call(name, arguments)
+                for r in out["data"].get("results", []):
+                    good = r["quote"]["instrument_id"] == A
+                    r["quote"]["implied_volatility"] = "0.41" if good else "0.0"
+                return out
+
+        got = _reader(Iv({A: 1, C: 1})).implied_vols([_real(A, 1, MON), _real(C, 1, MON)])
+        assert got == {A: 0.41}
 
     def test_passthrough_calls(self) -> None:
-        mkt, inner = self._market(lambda url: _cboe_body({}))
+        mkt, inner = self._market(_Robinhood({}))
         assert mkt.underlying_quote("MU") == "quote:MU"  # type: ignore[comparison-overlap]
         assert mkt.history_bars("MU", WED, WED) == (("MU", WED, WED, "1Day"), {})  # type: ignore[comparison-overlap]
         assert mkt.history_bars("MU", WED, WED, "1Min", feed="sip") == (  # type: ignore[comparison-overlap]
@@ -267,8 +379,8 @@ class TestCboeMarket:
         assert mkt.extra == "passthrough"
 
     def test_stale_alpaca_dates_tallied(self) -> None:
-        chain = [_contract(A, 14, MON), _contract(C, 3, MON), _contract(B, None, None)]
-        mkt, _ = self._market(lambda url: _cboe_body({A: 1}), chain)
+        chain = [_real(A, 14, MON), _real(C, 3, MON), _real(B, None, None)]
+        mkt, _ = self._market(_Robinhood({A: 1}), chain)
         mkt.option_chain("MU", WED, WED)
         assert stale_alpaca_oi(mkt.alpaca_dates, WED) == MON
         assert stale_alpaca_oi(Counter({TUE: 5, MON: 1}), WED) is None
@@ -418,7 +530,9 @@ def conn() -> sqlite3.Connection:
 
 class TestStaleOiAlert:
     def _env(self, dates: Counter[dt.date | None]) -> SimpleNamespace:
-        mkt = CboeOpenInterestMarket(_Inner([]), get=lambda u: b"", today=lambda: WED)  # type: ignore[arg-type]
+        mkt = RobinhoodOpenInterestMarket(
+            _Inner([]), reader=_reader(_Robinhood({})), today=lambda: WED
+        )  # type: ignore[arg-type]
         mkt.alpaca_dates = dates
         # wrapped like the experiment tape recorder (``.inner``)
         return SimpleNamespace(market=SimpleNamespace(inner=mkt))

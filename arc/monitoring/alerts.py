@@ -62,6 +62,7 @@ CONDITION_PREFIXES = (
     "coverage:",
     "approvals_unposted",
     "iv_crosscheck",
+    "feed:",
 )
 # Conditions that make routine slots miss: while open they absorb missed-window
 # alerts and (E8.2a) newly opened coverage alerts.
@@ -83,6 +84,10 @@ _RESOLVED_BY = (
     (COVERAGE_PREFIX, "slot_coverage"),
     ("approvals_unposted", "approvals_unposted"),
     ("iv_crosscheck", "iv_crosscheck"),  # E4.12
+    ("feed:part:", "source_parts"),  # E2.5c, with the three below
+    ("feed:oi:", "oi_coverage"),
+    ("feed:tier:", "tier_admissions"),
+    ("feed:symbol_master", "symbol_master"),
 )
 # A slot whose window closed this long before an incident opened is still blamed on it
 # (``tick_stale`` opens ``tick_stale_after`` after the last tick; its ``since`` is exact).
@@ -236,7 +241,19 @@ def _resolve_line(alert: OpsAlert, results: dict[str, CheckResult]) -> str:
     if alert.key == "iv_crosscheck":
         ic = results.get("iv_crosscheck")
         now = f" ({ic.summary})" if ic else ""
-        return f"IV back within the Cboe cross-check threshold{now}"
+        return f"IV back within the cross-check threshold{now}"
+    if alert.key.startswith("feed:"):  # E2.5c
+        check = next(c for p, c in _RESOLVED_BY if alert.key.startswith(p))
+        res = results.get(check)
+        now = f" ({res.summary})" if res else ""
+        subject = alert.key.split(":", 2)[-1]
+        what = {
+            "source_parts": f"{subject.replace(':', ' ')} writing again",
+            "oi_coverage": f"open interest known again for the {subject}",
+            "tier_admissions": f"{subject} tier admitting names again (or its job is halted)",
+            "symbol_master": "symbol list has current option flags again",
+        }[check]
+        return f"{what}{now}"
     if alert.key == MOMENTUM_COVERAGE:
         mc = results.get("momentum_coverage")
         now = f" ({mc.summary})" if mc else ""

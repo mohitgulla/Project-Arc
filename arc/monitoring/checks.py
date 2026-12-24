@@ -18,8 +18,14 @@
   fill is below ``funnel.scout.min_discovery_alert``.
 - :func:`momentum_coverage` E12.2: ``coverage:universe.momentum`` while the momentum
   tier's SPMO holdings as-of date is older than ``momentum.stale_after_days``.
-- :func:`iv_crosscheck`  E4.12: the latest recorded 30-DTE IV differs from Cboe's
-  ``iv30`` by more than ``iv_crosscheck_max_pts`` for some name.
+- :func:`iv_crosscheck`  E4.12: the latest recorded 30-DTE IV differs from the
+  reference IV by more than ``iv_crosscheck_max_pts`` for some name, or no sampled name
+  got a reference (E2.5c).
+- :func:`source_parts`   E2.5c: a multi-part source job is ``ok`` but one of its kinds
+  has had no entry for a full session.
+- :func:`oi_coverage`    E2.5c: open interest unknown for most names of the last run.
+- :func:`tier_admissions` E2.5c: trending / discovery admitted no name two sessions in a row.
+- :func:`symbol_master`  E2.5c: the symbol list has no optionable name, or old broker flags.
 - :func:`stranded_events` E6.2e: a dispatched event with no run after ``tick.dispatch_grace``.
 - :func:`approvals_unposted` E6.1b: a pending approval request older than one tick
   with no Slack card (its post failed and keeps failing).
@@ -47,7 +53,7 @@ from arc.journal.legacy import cutovers as legacy_cutovers
 from arc.journal.legacy import legacy_names
 from arc.monitoring.store import HeartbeatRepo
 from arc.routines.schedule import catchup_deadline, slots_between
-from arc.utils.calendar import ET
+from arc.utils.calendar import ET, is_session, previous_session, session_close
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -55,6 +61,7 @@ if TYPE_CHECKING:
     from arc.monitoring.config import GatewayCheck, MonitoringSettings, RemoteAccessCheck
     from arc.monitoring.store import Heartbeat
     from arc.routines.config import JobSpec, RoutinesConfig
+    from arc.universe.master import SymbolMaster
 
 Severity = Literal["ok", "degraded", "failed"]
 
@@ -785,7 +792,9 @@ def iv_crosscheck(
     conn: sqlite3.Connection, routines: RoutinesConfig, now: _dt.datetime
 ) -> CheckResult:
     """E4.12 (D55): ``iv_crosscheck`` while the latest ``alpaca_cm30`` day has a row whose
-    30-DTE IV differs from Cboe's ``iv30`` by more than ``iv_crosscheck_max_pts``.
+    30-DTE IV differs from the reference IV (Robinhood; Cboe's ``iv30`` on rows before
+    E2.5c) by more than ``iv_crosscheck_max_pts``, or whose sampled rows have no
+    reference at all (a dead source is never "all within threshold").
 
     ``iv.record`` flags the row (``detail.breach``); the alert resolves when the next
     recorded day is back within the threshold. Context data only: nothing is halted.
@@ -806,21 +815,34 @@ def iv_crosscheck(
         (day,),
     ).fetchall()
     checked: list[tuple[str, float, float, float]] = []
+    sampled = 0
     for t, iv, raw in rows:
         d = json.loads(raw or "{}")
-        if d.get("cboe_iv30") is None:
+        sampled += "crosscheck_max_pts" in d
+        ref = d.get("ref_iv30", d.get("cboe_iv30"))
+        if ref is None:
             continue
-        checked.append(
-            (str(t), float(iv), float(d["cboe_iv30"]), float(d.get("crosscheck_max_pts") or 0))
+        checked.append((str(t), float(iv), float(ref), float(d.get("crosscheck_max_pts") or 0)))
+    if sampled and not checked:
+        f = Finding(
+            key=IV_CROSSCHECK,
+            kind="iv_crosscheck",
+            severity="degraded",
+            message=(
+                f"IV cross-check on {day}: no reference IV for any of the {sampled} sampled "
+                "names, so our IV is unchecked (is Robinhood signed in? `arc robinhood status`)"
+            ),
+            detail={"day": day, "tickers": []},
         )
+        return CheckResult(IV_CROSSCHECK, "degraded", f"{day}: 0 names had a reference IV", (f,))
     bad = [c for c in checked if c[3] > 0 and abs(c[1] - c[2]) * 100 > c[3]]
-    summary = f"{day}: {len(checked)} names vs Cboe iv30" + (
+    summary = f"{day}: {len(checked)} names vs the reference IV" + (
         f", {len(bad)} beyond threshold" if bad else ", all within threshold"
     )
     if not bad:
         return CheckResult(IV_CROSSCHECK, "ok", summary)
     worst = ", ".join(
-        f"{t} ours {a * 100:.1f} vs Cboe {b * 100:.1f} ({(a - b) * 100:+.1f} pts)"
+        f"{t} ours {a * 100:.1f} vs reference {b * 100:.1f} ({(a - b) * 100:+.1f} pts)"
         for t, a, b, _ in sorted(bad, key=lambda c: -abs(c[1] - c[2]))[:4]
     )
     f = Finding(
@@ -834,6 +856,220 @@ def iv_crosscheck(
         detail={"day": day, "tickers": [c[0] for c in bad]},
     )
     return CheckResult(IV_CROSSCHECK, "degraded", summary, (f,))
+
+
+SOURCE_PART = "feed:part:"
+OI_UNKNOWN = "feed:oi:"
+TIER_EMPTY = "feed:tier:"
+SYMBOL_MASTER = "feed:symbol_master"
+#: Tier -> the job that fills it.
+_TIER_JOBS = {"trending": "universe.trending", "discovery": SCOUT_JOB}
+
+
+def _day_bounds(day: _dt.date) -> tuple[str, str]:
+    """The ET calendar *day* as a stored-timestamp range [start, end)."""
+    start = _dt.datetime.combine(day, _dt.time(), tzinfo=ET)
+    end = _dt.datetime.combine(day + _dt.timedelta(days=1), _dt.time(), tzinfo=ET)
+    return to_db(start), to_db(end)
+
+
+def _last_full_session(now: _dt.datetime) -> _dt.date:
+    """The latest session that has closed."""
+    today = now.astimezone(ET).date()
+    return today if is_session(today) and now >= session_close(today) else previous_session(today)
+
+
+def source_parts(
+    conn: sqlite3.Connection, routines: RoutinesConfig, now: _dt.datetime
+) -> CheckResult:
+    """E2.5c: ``feed:part:<job>:<kind>`` while an interval source that writes several kinds
+    finished ``ok`` in the last full session but wrote no entry of one kind since it opened.
+
+    Such a job is ``ok`` when any part works, so a dead part is otherwise only a line in its
+    summary. Clears on the kind's next entry. A job with no ``ok`` run is not judged here.
+    """
+    day = _last_full_session(now)
+    since, end = _day_bounds(day)
+    findings: list[Finding] = []
+    judged = 0
+    for name, (kind, spec) in routines.jobs().items():
+        writes = list(spec.writes or [])
+        if kind != "source" or spec.every is None or len(writes) < 2:
+            continue
+        ran = conn.execute(
+            "SELECT COUNT(*) FROM routine_runs WHERE job = ? AND status = 'ok' "
+            "AND scheduled_for >= ? AND scheduled_for < ?",
+            (name, since, end),
+        ).fetchone()[0]
+        if not ran:
+            continue
+        for part in writes:
+            judged += 1
+            last = conn.execute(
+                "SELECT MAX(created_at) FROM context_entries WHERE kind = ?", (part,)
+            ).fetchone()[0]
+            if last is not None and last >= since:
+                continue
+            seen = f"last {from_db(last).astimezone(ET):%Y-%m-%d}" if last else "never written"
+            findings.append(
+                Finding(
+                    key=f"{SOURCE_PART}{name}:{part}",
+                    kind="feed",
+                    severity="failed",
+                    message=(
+                        f"{name} ran ok {ran}x on {day} but wrote no `{part}` ({seen}); "
+                        "that part of the source is down"
+                    ),
+                    detail={"job": name, "part": part, "session": day.isoformat()},
+                )
+            )
+    if findings:
+        parts = ", ".join(str(f.detail["part"]) for f in findings)
+        return CheckResult("source_parts", "failed", f"silent: {parts}", tuple(findings))
+    return CheckResult("source_parts", "ok", f"{judged} source parts writing")
+
+
+def oi_coverage(conn: sqlite3.Connection, now: _dt.datetime) -> CheckResult:
+    """E2.5c: ``feed:oi:<scope>`` while the last ``screen`` / ``scan`` run had no open
+    interest for more than half of its names (:func:`arc.data.oi.record_oi_health`).
+
+    Those names fail closed, so the tiers and the menus go empty; the message says why.
+    """
+    from arc.data.oi import OI_HEALTH_KEY, OiHealth
+    from arc.routines.runs import RoutineStateRepo
+
+    findings: list[Finding] = []
+    seen: list[str] = []
+    state = RoutineStateRepo(conn)
+    for scope, what in (("screen", "universe screen"), ("scan", "option scan")):
+        raw = state.get(f"{OI_HEALTH_KEY}{scope}")
+        if raw is None:
+            continue
+        h = OiHealth.model_validate_json(raw)
+        names, unknown = len(h.asked), h.unknown_names
+        seen.append(f"{scope} {names - len(unknown)}/{names}")
+        if 2 * len(unknown) <= names:
+            continue
+        why = h.error or "Robinhood answered without open interest"
+        findings.append(
+            Finding(
+                key=f"{OI_UNKNOWN}{scope}",
+                kind="feed",
+                severity="failed",
+                message=(
+                    f"open interest unknown for {len(unknown)}/{names} names in the last {what} "
+                    f"({h.at[:16]}): they fail the liquidity rules. Robinhood: {why}; Alpaca's "
+                    "is older than the previous session"
+                ),
+                detail={"scope": scope, "names": unknown[:20], "error": h.error},
+            )
+        )
+    summary = "names with OI: " + ", ".join(seen) if seen else "not judged: no run recorded yet"
+    return CheckResult("oi_coverage", "failed" if findings else "ok", summary, tuple(findings))
+
+
+def _admitted_on(conn: sqlite3.Connection, tier: str, day: _dt.date) -> int:
+    """Names a *tier* run admitted itself on *day* (carried-over names do not count)."""
+    from arc.universe.tiers import UniverseTierPayload
+
+    rows = conn.execute(
+        "SELECT payload FROM context_entries WHERE kind = 'universe_tier' AND subject = ? "
+        "AND created_at >= ? AND created_at < ?",
+        (tier, *_day_bounds(day)),
+    ).fetchall()
+    return max(
+        (
+            sum(
+                1
+                for m in UniverseTierPayload.model_validate_json(r[0]).members
+                if not m.runs or day in m.runs
+            )
+            for r in rows
+        ),
+        default=0,
+    )
+
+
+def tier_admissions(
+    conn: sqlite3.Connection, routines: RoutinesConfig, now: _dt.datetime
+) -> CheckResult:
+    """E2.5c: ``feed:tier:<tier>`` while the last two sessions a tier's job ran on (``ok``
+    or ``failed``) both admitted no name of their own.
+
+    Halted and missed runs are not judged, and a tier whose newest run was skipped for a
+    halt is not judged at all. Clears on the next run that admits a name.
+    """
+    today = now.astimezone(ET).date()
+    since = to_db(now - _dt.timedelta(days=10))
+    findings: list[Finding] = []
+    seen: list[str] = []
+    for tier, job in _TIER_JOBS.items():
+        if job not in routines.jobs():
+            continue
+        rows = conn.execute(
+            "SELECT scheduled_for, status, summary FROM routine_runs WHERE job = ? "
+            "AND scheduled_for >= ? ORDER BY scheduled_for DESC",
+            (job, since),
+        ).fetchall()
+        if rows and _is_halted_row(rows[0]):
+            seen.append(f"{tier} halted")
+            continue
+        days: dict[_dt.date, str] = {}
+        for r in rows:
+            d = from_db(r["scheduled_for"]).astimezone(ET).date()
+            if r["status"] in ("ok", "failed") and d <= today and is_session(d):
+                days.setdefault(d, str(r["status"]))
+        last = sorted(days, reverse=True)[:2]
+        counts = [_admitted_on(conn, tier, d) for d in last]
+        seen.append(f"{tier} {counts[0] if counts else 'n/a'}")
+        if len(last) < 2 or any(counts):
+            continue
+        findings.append(
+            Finding(
+                key=f"{TIER_EMPTY}{tier}",
+                kind="feed",
+                severity="degraded",
+                message=(
+                    f"{tier} tier admitted 0 names on {last[1]} and {last[0]} "
+                    f"({job}: {days[last[1]]}, {days[last[0]]}); check the screen's open "
+                    "interest, the symbol list and the tier's feeds"
+                ),
+                detail={"tier": tier, "job": job, "days": [str(d) for d in last]},
+            )
+        )
+    return CheckResult(
+        "tier_admissions",
+        "degraded" if findings else "ok",
+        "admitted last run: " + (", ".join(seen) or "not judged"),
+        tuple(findings),
+    )
+
+
+def symbol_master(master: SymbolMaster | None) -> CheckResult:
+    """E2.5c: ``feed:symbol_master`` while the symbol list has no optionable name (failed)
+    or runs on broker flags kept from an earlier fetch (degraded). ``None`` = no cache yet."""
+    if master is None:
+        return CheckResult("symbol_master", "ok", "not judged: no symbol list cached yet")
+    if master.broker_current:
+        return CheckResult("symbol_master", "ok", f"{master.optionable} optionable names")
+    since = master.broker_date
+    if since is None:
+        severity: Severity = "failed"
+        what = "has 0 optionable names (no Alpaca flags), so no new name can enter a tier"
+    else:
+        severity = "degraded"
+        what = f"runs on Alpaca option flags from {since:%Y-%m-%d} ({master.optionable} names)"
+    f = Finding(
+        key=SYMBOL_MASTER,
+        kind="feed",
+        severity=severity,
+        message=(
+            f"symbol list of {master.fetched_at:%Y-%m-%d} {what}: the Alpaca asset fetch "
+            "failed; the next `symbols` run retries (or run `arc universe refresh`)"
+        ),
+        detail={"optionable": master.optionable},
+    )
+    return CheckResult("symbol_master", severity, what, (f,))
 
 
 def stranded_events(

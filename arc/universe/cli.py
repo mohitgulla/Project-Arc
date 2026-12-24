@@ -126,7 +126,8 @@ def run_universe(args: argparse.Namespace) -> int:
             {
                 "path": str(cfg.symbol_master.cache_path()),
                 "symbols": len(master.symbols),
-                "optionable": sum(1 for s in master.symbols.values() if s.options),
+                "optionable": master.optionable,
+                "broker_flags_as_of": master.broker_date,
                 "sources": master.sources,
                 "fetched_at": master.fetched_at.isoformat(),
             },
@@ -147,7 +148,8 @@ def run_universe(args: argparse.Namespace) -> int:
             "status": "stale" if loaded.is_stale(now, cfg.symbol_master.refresh_days) else "fresh",
             "age_days": round(loaded.age_days(now), 1),
             "symbols": len(loaded.symbols),
-            "optionable": sum(1 for s in loaded.symbols.values() if s.options),
+            "optionable": loaded.optionable,
+            "broker_flags_as_of": loaded.broker_date,
             "sources": loaded.sources,
             "core": len(core_tickers(settings)),
         }

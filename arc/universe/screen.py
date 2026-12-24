@@ -194,6 +194,22 @@ def screen_oi_source(sources: Iterable[str | None]) -> ScreenOiSource | None:
     return cast("ScreenOiSource", seen.pop())
 
 
+def _chain(
+    market: MarketDataProvider,
+    ticker: str,
+    lo: _dt.date,
+    hi: _dt.date,
+    price: float | None,
+    strikes: int,
+) -> list[OptionContract]:
+    """The chain; an OI-merging market (E2.5c) reads OI only for the counted strikes."""
+    from arc.data.oi import RobinhoodOpenInterestMarket
+
+    if price and isinstance(market, RobinhoodOpenInterestMarket):
+        return market.near_atm_chain(ticker, lo, hi, price=price, strikes=strikes)
+    return market.option_chain(ticker, lo, hi)
+
+
 def measure_liquidity(
     market: MarketDataProvider,
     ticker: str,
@@ -229,7 +245,7 @@ def measure_liquidity(
         exp_lo, exp_hi = today + _dt.timedelta(days=lo), today + _dt.timedelta(days=hi)
         chain = [
             c
-            for c in market.option_chain(ticker, exp_lo, exp_hi)
+            for c in _chain(market, ticker, exp_lo, exp_hi, price, thresholds.atm_strikes)
             if exp_lo <= c.expiration <= exp_hi
         ]
         expiries = sorted({c.expiration for c in chain})

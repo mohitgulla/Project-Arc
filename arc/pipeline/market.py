@@ -28,6 +28,7 @@ from arc.betas.corr_store import corr_matrix
 from arc.betas.store import betas_used
 from arc.context.ttl import from_db, to_db
 from arc.data.base import DEFAULT_SPOT_MAX_SPREAD_PCT, market_spot
+from arc.data.oi import chain_without_oi
 from arc.gate.band import as_grid
 from arc.gate.cluster import corr_key
 from arc.gate.delta import delta_exposure, kind_of
@@ -564,7 +565,7 @@ def build_portfolio(
             spot = found.price
             chain = {
                 parse_occ(c.symbol).format(): c
-                for c in market.option_chain(root, exps[0], exps[-1])
+                for c in chain_without_oi(market, root, exps[0], exps[-1])
             }
             by_exp: dict[_dt.date, list[Leg]] = defaultdict(list)
             for leg in legs:
@@ -935,7 +936,7 @@ def price_structure(
     occs = [parse_occ(sym) for sym, _, _ in legs]
     root = occs[0].root
     exp = occs[0].expiration
-    chain = {parse_occ(c.symbol).format(): c for c in market.option_chain(root, exp, exp)}
+    chain = {parse_occ(c.symbol).format(): c for c in chain_without_oi(market, root, exp, exp)}
     uq = market.underlying_quote(root)
     found = market_spot(market, root, as_of, max_spread_pct=spot_max_spread_pct, quote=uq)
     spot = found.price

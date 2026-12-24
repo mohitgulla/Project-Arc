@@ -296,6 +296,7 @@ IDs below are the card titles on the board. Dependencies are Kanban parent links
 - E2.3 Chain scanner (`arc chains`, D21) — liquidity filters, IVR/percentile, delta-targeted strikes 30–45 DTE ← E1.4, E2.2
 - E2.4 Exit policy + managed-exit model — `config/exits.yaml`, MC managed PoP/Net EV vs static, `evaluate_position` (D23) ← E2.2
 - E2.5 Scanner liquidity inputs — Cboe delayed open interest (Alpaca fallback), today-only option volume with an early-session pro-rated threshold, stale-OI ops alert (D116)
+- E2.5c Fix: Robinhood open interest replaces Cboe (403 since 2026-11-20; Alpaca fallback at its unchanged cutoff), symbol list keeps its option flags through an Alpaca outage, `index_vols` retired, data source alerts (revises D116's OI source; owner 2026-12-24)
 - E2.6 Liquidity-aware strike/expiry choice inside the delta bands — score from OI, volume, spread; thinner leg decides; expiry volume bonus; `off` byte-identical (D116) ← E2.5
 
 **E3 Risk Proxy Gate (non-bypassable)**

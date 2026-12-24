@@ -438,7 +438,7 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
   # per ticker (pace_s apart), symbol_data CSVs; each part isolated (ok if >= 1 wrote).
   options_fast:
     label: Options tape
-    about: "Cboe delayed VIX complex + VXN, near-ATM chain snapshot per active ticker, exchange volume by underlying"
+    about: "Near-ATM chain snapshot per active ticker (Alpaca, Robinhood open interest), Cboe exchange volume by underlying"
     every: 30m
     window: "09:00-16:00"
     days: trading
@@ -446,7 +446,7 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
     lane: background            # ~50 chain requests (~45 s measured); never delays the tick
     category: options_fast
     feed: scalp
-    writes: [index_vols, chain_snapshot, exchange_volume]
+    writes: [chain_snapshot, exchange_volume]   # E2.5c: index_vols retired (Cboe quotes 403)
     tickers: active_list        # active list ∪ open underlyings, active first
     max_tickers: 50
     strikes: 3                  # strikes nearest spot (call + put each)
@@ -758,7 +758,7 @@ personas:
     after_sources: true
     ttl: 20m                    # a slot missed by 20 min is skipped (the next one is closer)
     notify: card
-    reads: [index_vols, chain_snapshot, exchange_volume, market_movers]   # E13.10: the options tape (always read since E13.15; outside 09:00-16:00 it is stale -> "no fresh info" line); E14.3: market_movers only with personas.scalp_movers_context on
+    reads: [chain_snapshot, exchange_volume, market_movers]   # E13.10: the options tape (always read since E13.15; outside 09:00-16:00 it is stale -> "no fresh info" line); E14.3: market_movers only with personas.scalp_movers_context on
     writes: [candidate, note, story, active_universe]   # note: scan summary (D27); story: D30 stage-1 digests; active_universe: D51 resolve at start
     lane: background            # D39: p90 441 s; the tick never waits on the Scalp
   research:                     # D31/D52: the 10-min trading loop (see `loop:` above)

@@ -485,14 +485,12 @@ class RobinhoodMarketData:
 
     # -- quotes ----------------------------------------------------------------
 
-    def _quotes(self, ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+    def _quotes(self, ids: Sequence[str], *, batch: int = QUOTE_BATCH) -> dict[str, dict[str, Any]]:
         """Instrument UUID → quote dict; ids Robinhood did not answer are absent."""
         got: dict[str, dict[str, Any]] = {}
-        for i in range(0, len(ids), QUOTE_BATCH):
-            batch = list(ids[i : i + QUOTE_BATCH])
-            for r in (
-                self._call("get_option_quotes", {"instrument_ids": batch}).get("results") or []
-            ):
+        for i in range(0, len(ids), batch):
+            part = list(ids[i : i + batch])
+            for r in self._call("get_option_quotes", {"instrument_ids": part}).get("results") or []:
                 q = r.get("quote") if isinstance(r, dict) else None
                 if isinstance(q, dict) and q.get("instrument_id"):
                     got[str(q["instrument_id"])] = q

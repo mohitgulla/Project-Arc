@@ -770,7 +770,7 @@ class ChainSnapshotPayload(BaseModel):
     atm_spread_pct: float | None
     atm_oi: int | None
     book: list[BookLevel] = Field(..., max_length=6)
-    source: Literal["cboe_delayed"] = "cboe_delayed"
+    source: Literal["cboe_delayed", "alpaca"] = "cboe_delayed"  # alpaca since E2.5c
 
 
 class ExchangeVolumeRow(BaseModel):
