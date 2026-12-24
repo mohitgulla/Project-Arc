@@ -27,6 +27,7 @@ if TYPE_CHECKING:
 
     from arc.monitoring.checks import CheckResult
     from arc.monitoring.config import MonitoringSettings
+    from arc.universe.master import SymbolMaster
 
 log = structlog.get_logger(__name__)
 
@@ -97,6 +98,17 @@ def _momentum_stale_days() -> int:
     return load_universe_config(ArcSettings().universe_config_file).momentum.stale_after_days
 
 
+def _symbol_master(now: _dt.datetime) -> SymbolMaster | None:
+    """The cached symbol master (never fetched here)."""
+    from arc.config import ArcSettings
+    from arc.universe.config import load_universe_config
+    from arc.universe.master import load_symbol_master
+
+    s = ArcSettings()
+    cfg = load_universe_config(s.universe_config_file).symbol_master
+    return load_symbol_master(cfg, user_agent=s.edgar_user_agent, now=now, fetch_if_missing=False)
+
+
 def run_checks(
     conn: sqlite3.Connection,
     args: argparse.Namespace,
@@ -123,6 +135,10 @@ def run_checks(
         checks.stranded_events(conn, routines, now),
         checks.approvals_unposted(conn, routines, now),
         checks.iv_crosscheck(conn, routines, now),
+        checks.source_parts(conn, routines, now),  # E2.5c, with the three below
+        checks.oi_coverage(conn, now),
+        checks.tier_admissions(conn, routines, now),
+        checks.symbol_master(_symbol_master(now)),
     ]
     if ms.gateway.enabled and not args.no_gateway:
         if gateway_runner is None:

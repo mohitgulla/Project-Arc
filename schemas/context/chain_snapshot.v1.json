@@ -189,8 +189,11 @@
       "type": "integer"
     },
     "source": {
-      "const": "cboe_delayed",
       "default": "cboe_delayed",
+      "enum": [
+        "cboe_delayed",
+        "alpaca"
+      ],
       "title": "Source",
       "type": "string"
     },

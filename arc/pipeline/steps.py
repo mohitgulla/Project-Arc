@@ -79,6 +79,7 @@ from arc.context.kinds import (
 from arc.context.store import ContextStore
 from arc.control.effective import cost_model as cost_config
 from arc.control.effective import exit_config, ranking_config, scanner_filters
+from arc.data.oi import record_oi_health
 from arc.exits import ExitSummary, model_exits, realized_vol_forecast
 from arc.gate.caps import (
     AllocTier,
@@ -3856,6 +3857,7 @@ def _quant_menus(
         }
 
     _alpaca_oi_alert(ctx, env, today)
+    record_oi_health(ctx.conn, "scan", env.market, now=ctx.now)  # E2.5c: oi_coverage check
     return m
 
 
@@ -3863,16 +3865,14 @@ def _alpaca_oi_alert(ctx: JobContext, env: PipelineEnv, today: _dt.date) -> None
     """E2.5 (D116): one informational ``data:alpaca_oi_stale:<day>`` ops alert per day.
 
     Raised when Alpaca's modal contracts ``open_interest_date`` this run is older than
-    the previous session. Informational only: Cboe's delayed chain is the primary OI
-    source (:mod:`arc.data.oi`). Recorded resolved (a one-off), never posted on its own.
+    the previous session. Informational only: Robinhood is the primary OI source
+    (:mod:`arc.data.oi`). Recorded resolved (a one-off), never posted on its own.
     """
-    from arc.data.oi import CboeOpenInterestMarket, stale_alpaca_oi
+    from arc.data.oi import find_oi_market, stale_alpaca_oi
 
-    market = env.market
-    while not isinstance(market, CboeOpenInterestMarket):
-        market = getattr(market, "inner", None)
-        if market is None:
-            return
+    market = find_oi_market(env.market)
+    if market is None:
+        return
     mode = stale_alpaca_oi(market.alpaca_dates, today)
     if mode is None:
         return
@@ -3887,7 +3887,7 @@ def _alpaca_oi_alert(ctx: JobContext, env: PipelineEnv, today: _dt.date) -> None
             key,
             "data:alpaca_oi_stale",
             f"Alpaca option open interest is dated {mode.isoformat()} (older than the "
-            "previous session); the scanner uses Cboe's delayed open interest first",
+            "previous session); the scanner uses Robinhood's open interest first",
             at=ctx.now,
             correlation={"modal_oi_date": mode.isoformat(), "session": today.isoformat()},
             resolved=True,

@@ -369,7 +369,8 @@ class NoSpotError(LookupError):
 class ScanInputs(BaseModel):
     """E2.5 (D116): where the chain's liquidity inputs came from (counts per source)."""
 
-    oi_cboe: int = 0
+    oi_robinhood: int = 0
+    oi_cboe: int = Field(0, description="recordings before E2.5c only")
     oi_alpaca: int = 0
     oi_unknown: int = 0
     volume_source: dict[str, int] = Field(default_factory=dict)
@@ -420,6 +421,7 @@ def _scan_inputs(chain: Sequence[OptionContract], min_today: int | None) -> Scan
     oi = Counter(c.oi_source for c in chain)
     vol = Counter(c.volume_source or "unknown" for c in chain)
     return ScanInputs(
+        oi_robinhood=oi["robinhood"],
         oi_cboe=oi["cboe"],
         oi_alpaca=oi["alpaca"],
         oi_unknown=oi[None],

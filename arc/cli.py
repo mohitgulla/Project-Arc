@@ -723,11 +723,13 @@ def _chains(args: argparse.Namespace) -> int:
         provider = recorded = RecordedMarketData.from_files(*paths)
     else:
         from arc.data.alpaca import AlpacaMarketData
-        from arc.data.oi import CboeOpenInterestMarket
+        from arc.data.oi import RobinhoodOpenInterestMarket, robinhood_reader
 
         try:
-            # E2.5 (D116): Cboe's delayed open interest first, Alpaca's as fallback.
-            provider = CboeOpenInterestMarket(AlpacaMarketData())
+            # E2.5c: Robinhood's open interest first, Alpaca's as fallback.
+            provider = RobinhoodOpenInterestMarket(
+                AlpacaMarketData(), reader=robinhood_reader(settings)
+            )
         except RuntimeError as exc:
             sys.stderr.write(f"arc chains: {exc} (or pass --fixture spy to run offline)\n")
             return 2
@@ -904,11 +906,12 @@ def _chains(args: argparse.Namespace) -> int:
 
 
 def _fmt_inputs(inp: ScanInputs) -> str:
-    """E2.5: ``open interest cboe N · alpaca N · unknown N  volume today N (min M)``."""
+    """E2.5: ``open interest robinhood N · alpaca N · unknown N  volume today N (min M)``."""
     vol = " · ".join(f"{k} {n}" for k, n in inp.volume_source.items()) or "none"
     low = "" if inp.min_volume_today is None else f"  (volume minimum now {inp.min_volume_today})"
     return (
-        f"open interest cboe {inp.oi_cboe} · alpaca {inp.oi_alpaca} · unknown {inp.oi_unknown}"
+        f"open interest robinhood {inp.oi_robinhood} · alpaca {inp.oi_alpaca}"
+        f" · unknown {inp.oi_unknown}"
         f"  volume {vol}{low}"
     )
 

@@ -600,17 +600,24 @@ def options_fast_source(
     ctx: JobContext,
     get: Callable[[str], bytes] | None = None,
     sleep: Callable[[float], None] | None = None,
+    market: MarketDataProvider | None = None,
+    take: Callable[[], object] | None = None,
 ) -> JobResult:
-    """E13.6 (D56): the 30-min options_fast tape, three isolated parts.
+    """E13.6 (D56): the 30-min options_fast tape, two isolated parts.
 
-    1. ``index_vols`` (subject market): Cboe delayed VIX / VIX9D / VXN / VIX1D / VIX3M / VVIX.
-    2. ``chain_snapshot`` (subject = ticker): one delayed chain per ticker in scope
+    1. ``chain_snapshot`` (subject = ticker): one whole chain per ticker in scope
        (active list ∪ open underlyings, ``max_tickers``), serial with ``pace_s`` pacing.
-    3. ``exchange_volume`` (subject market): Cboe ``symbol_data`` CSV per market,
+       E2.5c: Alpaca quotes, IV and today's volume (on the shared Alpaca data budget)
+       with Robinhood OI for the snapshot's strikes; Cboe's chain JSON answers 403.
+    2. ``exchange_volume`` (subject market): Cboe ``symbol_data`` CSV per market,
        aggregated per underlying (active names + top 10 others).
 
+    ``index_vols`` is retired (E2.5c): Cboe's index quotes answer 403 as well and no
+    allow-listed source has them. The daily VIX term structure (``vol_term``) is separate.
+
     A part that fails is listed in ``metrics.failed_parts``; the run is ``ok`` when at
-    least one part wrote, and fails (all three failed) otherwise.
+    least one part wrote, and fails (both failed) otherwise. A part that writes nothing
+    for a session raises the monitor's ``source_parts`` alert.
     """
     import time
 
@@ -620,9 +627,25 @@ def options_fast_source(
     t0 = time.perf_counter()
     cfg = ctx.routines.options_fast
     csv_get = get or _cboe_get(cfg.max_csv_bytes)  # size guard while downloading
-    get = get or _cboe_get()
     sleep = sleep or time.sleep
     now = ctx.now.astimezone(ET)
+    today = now.date()
+    if market is None:  # pragma: no cover - live Alpaca + Robinhood
+        from arc.data.alpaca import AlpacaMarketData
+        from arc.data.oi import RobinhoodOpenInterestMarket, robinhood_reader
+        from arc.ingest.finnhub import DbRateLimiter
+        from arc.iv.alpaca_history import RATE_STATE_KEY
+
+        market = RobinhoodOpenInterestMarket(
+            AlpacaMarketData(),
+            reader=robinhood_reader(ctx.settings, conn=ctx.conn),
+            today=lambda: today,
+        )
+        take = DbRateLimiter(
+            ctx.conn,
+            calls_per_minute=ctx.settings.alpaca_data_calls_per_minute,
+            key=RATE_STATE_KEY,
+        ).acquire
     fetched_at = now.replace(microsecond=0).isoformat()
     max_tickers = int(ctx.options.get("max_tickers", 50))
     strikes = int(ctx.options.get("strikes", 3))
@@ -633,36 +656,7 @@ def options_fast_source(
     metrics: dict[str, Any] = {"tickers_requested": len(tickers)}
     parts: list[str] = []
 
-    # -- 1. index vols ---------------------------------------------------------
-    vols = None
-    errors: dict[str, str] = {}
-    try:
-        vols = cf.fetch_index_vols(
-            get,
-            now,
-            vix_gt_25=cfg.vix_flags.vix_gt_25,
-            vix_gt_35=cfg.vix_flags.vix_gt_35,
-            errors=errors,
-        )
-    except Exception as exc:  # noqa: BLE001 - per-part isolation (E13.6)
-        failed["index_vols"] = f"{type(exc).__name__}: {str(exc)[:200]}"
-    if vols is not None:
-        ctx.record_input(
-            "index_vols",
-            "cboe_delayed",
-            vols.model_dump(mode="json"),
-            as_of=ctx.now,
-            count=len(vols.quotes),
-        )
-        ctx.write("index_vols", "market", vols)
-        parts.append(
-            f"VIX {vols.value('VIX'):.2f}" + (f" ({', '.join(vols.flags)})" if vols.flags else "")
-        )
-        metrics["vix"] = vols.value("VIX")
-    if errors:
-        metrics["index_vol_errors"] = errors
-
-    # -- 2. chain snapshots ----------------------------------------------------
+    # -- 1. chain snapshots ----------------------------------------------------
     dte_window = ctx.settings.entry_dte_window
     skipped: dict[str, str] = {}
     written: list[str] = []
@@ -671,14 +665,15 @@ def options_fast_source(
         if i:
             sleep(pace)
         try:
-            chain = cf.parse_delayed_chain(get(cf.CBOE_CHAIN_URL.format(ticker=ticker)))
-            snap = cf.snapshot_ticker(
-                chain,
-                ticker=ticker,
-                today=now.date(),
+            snap = cf.snapshot_from_market(
+                market,
+                ticker,
+                today=today,
                 dte_window=dte_window,
                 fetched_at=fetched_at,
                 strikes=strikes,
+                max_spread_pct=ctx.settings.spot_max_spread_pct,
+                take=take,
             )
         except cf.SnapshotSkipError as exc:
             skipped[ticker] = exc.reason
@@ -689,9 +684,7 @@ def options_fast_source(
         ctx.write("chain_snapshot", ticker, snap)
         written.append(ticker)
         snaps_digest[ticker] = [snap.call_volume_td, snap.put_volume_td, snap.expiry]
-    ctx.record_input(
-        "chain_snapshot", "cboe_delayed", snaps_digest, as_of=ctx.now, count=len(written)
-    )
+    ctx.record_input("chain_snapshot", "alpaca", snaps_digest, as_of=ctx.now, count=len(written))
     metrics["tickers_fetched"] = len(written)
     if skipped:
         metrics["tickers_skipped"] = skipped
@@ -703,7 +696,7 @@ def options_fast_source(
     if written:
         parts.append(f"{len(written)}/{len(tickers)} chains")
 
-    # -- 3. exchange symbol_data ----------------------------------------------
+    # -- 2. exchange symbol_data ----------------------------------------------
     rows = []
     total = 0
     market_errors: dict[str, str] = {}
@@ -738,9 +731,9 @@ def options_fast_source(
         metrics["exchange_market_errors"] = market_errors
 
     metrics["failed_parts"] = sorted(failed)
-    metrics["parts_ok"] = 3 - len(failed)
+    metrics["parts_ok"] = 2 - len(failed)
     metrics["duration_s"] = round(time.perf_counter() - t0, 2)
-    if len(failed) == 3:
+    if len(failed) == 2:
         msg = "options_fast: all parts failed: " + "; ".join(f"{k}: {v}" for k, v in failed.items())
         raise RuntimeError(msg)
     summary = " · ".join(parts)
@@ -896,10 +889,10 @@ def _data_tickers(ctx: JobContext) -> list[str]:
 def iv_record_source(
     ctx: JobContext,
     market: MarketDataProvider | None = None,
-    cboe_get: Callable[[str], bytes] | None = None,
+    reference: Callable[[Any], Any] | None = None,
 ) -> JobResult:
     """E4.12 (D55): today's 30-DTE IV per ticker -> ``iv_daily`` (``alpaca_cm30``),
-    cross-checked against Cboe ``iv30`` for SPY, QQQ and a few pool names.
+    cross-checked against Robinhood's IV (E2.5c) for SPY, QQQ and a few pool names.
 
     No context kind is written (``writes: []``): the regime step reads ``iv_daily``.
     A cross-check breach is flagged on the row; the monitor's ``iv_crosscheck`` check
@@ -912,11 +905,10 @@ def iv_record_source(
         from arc.data.alpaca import AlpacaMarketData
 
         market = AlpacaMarketData()
-    if cboe_get is None:  # pragma: no cover - live Cboe
-        from arc.ingest.options_data import http_get
+    if reference is None:  # pragma: no cover - live Robinhood
+        from arc.data.oi import robinhood_reader
 
-        def cboe_get(url: str) -> bytes:
-            return http_get(url, "Mozilla/5.0 (Project Arc)", timeout=20.0, retries=1)
+        reference = robinhood_reader(s, conn=ctx.conn).implied_vols
 
     tickers = _data_tickers(ctx)
     res = record_day(
@@ -926,7 +918,7 @@ def iv_record_source(
         ctx.now.astimezone(ET).date(),
         now=ctx.now,
         max_spread_pct=s.spot_max_spread_pct,
-        cboe_get=cboe_get,
+        reference=reference,
         crosscheck_max_pts=s.iv_crosscheck_max_pts,
         crosscheck_max_names=s.iv_crosscheck_max_names,
     )
@@ -941,14 +933,14 @@ def iv_record_source(
         msg = f"no IV recorded ({len(res.errors)} errors, e.g. {next(iter(res.errors.items()))})"
         raise RuntimeError(msg)
     checks = " · ".join(
-        f"{c.ticker} {c.ours * 100:.1f}/{'n/a' if c.cboe is None else f'{c.cboe * 100:.1f}'}"
+        f"{c.ticker} {c.ours * 100:.1f}/{'n/a' if c.ref is None else f'{c.ref * 100:.1f}'}"
         for c in res.checks
     )
     return JobResult(
         summary=(
             f"{len(res.rows)} tickers recorded"
             + (f" · {len(res.errors)} errors" if res.errors else "")
-            + (f" · ours/Cboe iv30 {checks}" if checks else "")
+            + (f" · ours/Robinhood iv30 {checks}" if checks else "")
             + (f" · BREACH {', '.join(c.ticker for c in res.breaches)}" if res.breaches else "")
         ),
         metrics=res.metrics(),
@@ -1970,6 +1962,7 @@ def symbols_source(ctx: JobContext) -> JobResult:
         weekday in refresh_on
         or cached is None
         or cached.is_stale(ctx.now, cfg.symbol_master.refresh_days)
+        or not cached.broker_current  # E2.5c: the last refetch lost Alpaca, retry now
     )
     metrics: dict[str, Any] = {}
     parts: list[str] = []
@@ -1984,8 +1977,13 @@ def symbols_source(ctx: JobContext) -> JobResult:
             as_of=master.fetched_at,
             count=len(master.symbols),
         )
-        optionable = sum(1 for s in master.symbols.values() if s.options)
-        parts.append(f"{len(master.symbols)} symbols ({optionable} optionable)")
+        optionable = master.optionable
+        note = ""
+        if not master.broker_current:  # E2.5c
+            since = master.broker_date
+            kept = "no broker flags" if since is None else f"flags kept from {since:%Y-%m-%d}"
+            note = f"; Alpaca list unavailable, {kept}, retry next run"
+        parts.append(f"{len(master.symbols)} symbols ({optionable} optionable{note})")
         metrics |= {"symbols": len(master.symbols), "optionable": optionable, **master.sources}
     active = resolve_universe(ctx)
     c = active.counts
@@ -2213,6 +2211,7 @@ def run_trending_tier(
     now: _dt.datetime,
     screen: bool = True,
     market_factory: Callable[[], Any] | None = None,
+    record_health: bool = False,
 ) -> Any:
     """E13.19 (D58): rank the latest ``retail_buzz`` entry into the trending tier
     (no write). Returns a ``TrendingResult``; raises ``TrendingError`` when the tier
@@ -2258,6 +2257,7 @@ def run_trending_tier(
             exclude.setdefault(t, "market_reference")
     exclude = normalise_exclusions(exclude, ucfg.momentum.share_class_aliases)
     guard_screen: Callable[[str], Any] | None = None
+    guard: UniverseGuard | None = None
     if screen:
         guard = UniverseGuard.from_settings(
             settings,
@@ -2270,7 +2270,7 @@ def run_trending_tier(
         profile = ucfg.tier_screen("trending")
         if profile != "none":
             guard_screen = lambda sym: guard.screen(sym, profile)  # noqa: E731
-    return run_trending(
+    res = run_trending(
         buzz,
         enabled=enabled,
         stale=stale,
@@ -2281,6 +2281,9 @@ def run_trending_tier(
         exclude=exclude,
         screen=guard_screen,
     )
+    if record_health and guard is not None:  # E2.5c: the job only, never a CLI dry run
+        guard.record_oi_health(conn, now)
+    return res
 
 
 def universe_trending_source(ctx: JobContext) -> JobResult:
@@ -2310,6 +2313,7 @@ def universe_trending_source(ctx: JobContext) -> JobResult:
         routines=ctx.routines,
         options={},
         now=ctx.now,
+        record_health=True,
     )
     for i in res.inputs:
         ctx.record_input(
@@ -3047,6 +3051,7 @@ def scout_persona(
         max_discovery=funnel.max_discovery,
         screen=lambda sym: guard.screen(sym, "loose"),
     )
+    guard.record_oi_health(ctx.conn, ctx.now)
     dropped: Counter[str] = Counter(r.split(":", 1)[0] for r in dropped_calls.values())
     dropped.update(r.split(":", 1)[0] for r in disc.screened_out.values())
     PersonaCallRepo(ctx.conn).insert(

@@ -1,6 +1,11 @@
 """options_fast source (E13.6, D56): the Scalp's 30-minute Cboe options tape.
 
-Three parts, each a typed context kind (never raw docs, never a gate input):
+E2.5c (2026-12-24): Cboe's delayed-quote JSON (index quotes and chains) has answered 403
+since 2026-11-20. ``chain_snapshot`` now comes from :func:`snapshot_from_market` (Alpaca,
+OI from Robinhood); ``index_vols`` is retired and has no writer (its reader and payload
+stay for stored history). The ``symbol_data`` CSV still works.
+
+Parts, each a typed context kind (never raw docs, never a gate input):
 
 1. :func:`fetch_index_vols`: Cboe delayed index quotes (``_VIX``, ``_VIX9D``, ``_VXN``,
    ``_VIX1D``, ``_VIX3M``, ``_VVIX``; ~15 minutes delayed) -> ``index_vols`` with the
@@ -53,6 +58,8 @@ from arc.utils.calendar import ET
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
 
+    from arc.data.base import MarketDataProvider
+
 __all__ = [
     "CBOE_CHAIN_URL",
     "CBOE_QUOTE_URL",
@@ -77,6 +84,7 @@ __all__ = [
     "scalp_tape",
     "scalp_tape_from_store",
     "select_exchange_rows",
+    "snapshot_from_market",
     "snapshot_ticker",
     "tape_corroborates",
     "tape_direction",
@@ -99,6 +107,12 @@ _OCC = re.compile(r"^(?P<root>[A-Z0-9.]+?)(?P<ymd>\d{6})(?P<cp>[CP])(?P<strike>\
 
 class CboeQuoteError(RuntimeError):
     """The VIX quote could not be read (blocked, moved, or unparseable)."""
+
+
+#: The whole listed chain (LEAPS run ~2.5 years), like Cboe's chain JSON was.
+CHAIN_MAX_DTE = 1000
+#: Contracts per page of Alpaca's option endpoints.
+CHAIN_PAGE = 1000
 
 
 class SnapshotSkipError(ValueError):
@@ -322,6 +336,78 @@ def parse_delayed_chain(body: bytes | str) -> DelayedChain:
     )
 
 
+def snapshot_from_market(
+    market: MarketDataProvider,
+    ticker: str,
+    *,
+    today: _dt.date,
+    dte_window: tuple[int, int],
+    fetched_at: str,
+    strikes: int,
+    max_spread_pct: float,
+    take: Callable[[], object] | None = None,
+) -> ChainSnapshotPayload:
+    """E2.5c: the ticker's ``chain_snapshot`` from *market* (Alpaca's whole chain).
+
+    Volume counts only when it is today's (``volume_source``), never the previous
+    session's. OI is read for the snapshot's own strikes when *market* merges OI; it is
+    the tape's display value. *take* reserves the shared Alpaca data budget, one slot
+    per page of the chain read (known after the first read, so paid behind it).
+    """
+    from arc.data.base import market_spot
+    from arc.data.oi import apply_open_interest, find_oi_market, near_atm_contracts
+
+    def slots(n: int) -> None:
+        for _ in range(n if take is not None else 0):
+            take()  # type: ignore[misc]
+
+    slots(3)
+    spot = market_spot(market, ticker, today, max_spread_pct=max_spread_pct).price
+    if spot is None:
+        raise SnapshotSkipError("spot_missing", ticker)
+    oi = find_oi_market(market)
+    contracts = (oi.inner if oi is not None else market).option_chain(
+        ticker, today, today + _dt.timedelta(days=CHAIN_MAX_DTE)
+    )
+    slots(3 * (len(contracts) // CHAIN_PAGE))
+    lo, hi = dte_window
+    expiry = min(
+        (c.expiration for c in contracts if lo <= (c.expiration - today).days <= hi), default=None
+    )
+    near = near_atm_contracts([c for c in contracts if c.expiration == expiry], spot, strikes)
+    book = (
+        oi.fill(ticker, near, near)
+        if oi is not None
+        else apply_open_interest(near, None, as_of=today)[0]
+    )
+    known = {c.symbol: c.open_interest for c in book}
+    rows = [
+        ChainRow(
+            occ_symbol=c.symbol,
+            option_type="call" if c.option_type == "call" else "put",
+            expiry=c.expiration,
+            strike=c.strike,
+            bid=c.bid,
+            ask=c.ask,
+            bid_size=_int(c.bid_size),
+            ask_size=_int(c.ask_size),
+            iv=c.implied_volatility or None,
+            open_interest=known.get(c.symbol),
+            volume=(c.volume or 0) if c.volume_source == "today" else 0,
+        )
+        for c in contracts
+    ]
+    return snapshot_ticker(
+        DelayedChain(ticker=ticker, spot=spot, timestamp=None, rows=rows),
+        ticker=ticker,
+        today=today,
+        dte_window=dte_window,
+        fetched_at=fetched_at,
+        strikes=strikes,
+        source="alpaca",
+    )
+
+
 def spread_pct(bid: float | None, ask: float | None) -> float | None:
     """``(ask - bid) / mid`` for a two-sided quote (bid > 0, ask >= bid), else None."""
     if bid is None or ask is None or bid <= 0 or ask < bid:
@@ -354,6 +440,7 @@ def snapshot_ticker(
     dte_window: tuple[int, int],
     fetched_at: str,
     strikes: int = MAX_STRIKES,
+    source: Literal["cboe_delayed", "alpaca"] = "cboe_delayed",
 ) -> ChainSnapshotPayload:
     """The ticker's ``chain_snapshot``; raises :class:`SnapshotSkipError`
     (``spot_missing`` / ``no_expiry_in_window``) when it cannot be built.
@@ -396,6 +483,7 @@ def snapshot_ticker(
         atm_spread_pct=round(sum(spreads) / len(spreads), 4) if spreads else None,
         atm_oi=sum(ois) if ois else None,
         book=book,
+        source=source,
     )
 
 
@@ -658,8 +746,8 @@ class ScalpTape(BaseModel):
 
     @property
     def present(self) -> bool:
-        """A fresh tape was shown (the index vols were within ``max_age``)."""
-        return self.vix is not None
+        """A fresh tape was shown (index vols or a ticker snapshot within ``max_age``)."""
+        return self.vix is not None or bool(self.tickers)
 
 
 def tape_direction(
@@ -708,13 +796,18 @@ def scalp_tape(
 ) -> ScalpTape:
     """The Scalp's tape: :func:`build_tape` text plus the per-ticker directions.
 
-    Shown only when ``index_vols`` is within *max_age* of *now*; otherwise the one
+    Shown when ``index_vols`` or a ticker snapshot is within *max_age* of *now* (E2.5c:
+    either; ``index_vols`` has no source any more); otherwise the one
     line ``Options tape: no fresh info (age …)`` and no tickers (no corroboration).
     """
-    if index_vols is None or not _fresh(index_vols.fetched_at, now, max_age):
-        age = _age_text(index_vols.fetched_at if index_vols else None, now)
+    fresh = [s for s in snapshots if _fresh(s.fetched_at, now, max_age)]
+    vols = index_vols if index_vols and _fresh(index_vols.fetched_at, now, max_age) else None
+    if vols is None and not fresh:
+        stamps = [s.fetched_at for s in snapshots]
+        last = max([*stamps, *([index_vols.fetched_at] if index_vols else [])], default=None)
+        age = _age_text(last, now)
         return ScalpTape(
-            as_of=index_vols.fetched_at if index_vols else "",
+            as_of=last or "",
             vix=None,
             vix9d=None,
             vxn=None,
@@ -722,14 +815,13 @@ def scalp_tape(
             tickers={},
             text=f"Options tape: no fresh info (age {age})",
         )
-    px = {q.symbol: q.value for q in index_vols.quotes}
-    fresh = [s for s in snapshots if _fresh(s.fetched_at, now, max_age)]
+    px = {q.symbol: q.value for q in vols.quotes} if vols else {}
     return ScalpTape(
-        as_of=index_vols.fetched_at,
+        as_of=vols.fetched_at if vols else max(s.fetched_at for s in fresh),
         vix=px.get("VIX"),
         vix9d=px.get("VIX9D"),
         vxn=px.get("VXN"),
-        flags=list(index_vols.flags),
+        flags=list(vols.flags) if vols else [],
         tickers={
             s.ticker: TapeTicker(
                 pc_volume=s.put_call_volume,

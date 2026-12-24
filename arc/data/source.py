@@ -1,7 +1,7 @@
 """Pick the option chain/quote provider by ``options_quote_source`` (E29.3, D142).
 
-``alpaca`` (default, paper) builds exactly the pre-E29.3 provider: Alpaca behind the
-Cboe open-interest merge (E2.5). ``robinhood`` (forced in ``ARC_ENV=live``) builds
+``alpaca`` (default, paper) builds Alpaca's chains and quotes behind the open-interest
+merge (E2.5; Robinhood's OI first since E2.5c). ``robinhood`` (forced in ``ARC_ENV=live``) builds
 :class:`arc.data.robinhood.RobinhoodMarketData`, whose quotes, OI and volume are the
 venue's own; history bars still come from Alpaca (regime/VWAP keep their feed).
 """
@@ -62,7 +62,7 @@ def options_market(
 ) -> MarketDataProvider:
     """The option chain/quote provider for *settings* (module doc).
 
-    *merge_oi*: wrap the Alpaca provider in the Cboe OI merge (the scan path); the
+    *merge_oi*: wrap the Alpaca provider in the OI merge (the scan path); the
     broker ladder's re-quote reads plain Alpaca (``False``), as before E29.3.
 
     *alpaca*: builds the Alpaca provider (default :class:`AlpacaMarketData`); it is
@@ -87,7 +87,9 @@ def options_market(
         )
     if not merge_oi:
         return alpaca()
-    from arc.data.oi import CboeOpenInterestMarket
+    from arc.data.oi import RobinhoodOpenInterestMarket, robinhood_reader
 
-    # E2.5 (D116): Cboe's delayed open interest first, Alpaca's as the fallback.
-    return CboeOpenInterestMarket(alpaca())
+    # E2.5c: Robinhood's open interest first, Alpaca's (when fresh) as the fallback.
+    return RobinhoodOpenInterestMarket(
+        alpaca(), reader=robinhood_reader(settings, conn=conn, now=now, caller=caller)
+    )

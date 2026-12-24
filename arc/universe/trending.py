@@ -40,6 +40,7 @@ import datetime as _dt
 import hashlib
 import re
 import sqlite3
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -164,6 +165,8 @@ def eligible(sym: str, master: SymbolMaster) -> str | None:
         return "not in the symbol master"
     if info.tradable is False:
         return "not tradable at the broker"
+    if info.options is None:
+        return "broker option flag unknown"
     if info.options is not True:
         return "no listed options at the broker"
     if (info.exchange or "").upper() not in LISTED_EXCHANGES:
@@ -294,6 +297,14 @@ def _base(name: str, inp: RetailBuzzInput) -> InputResult:
     )
 
 
+def _empty_reason(res: InputResult) -> str:
+    """Why an answered input has no usable name (E2.5c): rows read, then drops by reason,
+    e.g. ``200 rows, 200 broker option flags unknown``."""
+    why = Counter(res.dropped.values())
+    parts = [f"{n} {reason}" for reason, n in sorted(why.items(), key=lambda x: (-x[1], x[0]))]
+    return ", ".join([f"{res.count} rows", *(parts or ["none usable"])])
+
+
 def score_inputs(
     buzz: RetailBuzzPayload | None,
     enabled: Sequence[str],
@@ -343,6 +354,7 @@ def score_inputs(
                 res.detail.pop(sym, None)
         if not res.raw:
             res.status = "empty"
+            res.error = res.error or _empty_reason(res)
         out.append(res)
     return out
 
