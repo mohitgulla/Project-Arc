@@ -216,6 +216,7 @@ NOT_EXPOSED: dict[str, str] = {
     "execution_reattach_kill_after_s": "wedged-ladder SIGTERM threshold (D72); change by PR",
     "alpaca_data_feed": "data subscription tier",
     "alpaca_options_feed": "data subscription tier",
+    "robinhood_calls_per_minute": "client-side MCP rate guard (E29.3, D142); change by PR",
     "scanner_target_delta": "target inside the tunable short band",
     "scanner_long_target_delta": "target inside the tunable long band",
     "scanner_debit_short_target_delta": "target inside the tunable debit-short band",
@@ -1490,6 +1491,16 @@ liquidity; a leg passes if within this OR spread_max_abs).",
         hard_ceiling=10,
     ),
     # -- execution (D24, E6.2) ---------------------------------------------------
+    _s(
+        "options_quote_source",
+        Group.EXECUTION,
+        ValueType.CHOICE,
+        "Option chain/quote source: alpaca = Alpaca indicative (default); robinhood = "
+        "real-time Robinhood MCP quotes (read-only). ARC_ENV=live always uses robinhood.",
+        Risk.ANY,
+        choices=("alpaca", "robinhood"),
+        ref="D142",
+    ),
     _s(
         "improvement_steps",
         Group.EXECUTION,
