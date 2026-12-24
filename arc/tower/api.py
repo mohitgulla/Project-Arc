@@ -68,6 +68,9 @@ class TowerConfig:
     #: D133: the Arc Analyst's state dir (its ``xp_backlog.json`` holds the proposed
     #: ``ML-<n>`` drafts); None = no proposed drafts shown.
     analyst_home: Path | None = None
+    #: E29.5a (D142): the live store ``?env=live`` reads (``data/arc-live.db``); None = the
+    #: tower has no live view. It may not exist yet (404 ``env_unavailable``).
+    live_db_path: Path | None = None
 
 
 def _error(status: int, error: str, detail: str, now: _dt.datetime) -> JSONResponse:
@@ -96,12 +99,15 @@ def create_app(
     clock: Callable[[], _dt.datetime] = now_et,
     backtest_root: Path | str | None = None,
     analyst_home: Path | str | None = None,
+    live_db_path: Path | str | None = None,
 ) -> FastAPI:
     """The tower app over the audit store at *db_path* (opened read-only per request).
 
     *settings* is the base :class:`~arc.config.ArcSettings`; D26 overrides from the
     DB are applied on each ``/api/meta`` / ``/api/snapshot`` read, so a Slack
-    config change reaches the tower without a restart.
+    config change reaches the tower without a restart. *live_db_path* is the store
+    ``?env=live`` reads (E29.5a), also ``mode=ro``; it is looked up on every request, so
+    a live store created later shows up without a restart.
     """
     from arc.tower.routes import (
         backtests,
@@ -125,6 +131,7 @@ def create_app(
         clock=clock,
         backtest_root=Path(backtest_root) if backtest_root is not None else None,
         analyst_home=Path(analyst_home).expanduser() if analyst_home is not None else None,
+        live_db_path=Path(live_db_path).expanduser().resolve() if live_db_path else None,
     )
     app = FastAPI(
         title="Arc Tower",

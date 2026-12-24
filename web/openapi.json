@@ -4699,6 +4699,43 @@
         "title": "EntryRef",
         "type": "object"
       },
+      "EnvMeta": {
+        "additionalProperties": false,
+        "description": "One store the tower can show with ``?env=`` (E29.5a, D142).",
+        "properties": {
+          "available": {
+            "description": "True when ?env=<env> is served",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it is not available",
+            "title": "Detail"
+          },
+          "env": {
+            "enum": [
+              "paper",
+              "live"
+            ],
+            "title": "Env",
+            "type": "string"
+          }
+        },
+        "required": [
+          "env",
+          "available"
+        ],
+        "title": "EnvMeta",
+        "type": "object"
+      },
       "EquityCard": {
         "additionalProperties": false,
         "properties": {
@@ -10209,6 +10246,18 @@
       "MetaResponse": {
         "additionalProperties": false,
         "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "E29.5a: the live account's last 4 ('\u2022\u2022\u2022\u20221234') from the latest monitor run; null in paper. The full number is never served.",
+            "title": "Account"
+          },
           "account_profile": {
             "title": "Account Profile",
             "type": "string"
@@ -10251,9 +10300,17 @@
             "type": "integer"
           },
           "env": {
-            "description": "ARC_ENV (paper | live)",
+            "description": "Environment of the store shown (paper | live)",
             "title": "Env",
             "type": "string"
+          },
+          "envs": {
+            "description": "E29.5a: the stores ?env= can show, paper first",
+            "items": {
+              "$ref": "#/components/schemas/EnvMeta"
+            },
+            "title": "Envs",
+            "type": "array"
           },
           "gate_caps": {
             "$ref": "#/components/schemas/GateCaps"
@@ -21702,6 +21759,28 @@
         "operationId": "backtests_api_backtests_get",
         "parameters": [
           {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
+            }
+          },
+          {
             "description": "E15.6 (D69): read one experiment arm's store ('<experiment id>:<arm>', e.g. 'XP-12:t1'; the ids are in /api/meta arms). Omitted or 'control' = Production (the production account, D108).",
             "in": "query",
             "name": "arm",
@@ -21784,6 +21863,28 @@
             }
           },
           {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
+            }
+          },
+          {
             "description": "E15.6 (D69): read one experiment arm's store ('<experiment id>:<arm>', e.g. 'XP-12:t1'; the ids are in /api/meta arms). Omitted or 'control' = Production (the production account, D108).",
             "in": "query",
             "name": "arm",
@@ -21856,6 +21957,28 @@
         "description": "Every forward experiment with the latest stored evaluation's numbers.",
         "operationId": "experiments_api_experiments_get",
         "parameters": [
+          {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
+            }
+          },
           {
             "description": "E15.6 (D69): read one experiment arm's store ('<experiment id>:<arm>', e.g. 'XP-12:t1'; the ids are in /api/meta arms). Omitted or 'control' = Production (the production account, D108).",
             "in": "query",
@@ -21939,6 +22062,28 @@
             }
           },
           {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
+            }
+          },
+          {
             "description": "E15.6 (D69): read one experiment arm's store ('<experiment id>:<arm>', e.g. 'XP-12:t1'; the ids are in /api/meta arms). Omitted or 'control' = Production (the production account, D108).",
             "in": "query",
             "name": "arm",
@@ -22012,6 +22157,28 @@
         "operationId": "health_api_health_get",
         "parameters": [
           {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
+            }
+          },
+          {
             "description": "E15.6 (D69): read one experiment arm's store ('<experiment id>:<arm>', e.g. 'XP-12:t1'; the ids are in /api/meta arms). Omitted or 'control' = Production (the production account, D108).",
             "in": "query",
             "name": "arm",
@@ -22075,6 +22242,28 @@
         "operationId": "meta_api_meta_get",
         "parameters": [
           {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
+            }
+          },
+          {
             "description": "E15.6 (D69): read one experiment arm's store ('<experiment id>:<arm>', e.g. 'XP-12:t1'; the ids are in /api/meta arms). Omitted or 'control' = Production (the production account, D108).",
             "in": "query",
             "name": "arm",
@@ -22137,6 +22326,28 @@
         "description": "Every model family: champion / shadow / candidate versions and the strip numbers.",
         "operationId": "ml_models_api_ml_models_get",
         "parameters": [
+          {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
+            }
+          },
           {
             "description": "E15.6 (D69): read one experiment arm's store ('<experiment id>:<arm>', e.g. 'XP-12:t1'; the ids are in /api/meta arms). Omitted or 'control' = Production (the production account, D108).",
             "in": "query",
@@ -22229,6 +22440,28 @@
             }
           },
           {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
+            }
+          },
+          {
             "description": "E15.6 (D69): read one experiment arm's store ('<experiment id>:<arm>', e.g. 'XP-12:t1'; the ids are in /api/meta arms). Omitted or 'control' = Production (the production account, D108).",
             "in": "query",
             "name": "arm",
@@ -22301,6 +22534,28 @@
         "description": "Every ``ML-<n>``: proposed drafts, queued / running studies and verdicts.",
         "operationId": "ml_studies_api_ml_studies_get",
         "parameters": [
+          {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
+            }
+          },
           {
             "description": "E15.6 (D69): read one experiment arm's store ('<experiment id>:<arm>', e.g. 'XP-12:t1'; the ids are in /api/meta arms). Omitted or 'control' = Production (the production account, D108).",
             "in": "query",
@@ -22384,6 +22639,28 @@
             }
           },
           {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
+            }
+          },
+          {
             "description": "E15.6 (D69): read one experiment arm's store ('<experiment id>:<arm>', e.g. 'XP-12:t1'; the ids are in /api/meta arms). Omitted or 'control' = Production (the production account, D108).",
             "in": "query",
             "name": "arm",
@@ -22457,6 +22734,28 @@
         "operationId": "alerts_api_ops_alerts_get",
         "parameters": [
           {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
+            }
+          },
+          {
             "description": "E15.6 (D69): read one experiment arm's store ('<experiment id>:<arm>', e.g. 'XP-12:t1'; the ids are in /api/meta arms). Omitted or 'control' = Production (the production account, D108).",
             "in": "query",
             "name": "arm",
@@ -22529,6 +22828,28 @@
         "description": "Today's D32 options-order budget from the local store (``null`` without E6.5);\nan arm's own orders with ``?arm=``.",
         "operationId": "budget_api_ops_budget_get",
         "parameters": [
+          {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
+            }
+          },
           {
             "description": "E15.6 (D69): read one experiment arm's store ('<experiment id>:<arm>', e.g. 'XP-12:t1'; the ids are in /api/meta arms). Omitted or 'control' = Production (the production account, D108).",
             "in": "query",
@@ -22611,6 +22932,28 @@
         "operationId": "config_api_ops_config_get",
         "parameters": [
           {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
+            }
+          },
+          {
             "description": "E15.6 (D69): read one experiment arm's store ('<experiment id>:<arm>', e.g. 'XP-12:t1'; the ids are in /api/meta arms). Omitted or 'control' = Production (the production account, D108).",
             "in": "query",
             "name": "arm",
@@ -22683,6 +23026,28 @@
         "description": "Active ``context_entries`` per kind, TTL left, latest entry, expired in 24 h (with\n``?arm=``: the arm store's entries, i.e. what its chains read and wrote).",
         "operationId": "context_api_ops_context_get",
         "parameters": [
+          {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
+            }
+          },
           {
             "description": "E15.6 (D69): read one experiment arm's store ('<experiment id>:<arm>', e.g. 'XP-12:t1'; the ids are in /api/meta arms). Omitted or 'control' = Production (the production account, D108).",
             "in": "query",
@@ -22766,6 +23131,28 @@
             }
           },
           {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
+            }
+          },
+          {
             "description": "E15.6 (D69): read one experiment arm's store ('<experiment id>:<arm>', e.g. 'XP-12:t1'; the ids are in /api/meta arms). Omitted or 'control' = Production (the production account, D108).",
             "in": "query",
             "name": "arm",
@@ -22839,6 +23226,28 @@
         "operationId": "halts_api_ops_halts_get",
         "parameters": [
           {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
+            }
+          },
+          {
             "description": "E15.6 (D69): read one experiment arm's store ('<experiment id>:<arm>', e.g. 'XP-12:t1'; the ids are in /api/meta arms). Omitted or 'control' = Production (the production account, D108).",
             "in": "query",
             "name": "arm",
@@ -22911,6 +23320,28 @@
         "description": "Tick / health heartbeat ages, gateway and remote access, log size, with thresholds.",
         "operationId": "health_api_ops_health_get",
         "parameters": [
+          {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
+            }
+          },
           {
             "description": "E15.6 (D69): read one experiment arm's store ('<experiment id>:<arm>', e.g. 'XP-12:t1'; the ids are in /api/meta arms). Omitted or 'control' = Production (the production account, D108).",
             "in": "query",
@@ -22994,6 +23425,28 @@
               "minimum": 1,
               "title": "Days",
               "type": "integer"
+            }
+          },
+          {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
             }
           },
           {
@@ -23165,6 +23618,28 @@
             }
           },
           {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
+            }
+          },
+          {
             "description": "E15.6 (D69): read one experiment arm's store ('<experiment id>:<arm>', e.g. 'XP-12:t1'; the ids are in /api/meta arms). Omitted or 'control' = Production (the production account, D108).",
             "in": "query",
             "name": "arm",
@@ -23244,6 +23719,28 @@
             "schema": {
               "title": "Run Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
             }
           },
           {
@@ -23350,6 +23847,28 @@
             }
           },
           {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
+            }
+          },
+          {
             "description": "E15.6 (D69): read one experiment arm's store ('<experiment id>:<arm>', e.g. 'XP-12:t1'; the ids are in /api/meta arms). Omitted or 'control' = Production (the production account, D108).",
             "in": "query",
             "name": "arm",
@@ -23423,6 +23942,28 @@
         "operationId": "sources_api_ops_sources_get",
         "parameters": [
           {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
+            }
+          },
+          {
             "description": "E15.6 (D69): read one experiment arm's store ('<experiment id>:<arm>', e.g. 'XP-12:t1'; the ids are in /api/meta arms). Omitted or 'control' = Production (the production account, D108).",
             "in": "query",
             "name": "arm",
@@ -23495,6 +24036,28 @@
         "description": "E12.6 (D51): the stored active list by tier, tier feeds, drops, ignored override.\n\nControl's list, unless the arm runs the Scout / Trending itself (then its own).",
         "operationId": "universe_api_ops_universe_get",
         "parameters": [
+          {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
+            }
+          },
           {
             "description": "E15.6 (D69): read one experiment arm's store ('<experiment id>:<arm>', e.g. 'XP-12:t1'; the ids are in /api/meta arms). Omitted or 'control' = Production (the production account, D108).",
             "in": "query",
@@ -23604,6 +24167,28 @@
               ],
               "description": "Recent Activity window in hours (default: config `tower.overview.activity_hours`, 24)",
               "title": "Activity Hours"
+            }
+          },
+          {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
             }
           },
           {
@@ -23775,6 +24360,28 @@
                 }
               ],
               "title": "Sleeve"
+            }
+          },
+          {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
             }
           },
           {
@@ -23953,6 +24560,28 @@
             }
           },
           {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
+            }
+          },
+          {
             "description": "E15.6 (D69): read one experiment arm's store ('<experiment id>:<arm>', e.g. 'XP-12:t1'; the ids are in /api/meta arms). Omitted or 'control' = Production (the production account, D108).",
             "in": "query",
             "name": "arm",
@@ -24076,6 +24705,28 @@
             }
           },
           {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
+            }
+          },
+          {
             "description": "E15.6 (D69): read one experiment arm's store ('<experiment id>:<arm>', e.g. 'XP-12:t1'; the ids are in /api/meta arms). Omitted or 'control' = Production (the production account, D108).",
             "in": "query",
             "name": "arm",
@@ -24164,6 +24815,28 @@
             }
           },
           {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
+            }
+          },
+          {
             "description": "E15.6 (D69): read one experiment arm's store ('<experiment id>:<arm>', e.g. 'XP-12:t1'; the ids are in /api/meta arms). Omitted or 'control' = Production (the production account, D108).",
             "in": "query",
             "name": "arm",
@@ -24245,6 +24918,28 @@
               "maxLength": 200,
               "title": "Q",
               "type": "string"
+            }
+          },
+          {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
             }
           },
           {
@@ -24336,6 +25031,28 @@
                 }
               ],
               "title": "Lookback Days"
+            }
+          },
+          {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
             }
           },
           {
@@ -24725,6 +25442,28 @@
             }
           },
           {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
+            }
+          },
+          {
             "description": "E15.6 (D69): read one experiment arm's store ('<experiment id>:<arm>', e.g. 'XP-12:t1'; the ids are in /api/meta arms). Omitted or 'control' = Production (the production account, D108).",
             "in": "query",
             "name": "arm",
@@ -24797,6 +25536,28 @@
         "description": "Distinct values for the Trades filter dropdowns.",
         "operationId": "trade_filters_api_trades_filters_get",
         "parameters": [
+          {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
+            }
+          },
           {
             "description": "E15.6 (D69): read one experiment arm's store ('<experiment id>:<arm>', e.g. 'XP-12:t1'; the ids are in /api/meta arms). Omitted or 'control' = Production (the production account, D108).",
             "in": "query",
@@ -24879,6 +25640,28 @@
               "minLength": 4,
               "title": "Proposal Hash",
               "type": "string"
+            }
+          },
+          {
+            "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paper",
+                    "live"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood account's store). Omitted = the store the tower was started on (paper). A store that does not exist yet is a 404 env_unavailable.",
+              "title": "Env"
             }
           },
           {

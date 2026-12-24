@@ -5,6 +5,10 @@ resolves it once per request (:mod:`arc.tower.scope`). :data:`Tower` / :data:`Co
 are the *scoped* config and connection (the arm's store with ``?arm``, control's
 without); :data:`ControlTower` / :data:`ControlConn` always read control, for the
 pages fed by control-only data (they still validate ``?arm``).
+
+E29.5a (D142): every route also takes ``?env=paper|live``. :func:`tower_config` swaps
+the whole config (store + settings) before any of the above runs, so "control" is the
+chosen environment's production store. Every store is opened ``mode=ro``.
 """
 
 from __future__ import annotations
@@ -12,16 +16,19 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import sqlite3
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, Literal
 
+import structlog
 from fastapi import Depends, Query, Request
 
 from arc.tower.api import TowerConfig, TowerError
 from arc.tower.data import connect_ro
+from arc.tower.schemas import EnvMeta
 from arc.tower.scope import CONTROL, ArmScope, UnknownArmError, resolve_scope
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
 
     from arc.config import ArcSettings
     from arc.routines.config import RoutinesConfig
@@ -36,14 +43,87 @@ __all__ = [
     "control_conn",
     "db_conn",
     "effective",
+    "env_config",
+    "env_list",
     "scoped_config",
     "tower_config",
 ]
 
 
-def tower_config(request: Request) -> TowerConfig:
-    cfg: TowerConfig = request.app.state.tower
-    return cfg
+log = structlog.get_logger(__name__)
+
+_ENV_QUERY = Query(
+    description=(
+        "E29.5a (D142): the environment's store to read: 'paper' or 'live' (the Robinhood "
+        "account's store). Omitted = the store the tower was started on (paper). A store "
+        "that does not exist yet is a 404 env_unavailable."
+    ),
+)
+
+
+def _own_env(cfg: TowerConfig) -> str:
+    """The environment of the store the tower was started on."""
+    return cfg.settings.env.value if cfg.settings is not None else "paper"
+
+
+def env_config(cfg: TowerConfig, env: str | None) -> TowerConfig:
+    """*cfg* pointed at *env*'s store, with that environment's settings.
+
+    404 ``env_unavailable`` when the tower has no such store or live settings do not load.
+    A store at the live path that is not stamped ``live`` (D70) is refused with a 503,
+    unstamped ones included: nothing else may ever be shown as live.
+    """
+    if env is None or env == _own_env(cfg):
+        return cfg
+    if env != "live" or cfg.live_db_path is None:
+        raise TowerError(404, "env_unavailable", f"this tower has no {env} store")
+    if not cfg.live_db_path.is_file():
+        detail = f"no live store yet ({cfg.live_db_path.name}): the live routines have not run"
+        raise TowerError(404, "env_unavailable", detail)
+    _require_live_stamp(cfg.live_db_path)
+    from arc.config import ArcSettings
+
+    try:
+        settings = ArcSettings(env="live")  # type: ignore[arg-type]
+    except (ValueError, OSError) as exc:
+        # Never echo a validation error: pydantic prints its inputs, which hold credentials.
+        log.warning("tower.live_settings_invalid", error=type(exc).__name__)
+        detail = "live settings do not load on this host (check `arc robinhood status`)"
+        raise TowerError(404, "env_unavailable", detail) from None
+    return dataclasses.replace(cfg, db_path=cfg.live_db_path, settings=settings)
+
+
+def _require_live_stamp(path: Path) -> None:
+    from arc.store.identity import StoreEnvMismatchError, check_store_env
+
+    try:
+        with contextlib.closing(connect_ro(path)) as conn:
+            ident = check_store_env(conn, "live", path=path.name)
+    except StoreEnvMismatchError as exc:
+        raise TowerError(503, "store_env_mismatch", str(exc)) from exc
+    except (FileNotFoundError, sqlite3.Error) as exc:
+        detail = f"cannot open {path.name}: {type(exc).__name__}"
+        raise TowerError(503, "db_unavailable", detail) from exc
+    if ident is None:
+        raise TowerError(503, "store_env_mismatch", f"{path.name} is not stamped as a live store")
+
+
+def env_list(cfg: TowerConfig) -> list[EnvMeta]:
+    """The stores ``?env=`` can show, for the shell's switch. *cfg* is the app's own config."""
+    out: list[EnvMeta] = []
+    for env in ("paper", "live"):
+        try:
+            with open_ro(env_config(cfg, env)):
+                out.append(EnvMeta(env=env, available=True))
+        except TowerError as exc:
+            out.append(EnvMeta(env=env, available=False, detail=exc.detail))
+    return out
+
+
+def tower_config(
+    request: Request, env: Annotated[Literal["paper", "live"] | None, _ENV_QUERY] = None
+) -> TowerConfig:
+    return env_config(request.app.state.tower, env)
 
 
 ControlTower = Annotated[TowerConfig, Depends(tower_config)]

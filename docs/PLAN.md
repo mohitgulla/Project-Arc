@@ -561,6 +561,7 @@ IDs below are the card titles on the board. Dependencies are Kanban parent links
 - E29.4 RobinhoodBroker adapter: review/place/cancel/reconcile, date lock 2027-01-04 + `live.orders_enabled`, shadow mode (D142) ← E29.3
 - E29.4a Place safety: intent state `placing` (migration 044); a crash mid-place or an unreadable answer is unknown (looked up, opens halted), never absent or refused (D142) ← E29.4
 - E29.5 Live wiring + safety: ARC_ENV=live on Robinhood, `config/live.yaml` caps, kill switches, LIVE labels (D142) ← E29.4, E29.7
+- E29.5a Tower env switch: `?env=live` reads the live store read-only, header Paper / LIVE switch, red LIVE banner (D142) ← E29.5
 - E29.6 Live shadow soak ≥5 sessions (D142) ← E29.5
 - E29.8 Pre-restart mini audit, paper + live (D142) ← E29.6
 - E29.9 OPS · Owner: go-live ladder from 2027-01-04 (D142) ← E29.8

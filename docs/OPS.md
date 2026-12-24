@@ -398,6 +398,16 @@ the Scout/Trending itself. Every response carries `scope: {arm_id}` (`null` mean
 Investor). No param, or `arm=control`, gives today's response. An unknown, stopped or
 store-less arm returns 404 `unknown_arm`, listing the valid arms.
 
+**Environment switch (E29.5a, D142).** Every `/api/*` GET also takes `?env=paper|live`
+(default: the store the Tower was started on, paper). `live` reads `arc-live.db` next to
+the served store (override: `ARC_TOWER_LIVE_DB`), `mode=ro`, with live settings; it is looked
+up per request, so a live store created later needs no restart. No live store, or live
+settings that do not load: 404 `env_unavailable`. A file there that is not stamped `live`:
+503 `store_env_mismatch`. `/api/meta` lists both in `envs: [{env, available, detail}]` and, in
+live, `account` (`••••1234`, last 4 only). `?arm=` is resolved in the chosen environment's
+store. In the UI the header's Paper / LIVE switch sets `?env=live` on the URL; a red banner
+shows on every page with **Back to Paper**, and a fresh load is always paper.
+
 **Arm switcher (E15.7, D69/D92).** The Tower shows one account at a time. On Overview the
 status strip's account slot (`Paper Trade · Arc Investor`) is the switcher; every other page
 has an account pill in the header. The switcher, its production row and the Back button
