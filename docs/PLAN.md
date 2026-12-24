@@ -554,7 +554,7 @@ IDs below are the card titles on the board. Dependencies are Kanban parent links
 - E28.6 Sim knobs for the D131 rules + VRP sim cap + BT briefs (D131) ← E28.5, E7.19
 - E29.1 Robinhood MCP client: OAuth (DCR+PKCE), token store with locked rotation, allow-listed read-only RPC + review, schema snapshot (D142)
 - E29.0 OPS · Owner: open + fund Robinhood MCP account (margin, L3, $5K), `arc robinhood login` (D142) ← E29.1
-- E29.7 Report: what fits a $5K margin account; proposed live caps + Robinhood fees (D142)
+- E29.7 Report: what fits a $5K margin account; proposed live caps + Robinhood fees (D142) → `docs/RESEARCH/d142-5k-fit.md`, `scripts/d142_5k_fit.py`
 - E29.2 Read-only spike + soak: real schemas, unattended auth, quotes vs Alpaca, review of 2/4-leg spreads (D142) ← E29.0
 - E29.3 Robinhood market data provider: real-time option quotes, OCC↔UUID map, `options_quote_source` (D142) ← E29.2
 - E29.4 RobinhoodBroker adapter: review/place/cancel/reconcile, date lock 2027-01-04 + `live.orders_enabled`, shadow mode (D142) ← E29.3
