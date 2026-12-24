@@ -15,8 +15,9 @@ from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from arc.utils.yamlload import safe_load
 
 if TYPE_CHECKING:
     from arc.config import ArcSettings
@@ -118,7 +119,7 @@ class LLMRouting(BaseModel):
 def load_routing(path: Path | str | None = None) -> LLMRouting:
     """Load and validate a routing YAML file (default: ``config/llm_routing.yaml``)."""
     p = Path(path) if path is not None else DEFAULT_ROUTING_PATH
-    data = yaml.safe_load(p.read_text()) or {}
+    data = safe_load(p.read_text()) or {}
     if not isinstance(data, dict):
         msg = f"{p}: top level must be a mapping"
         raise ValueError(msg)

@@ -63,7 +63,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import structlog
-import yaml
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -86,6 +85,7 @@ from arc.context.ttl import Ttl, parse_duration
 from arc.features.market_health import HealthThresholds  # noqa: TC001 - pydantic field
 from arc.monitoring.config import MonitoringSettings
 from arc.routines.conditions import parse_condition
+from arc.utils.yamlload import safe_load
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -1966,7 +1966,7 @@ def load_routines(
     from arc.utils.yamlpatch import apply_overrides
 
     p = Path(path) if path is not None else DEFAULT_ROUTINES_PATH
-    data = yaml.safe_load(p.read_text()) or {}
+    data = safe_load(p.read_text()) or {}
     if not isinstance(data, dict):
         msg = f"{p}: top level must be a mapping"
         raise ValueError(msg)

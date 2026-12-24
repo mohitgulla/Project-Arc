@@ -86,6 +86,7 @@ from arc.scanner.rank import Ranker, passes_filters, rank
 from arc.structures import analyze
 from arc.structures.occ import parse_occ
 from arc.utils.calendar import ET
+from arc.utils.yamlload import safe_load
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -841,7 +842,7 @@ def menu_measure_at(repo: Path) -> Callable[[str | None], str | None]:
                     check=True,
                     timeout=30,
                 ).stdout
-                pipe = (yaml.safe_load(text) or {}).get("pipeline") or {}
+                pipe = (safe_load(text) or {}).get("pipeline") or {}
                 cache[sha] = str(pipe.get("menu_measure") or "control")
             except (OSError, subprocess.SubprocessError, yaml.YAMLError):
                 cache[sha] = None

@@ -18,6 +18,8 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from arc.utils.yamlload import safe_load
+
 if TYPE_CHECKING:
     import argparse
 
@@ -454,13 +456,11 @@ def _m1(args: argparse.Namespace) -> int:
 
     kw: dict[str, object] = {}
     if args.overlay is not None:
-        import yaml
-
         from arc.ml.features.compute import M1_HORIZONS
         from arc.ml.study import M1Overlay
 
         try:
-            ov = M1Overlay.model_validate(yaml.safe_load(Path(args.overlay).read_text()) or {})
+            ov = M1Overlay.model_validate(safe_load(Path(args.overlay).read_text()) or {})
         except (OSError, ValueError) as exc:
             sys.stderr.write(f"arc ml m1 train: --overlay: {exc}\n")
             return 2

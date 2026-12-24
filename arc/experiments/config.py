@@ -10,10 +10,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from arc.experiments.models import MAX_HAC_LAG, Analysis
+from arc.utils.yamlload import safe_load
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -358,5 +358,5 @@ def load_experiments_config(
     from arc.utils.yamlpatch import apply_overrides
 
     p = Path(path) if path is not None else DEFAULT_EXPERIMENTS_PATH
-    data = apply_overrides(yaml.safe_load(p.read_text()) or {}, overrides)
+    data = apply_overrides(safe_load(p.read_text()) or {}, overrides)
     return ExperimentsConfig.model_validate(data.get("experiments", data))

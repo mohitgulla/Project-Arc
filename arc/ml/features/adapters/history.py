@@ -20,10 +20,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pandas as pd
-import yaml
 
 from arc.ml.features.compute import OHLC_INPUT_COLS, OPTION_INPUT_COLS, FeatureInputs
 from arc.utils.calendar import last_known_session, sessions_between
+from arc.utils.yamlload import safe_load
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -80,7 +80,7 @@ def load_events(data_dir: Path, tickers: Iterable[str], end: dt.date) -> pd.Data
 
 
 def load_macro(path: Path = MACRO_FILE) -> dict[str, list[dt.date]]:
-    raw = yaml.safe_load(path.read_text())
+    raw = safe_load(path.read_text())
     return {k: sorted(as_dates(v)) for k, v in raw.items()}
 
 

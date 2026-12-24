@@ -45,8 +45,9 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field
+
+from arc.utils.yamlload import safe_load
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -162,7 +163,7 @@ def load_ranking_config(
     from arc.utils.yamlpatch import apply_overrides
 
     p = Path(path) if path is not None else DEFAULT_RANKING_PATH
-    data = apply_overrides(yaml.safe_load(p.read_text()) or {}, overrides)
+    data = apply_overrides(safe_load(p.read_text()) or {}, overrides)
     return RankingConfig.model_validate(data.get("ranking", data))
 
 

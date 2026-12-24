@@ -58,6 +58,7 @@ from arc.backtest.ranking import (
 from arc.backtest.stance import CONTROL_PROXY, StanceProxy, labels_needed
 from arc.experiments.models import document_hash
 from arc.scanner.rank import Ranker, applicable, incumbent_for
+from arc.utils.yamlload import safe_load
 from arc.utils.yamlpatch import deep_merge
 
 if TYPE_CHECKING:
@@ -506,7 +507,7 @@ def retired_from_text(text: str | None, where: str = RETIRED_FILE) -> dict[str, 
     if not text or not text.strip():
         return {}
     try:
-        data = yaml.safe_load(text) or {}
+        data = safe_load(text) or {}
         doc = RetiredFile.model_validate(data)
     except (yaml.YAMLError, ValueError) as exc:
         msg = f"{where}: {exc}"
@@ -536,7 +537,7 @@ def retired_message(r: RetiredStudy) -> str:
 
 def _base(target: str, paths: Mapping[str, Path | None]) -> dict[str, Any]:
     p = paths.get(target) or REPO_ROOT / "config" / f"{target}.yaml"
-    return yaml.safe_load(Path(p).read_text()) or {}
+    return safe_load(Path(p).read_text()) or {}
 
 
 def arm_configs(
@@ -566,7 +567,7 @@ def arm_configs(
 def load_study(path: Path | str, *, paths: Mapping[str, Path | None] | None = None) -> StudySpec:
     """Parse a spec and check every arm's overlay still validates on the base files."""
     p = Path(path)
-    data = yaml.safe_load(p.read_text()) or {}
+    data = safe_load(p.read_text()) or {}
     if not isinstance(data, dict):
         msg = f"{p}: top level must be a mapping"
         raise ValueError(msg)
@@ -1038,7 +1039,7 @@ def regime_call(verdicts: Mapping[str, Mapping[str, Mapping[str, Any]]], treatme
 def load_sectors(path: Path | None = None) -> dict[str, str]:
     """``ticker -> sector`` from ``config/sectors.yaml`` (the E5.9 map; unknown = unmapped)."""
     p = path or REPO_ROOT / "config" / "sectors.yaml"
-    data = yaml.safe_load(p.read_text()) or {}
+    data = safe_load(p.read_text()) or {}
     return {
         str(t).upper(): str(sector)
         for sector, names in (data.get("sectors") or {}).items()

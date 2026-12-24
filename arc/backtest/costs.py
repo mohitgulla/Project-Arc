@@ -44,8 +44,9 @@ import math
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field
+
+from arc.utils.yamlload import safe_load
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -213,7 +214,7 @@ def load_cost_model(
     from arc.utils.yamlpatch import apply_overrides
 
     p = Path(path) if path is not None else DEFAULT_COSTS_PATH
-    data = apply_overrides(yaml.safe_load(p.read_text()) or {}, overrides)
+    data = apply_overrides(safe_load(p.read_text()) or {}, overrides)
     base = dict(data.get("costs", data))
     base.pop("venues", None)
     if venue is not None:

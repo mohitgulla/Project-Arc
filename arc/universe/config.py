@@ -7,12 +7,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import structlog
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from arc.config import UniverseMode
 from arc.universe.tiers import CarryoverSettings
 from arc.universe.velocity import VelocityOptions
+from arc.utils.yamlload import safe_load
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -404,7 +404,7 @@ def load_universe_config(
     from arc.utils.yamlpatch import apply_overrides
 
     p = Path(path) if path is not None else DEFAULT_UNIVERSE_CONFIG
-    data = apply_overrides(yaml.safe_load(p.read_text()) or {}, overrides)
+    data = apply_overrides(safe_load(p.read_text()) or {}, overrides)
     return UniverseConfig.model_validate(data)
 
 

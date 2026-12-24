@@ -21,11 +21,11 @@ import datetime as dt  # noqa: TC003 - Protocol attribute type
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from arc.journal.analytics import be_atr_multiple, debit_direction, directional_breakeven
 from arc.structures import parse_occ
+from arc.utils.yamlload import safe_load
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -86,7 +86,7 @@ def load_scanner_filters(
     from arc.utils.yamlpatch import apply_overrides
 
     p = Path(path) if path is not None else DEFAULT_RANKING_PATH
-    data = apply_overrides(yaml.safe_load(p.read_text()) or {}, overrides)
+    data = apply_overrides(safe_load(p.read_text()) or {}, overrides)
     return ScannerFilters.model_validate(data.get("scanner") or {})
 
 

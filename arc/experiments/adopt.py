@@ -52,6 +52,7 @@ from arc.experiments.store import (
     check_owner_approval,
     proposal_ref_of,
 )
+from arc.utils.yamlload import safe_load
 
 if TYPE_CHECKING:
     import datetime as _dt
@@ -181,7 +182,7 @@ def load_proposal(data: Mapping[str, Any], *, proposal_id: str | None = None) ->
 def read_proposal_file(path: Path | str, proposal_id: str | None = None) -> Proposal:
     """:func:`load_proposal` of a YAML/JSON file; an ``XP-<n>.yaml`` name gives the id."""
     p = Path(path)
-    data = yaml.safe_load(p.read_text()) or {}
+    data = safe_load(p.read_text()) or {}
     if not isinstance(data, dict):
         msg = f"{p}: top level must be a mapping"
         raise AdoptError(msg)
@@ -213,7 +214,7 @@ def committed_texts(root: Path) -> list[str]:
 def _ids_only(text: str) -> str:
     """The ``id`` / ``experiment_id`` values of a file (comments may cite other ids)."""
     try:
-        data = yaml.safe_load(text)
+        data = safe_load(text)
     except yaml.YAMLError:
         return ""
     if not isinstance(data, dict):
@@ -295,7 +296,7 @@ def spec_file_text(spec: ExperimentSpec, *, proposal_id: str, approval: str) -> 
     )
     body = yaml.safe_dump(spec_doc(spec), sort_keys=False, allow_unicode=True, width=88)
     text = head + body
-    again = ExperimentSpec.model_validate(yaml.safe_load(text))
+    again = ExperimentSpec.model_validate(safe_load(text))
     if spec_hash(again) != h:  # pragma: no cover - guards a serialisation change
         msg = f"{spec.id}: the spec file does not re-parse to the locked hash"
         raise AdoptError(msg)

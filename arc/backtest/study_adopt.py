@@ -51,6 +51,7 @@ from arc.backtest.study import (
     retired_message,
     study_hash,
 )
+from arc.utils.yamlload import safe_load
 
 if TYPE_CHECKING:
     import datetime as dt
@@ -134,7 +135,7 @@ def spec_file_text(spec: StudySpec, *, approval: str) -> str:
     doc = spec.model_dump(mode="json", exclude_defaults=True)
     body = yaml.safe_dump(doc, sort_keys=False, allow_unicode=True, width=88)
     text = head + body
-    again = StudySpec.model_validate(yaml.safe_load(text))
+    again = StudySpec.model_validate(safe_load(text))
     if study_hash(again) != h:  # pragma: no cover - guards a serialisation change
         msg = f"{spec.id}: the spec file does not re-parse to the locked hash"
         raise AdoptStudyError(msg)
@@ -159,7 +160,7 @@ def study_pr_body(spec: StudySpec, h: str, approval: str) -> str:
 
 def _spec_hash_of(text: str, where: str) -> str:
     try:
-        data = yaml.safe_load(text) or {}
+        data = safe_load(text) or {}
         return study_hash(StudySpec.model_validate(data))
     except (ValueError, yaml.YAMLError) as exc:
         msg = f"{where} is not a loadable study spec: {exc}"
