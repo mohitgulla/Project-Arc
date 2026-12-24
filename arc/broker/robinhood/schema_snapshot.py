@@ -2,12 +2,13 @@
 
 :func:`schema_hash` is the sha256 of the canonical JSON (sorted keys, no
 whitespace) of ``{tool name: inputSchema}`` over the allow-listed tools a
-``tools/list`` answer offers. Descriptions and output schemas are left out: they
-change wording often and do not change what Arc sends.
+``tools/list`` answer offers, with every ``description`` string removed at any
+depth. Descriptions (tool- and property-level) and output schemas are left out:
+they change wording often and do not change what Arc sends.
 
 The expected value is committed in ``schema_lock.json`` beside this module,
-computed from ``tests/fixtures/robinhood/tools_list.json`` (a hand-built fixture now;
-E29.2 replaces both with the real snapshot via ``arc robinhood tools --snapshot``).
+computed from ``tests/fixtures/robinhood/tools_list.json`` (the live snapshot of
+2026-12-23, E29.2; re-pin with ``arc robinhood tools --snapshot … --write-lock``).
 A mismatch is schema drift; E29.5 turns it into a kill switch that blocks opens.
 """
 
@@ -27,9 +28,27 @@ __all__ = ["LOCK_PATH", "SchemaCheck", "SchemaLock", "check_schema", "load_lock"
 LOCK_PATH = Path(__file__).with_name("schema_lock.json")
 
 
+def _strip_descriptions(node: Any) -> Any:
+    """*node* without any ``description`` string, at any depth (E29.2).
+
+    The live schemas carry a ``description`` on every property; Robinhood rewords
+    them often, and they do not change what Arc sends. A property literally named
+    ``description`` (a dict value under ``properties``) is kept.
+    """
+    if isinstance(node, dict):
+        return {
+            k: _strip_descriptions(v)
+            for k, v in node.items()
+            if not (k == "description" and isinstance(v, str))
+        }
+    if isinstance(node, list):
+        return [_strip_descriptions(v) for v in node]
+    return node
+
+
 def _allowed_schemas(tools: list[dict[str, Any]]) -> dict[str, Any]:
     return {
-        str(t["name"]): t.get("inputSchema") or {}
+        str(t["name"]): _strip_descriptions(t.get("inputSchema") or {})
         for t in tools
         if isinstance(t, dict) and t.get("name") in ALLOWED_TOOLS
     }

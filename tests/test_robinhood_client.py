@@ -501,6 +501,29 @@ def test_sse_answers_are_parsed(fake: FakeRobinhood, tmp_path: Path) -> None:
     }
 
 
+def _sse_response(body: dict, content_type: str) -> requests.Response:
+    resp = requests.Response()
+    resp.status_code = 200
+    resp.headers["Content-Type"] = content_type
+    raw = f"event: message\ndata: {json.dumps(body, ensure_ascii=False)}\n\n"
+    resp._content = raw.encode("utf-8")
+    resp.encoding = requests.utils.get_encoding_from_headers(resp.headers)
+    return resp
+
+
+def test_sse_without_charset_is_decoded_as_utf8() -> None:
+    """E29.2: the live server sends text/event-stream with no charset (requests would
+    fall back to ISO-8859-1 and turn the guide's em dashes into mojibake)."""
+    from arc.broker.robinhood.mcp_client import _parse_body
+
+    body = {"jsonrpc": "2.0", "id": 7, "result": {"guide": "as of <updated_at> — 2×, ••••4136"}}
+    resp = _sse_response(body, "text/event-stream")
+    assert resp.encoding == "ISO-8859-1"  # what requests guesses for text/* without charset
+    assert _parse_body(resp, 7)["result"]["guide"] == "as of <updated_at> — 2×, ••••4136"
+    explicit = _sse_response(body, "text/event-stream; charset=utf-8")
+    assert _parse_body(explicit, 7)["result"]["guide"].endswith("••••4136")
+
+
 def test_401_refreshes_once_and_resends(fake: FakeRobinhood, tmp_path: Path) -> None:
     store = _signed_in(fake, tmp_path / "rh")
     client = _client(fake, store)
@@ -565,6 +588,18 @@ def test_schema_hash_ignores_descriptions_and_other_tools() -> None:
     reworded = [{**t, "description": "changed"} for t in tools]
     extra = [*tools, {"name": "brand_new_write_tool", "inputSchema": {"type": "object"}}]
     assert schema_hash(reworded) == base == schema_hash(extra)
+    nested = json.loads(json.dumps(tools))
+    for t in nested:
+        for prop in (t.get("inputSchema") or {}).get("properties", {}).values():
+            if isinstance(prop, dict):
+                prop["description"] = "reworded property text"
+    assert schema_hash(nested) == base
+    # A property literally *named* "description" is part of the schema and counts.
+    named = json.loads(json.dumps(tools))
+    for t in named:
+        if t["name"] == "get_portfolio":
+            t["inputSchema"].setdefault("properties", {})["description"] = {"type": "string"}
+    assert schema_hash(named) != base
 
 
 def test_schema_drift_detected() -> None:
