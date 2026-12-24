@@ -444,6 +444,7 @@ def test_build_menu_ignores_future_closes(synth: dict[str, object]) -> None:
     assert build_menu(chain, closes[closes.index < day], **kw) == []  # type: ignore[arg-type]
 
 
+@pytest.mark.heavy
 def test_run_rank_report_end_to_end(synth: dict[str, object], tmp_path: Path) -> None:
     cfg = load_ranking_file()
     bt = cfg.backtest.model_copy(

@@ -121,6 +121,7 @@ def test_labels_needed() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.heavy
 def test_sim_outcomes_equal_one_sim_outcome_per_fill(view: HistoryView) -> None:  # noqa: F811
     h = view.load("AAA")
     from tests.test_backtest_sim import _a_candidate
@@ -212,6 +213,7 @@ def _trades(run: Any) -> list[tuple[object, ...]]:
     return sorted(map(tuple, t[cols].to_numpy().tolist()))
 
 
+@pytest.mark.heavy
 def test_tagged_build_control_cell_equals_the_untagged_walk(view: HistoryView) -> None:  # noqa: F811
     plain = {t: _build(view, t) for t in ("AAA", "ZZZ")}
     labels = labels_needed(["trend_v2", "noisy_0.35", "both"])
@@ -240,6 +242,7 @@ def test_tagged_build_control_cell_equals_the_untagged_walk(view: HistoryView) -
     assert float(lo.trades["pnl"].sum()) >= float(hi.trades["pnl"].sum())
 
 
+@pytest.mark.heavy
 def test_stance_and_x_do_not_change_the_menu_cache_key(
     view: HistoryView,  # noqa: F811
     tmp_path: Path,
@@ -399,6 +402,7 @@ def test_runner_estimate_scales_by_measured_walk_per_cell() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.heavy
 def test_run_study_with_a_grid_writes_cells_and_the_heat_table(
     data_dir: Path,  # noqa: F811
     ranking_path: Path,  # noqa: F811
@@ -431,6 +435,7 @@ def test_run_study_with_a_grid_writes_cells_and_the_heat_table(
     assert load_ledger(tmp_path / "ledger.jsonl")[0] == e
 
 
+@pytest.mark.heavy
 def test_run_study_without_a_grid_writes_the_old_ledger_line(
     data_dir: Path,  # noqa: F811
     ranking_path: Path,  # noqa: F811
@@ -445,6 +450,7 @@ def test_run_study_without_a_grid_writes_the_old_ledger_line(
     assert "Robustness grid" not in md
 
 
+@pytest.mark.heavy
 def test_market_v2_without_spy_closes_is_refused(
     data_dir: Path,  # noqa: F811
     ranking_path: Path,  # noqa: F811
@@ -468,6 +474,7 @@ def test_default_grid_yaml_round_trips() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.heavy
 def test_spread_premium_filter(view: HistoryView) -> None:  # noqa: F811
     from arc.backtest.entry_filter import apply_spread_premium_filter, spread_premium_frac
     from tests.test_backtest_sim import _a_candidate

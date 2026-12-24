@@ -185,6 +185,7 @@ def test_config_default_is_none_and_thresholds_are_d78() -> None:
     assert bt.entry_filter_rule == EntryFilterRule()
 
 
+@pytest.mark.heavy
 def test_run_rank_report_with_and_without_the_filter(
     synth: dict[str, object],  # noqa: F811
     tmp_path: Path,

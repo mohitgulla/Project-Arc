@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from arc.backtest.data import HistoryView
 
 
+@pytest.mark.heavy
 def test_size_override_shrinks_only_and_none_is_the_plain_walk(view: HistoryView) -> None:  # noqa: F811
     tk = {t: _build(view, t) for t in ("AAA", "ZZZ")}
     base = _walk(tk)
@@ -31,6 +32,7 @@ def test_size_override_shrinks_only_and_none_is_the_plain_walk(view: HistoryView
     assert (one.trades["contracts"] == 1).all()
 
 
+@pytest.mark.heavy
 def test_m1_rows_move_the_paths_only_under_path_vol_m1(view: HistoryView) -> None:  # noqa: F811
     from arc.ml.m1.predict import M1_QUANTILES, qtag
 
@@ -95,6 +97,7 @@ def test_ml_arms_refuse_holdout(
         _run(s2, data_dir, ranking_path, tmp_path, phase="holdout")
 
 
+@pytest.mark.heavy
 def test_ml_er_study_without_models_names_the_missing_family(
     data_dir: Path,  # noqa: F811
     ranking_path: Path,  # noqa: F811
@@ -110,6 +113,7 @@ def test_ml_er_study_without_models_names_the_missing_family(
         _run(_spec(arms=arms), data_dir, ranking_path, tmp_path, ml_root=tmp_path / "ml")
 
 
+@pytest.mark.heavy
 def test_m1_direction_grid_cell_without_m1_models_reads_unknown(
     data_dir: Path,  # noqa: F811
     ranking_path: Path,  # noqa: F811

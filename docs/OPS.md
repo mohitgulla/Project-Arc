@@ -2747,16 +2747,25 @@ one of them succeeded (`if: always()`, so a failed part gives a red `check`, nev
 skipped one):
 
 - `static`: `make lock-check lint fmt`
-- `tests (1/3)` … `tests (3/3)`: `make test-rest` with `ARC_TEST_SHARD=<i>/3`. Each test
+- `tests (1/4)` … `tests (4/4)`: `make test-rest` with `ARC_TEST_SHARD=<i>/4`. Each test
   lands in exactly one shard by a crc32 of its node id (`tests/ci_shard.py`).
 - `gate`: `make test-gate` (100% branch coverage of `arc.gate`)
 - `slow`: `make test-slow` (the seeded Monte Carlo tests marked `slow`)
 - `audit`: `make audit` (pip-audit)
+- `heavy (1/2)`, `heavy (2/2)`: `make test-heavy` (full-menu backtest runs marked
+  `heavy`, D144). The `changes` job runs them only when the diff touches a path in
+  `scripts/ci_heavy_paths.py`; an unknown diff counts as yes. `check` accepts a skipped
+  `heavy` only when `changes` succeeded and said it isn't needed.
+
+The whole workflow also runs nightly on main (09:00 UTC) with the heavy tests on, so a
+break from outside those paths shows up within a day. A backtest test that takes about
+2 s or more gets `@pytest.mark.heavy`; if it depends on a new area, add that path to
+`HEAVY_PATHS`. A new push to a PR cancels the PR's older run.
 
 Locally `make check` still runs all of it in one go (`ARC_TEST_SHARD` unset = no
 sharding). Keep the `check` name stable: branch protection matches checks by name, so
 renaming the job quietly removes the requirement. To add or remove shards, change
-both `matrix.shard` and the `/3` in `ARC_TEST_SHARD`.
+both `matrix.shard` and the `/<n>` in `ARC_TEST_SHARD`.
 
 Merge rules:
 

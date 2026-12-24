@@ -239,6 +239,7 @@ def test_pit_corr_matches_pit_matrix() -> None:
     assert pit.correlations(days[20], "AAA", ["BBB"]) == {}  # < 40 returns: unknown
 
 
+@pytest.mark.heavy
 def test_sim_rule_blocks_the_correlated_second_name(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -285,6 +286,7 @@ def test_pipeline_unknown_correlation_blocks_nothing(monkeypatch: pytest.MonkeyP
     assert _cluster_rows(c_on) == []
 
 
+@pytest.mark.heavy
 def test_sim_unknown_correlation_blocks_nothing(tmp_path: Path) -> None:
     """Owner (D131 revision): the fixture walk has too few returns for any pair, so every
     pair is unknown and (not correlated) the rule never skips, even at max 1."""
