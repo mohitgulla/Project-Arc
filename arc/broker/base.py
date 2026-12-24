@@ -68,6 +68,9 @@ class MlegOrder(BaseModel):
     limit_price: Decimal
     time_in_force: str = "day"
     client_order_id: str | None = None
+    # E29.4 (D142): Robinhood needs each leg's open/close effect; Arc's orders open or
+    # close a whole structure, so one value covers every leg. Alpaca ignores it.
+    position_effect: Literal["open", "close"] = "open"
 
 
 class BrokerOrderStatus(BaseModel):
@@ -135,6 +138,42 @@ class BrokerActivity(BaseModel):
 # are gate tokens, ``arc1.``/``arc2.``). Reconcile reports a stray fill with it
 # as ``fill_test`` instead of ``fill_unknown``.
 TEST_CLIENT_ORDER_PREFIX = "test."
+
+
+# ---------------------------------------------------------------------------
+# Venue outcomes that are not an order (E29.4, D142)
+# ---------------------------------------------------------------------------
+
+
+class OrderNotSent(Exception):  # noqa: N818 - an outcome, not a failure of the code
+    """``submit_mleg`` answered without creating any order (nothing to cancel or poll).
+
+    *review* is the venue's simulate answer (stored on the attempt).
+    """
+
+    def __init__(self, detail: str, *, review: dict[str, Any] | None = None) -> None:
+        self.detail = detail
+        self.review = review
+        super().__init__(detail)
+
+
+class ShadowOrder(OrderNotSent):
+    """The live-order gates are closed: the order was reviewed only (a shadow attempt)."""
+
+
+class OrderRefusedByVenue(OrderNotSent):
+    """The venue's pre-trade checks (or its tick rule) refused the order before placing."""
+
+
+class MultiLegUnavailable(OrderNotSent):
+    """The venue refused a multi-leg order; spreads must be dropped, never legged in."""
+
+
+class OrderAmbiguous(Exception):  # noqa: N818
+    """The place call failed with no answer and no listed order matched: state unknown.
+
+    The venue never sees it again (no retry); opens are halted until it is resolved.
+    """
 
 
 # ---------------------------------------------------------------------------

@@ -62,6 +62,12 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
+from arc.broker.base import (
+    MultiLegUnavailable,
+    OrderAmbiguous,
+    OrderNotSent,
+    ShadowOrder,
+)
 from arc.budget.orders import REFUSED_DETAIL_PREFIX, OrderBudgetConfig, can_submit, count_orders
 from arc.context.ttl import to_db
 from arc.execution.fills import apply_fill, fill_net_price, record_fill
@@ -80,6 +86,7 @@ from arc.execution.submission import (
     submit,
 )
 from arc.gate.band import PriceBand
+from arc.gate.halt import HaltScope
 from arc.gate.rules import proposal_hash as hash_proposal
 from arc.gate.ticks import TickGrid, legs_grid
 from arc.gate.token import BandToken, TokenError, parse_any
@@ -158,6 +165,7 @@ class AttemptRecord:
     fill_price: Decimal | None = None
     adopted: bool = False  # D71: found by client_order_id after a submit error
     detail: str = ""
+    review: dict[str, Any] | None = None  # E29.4: the venue's review answer (Robinhood)
     regate: int = 0  # D101: 0 = the approved band, n = the n-th re-gated band
 
 
@@ -418,7 +426,7 @@ def _record_fill(c: _Ctx, a: AttemptRecord, st: BrokerOrderStatus) -> None:
 def _attempt(c: _Ctx, step: int, price: Decimal, regate: int = 0) -> tuple[AttemptRecord, str]:
     """Send and work one attempt. Returns the record and a verdict:
     ``filled`` | ``partial`` | ``next`` | ``refused`` | ``rejected`` | ``unconfirmed`` |
-    ``submit_failed`` (D71)."""
+    ``submit_failed`` (D71) | ``shadow`` (E29.4)."""
     if c.proposal is None or c.decision is None or c.halt is None:
         msg = "a ladder attempt needs the proposal, its gate decision and the halt switch"
         raise ValueError(msg)
@@ -468,9 +476,73 @@ def _attempt(c: _Ctx, step: int, price: Decimal, regate: int = 0) -> tuple[Attem
             source="pre_check" if cross else None,
         )
         return a, "refused"
+    except OrderNotSent as exc:  # E29.4: the venue reviewed it; no order exists
+        return a, _not_sent(c, a, exc)
+    except OrderAmbiguous as exc:  # E29.4: never re-sent; opens halted
+        return a, _ambiguous(c, a, exc)
     except Exception as exc:  # noqa: BLE001 - D71: the order may exist; resolve it
         return a, _unknown_submit(c, a, exc)
     return a, _work(c, a, broker_id)
+
+
+def _not_sent(c: _Ctx, a: AttemptRecord, exc: OrderNotSent) -> str:
+    """E29.4 (D142): a shadow attempt or a venue refusal; nothing to poll or cancel.
+
+    Verdicts: ``shadow`` (gates closed: reviewed only, the ladder stops) or
+    ``rejected`` (the venue's pre-trade checks, tick or multi-leg refusal).
+    """
+    a.review = exc.review
+    a.detail = exc.detail
+    facts: dict[str, Any] = {
+        "step": a.step,
+        "limit": str(a.limit_price),
+        "client_order_id": a.client_order_id,
+        "review": exc.review,
+    }
+    if isinstance(exc, ShadowOrder):
+        a.status = "shadow"
+        c.move(a.order_id, OrderState.CANCELLED, f"{REFUSED_DETAIL_PREFIX}: {exc.detail}")
+        c.journal(Choice.NOTED, ReasonCode.ORDER_SHADOW, exc.detail, **facts)
+        return "shadow"
+    a.status = "rejected"
+    c.move(a.order_id, OrderState.CANCELLED, f"{REFUSED_DETAIL_PREFIX}: {exc.detail}")
+    multi = isinstance(exc, MultiLegUnavailable)
+    c.journal(
+        Choice.REJECTED,
+        ReasonCode.ORDER_VENUE_REFUSED,
+        exc.detail,
+        **facts,
+        multi_leg_unavailable=True if multi else None,
+    )
+    return "rejected"
+
+
+def _ambiguous(c: _Ctx, a: AttemptRecord, exc: OrderAmbiguous) -> str:
+    """E29.4 (D142): a place lost its answer and no listed order matched it.
+
+    The attempt is never re-sent; new opens are halted (the reconcile or the
+    owner resolves the ``unknown`` intent). Verdict ``unconfirmed``.
+    """
+    a.status = "unconfirmed"
+    a.detail = str(exc)
+    assert c.halt is not None  # noqa: S101 - checked by _attempt
+    rec = c.halt.halt(
+        actor=_ACTOR,
+        reason=f"Robinhood order {a.client_order_id[-6:]} state unknown: {exc}"[:300],
+        now=c.clock(),
+        run_id=c.run_id,
+        scope=HaltScope.OPENS,
+    )
+    c.journal(
+        Choice.FAILED,
+        ReasonCode.ORDER_AMBIGUOUS,
+        a.detail,
+        step=a.step,
+        limit=str(a.limit_price),
+        client_order_id=a.client_order_id,
+        halt_id=rec.id,
+    )
+    return "unconfirmed"
 
 
 def _work(c: _Ctx, a: AttemptRecord, broker_id: str, first: BrokerOrderStatus | None = None) -> str:
@@ -913,7 +985,7 @@ def _walk(
         elif verdict == "unconfirmed":
             out.status = ExecStatus.UNCONFIRMED
             out.detail = a.detail
-        elif verdict == "submit_failed":
+        elif verdict == "submit_failed" or verdict == "shadow":
             out.status, out.detail = ExecStatus.CANCELLED, a.detail
         else:  # refused / rejected
             out.status = ExecStatus.REJECTED

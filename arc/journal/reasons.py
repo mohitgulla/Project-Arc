@@ -282,6 +282,10 @@ class ReasonCode(StrEnum):
     ORDER_STALE_BAND = "order:stale_band"  # D34: re-priced mid left the gate-approved band
     ORDER_BAND_MOVED = "order:band_moved"  # D101: market ran past the band; re-gate or stop
     ORDER_SUBMIT_FAILED = "order:submit_failed"  # D71: submit errored; broker has no such order
+    # E29.4 (D142): Robinhood attempts that never became an order
+    ORDER_SHADOW = "order:shadow"  # live-order gates closed: reviewed only
+    ORDER_VENUE_REFUSED = "order:venue_refused"  # review order_checks / tick / multi-leg refusal
+    ORDER_AMBIGUOUS = "order:ambiguous"  # place lost its answer, no match: opens halted
     # D69 (E15.3): opposite side of another arm on the shared account (pre-check or 403)
     CROSS_ARM_CONFLICT = "order:cross_arm_conflict"
     # exit (E6.2: E2.4 policy on open structures)
@@ -558,6 +562,9 @@ REASON_LABELS: dict[ReasonCode, str] = {
     ReasonCode.ORDER_STALE_BAND: "Order stopped: price left the approved band",
     ReasonCode.ORDER_BAND_MOVED: "Market moved past the approved price band",
     ReasonCode.ORDER_SUBMIT_FAILED: "Order not taken by the broker (submit failed)",
+    ReasonCode.ORDER_SHADOW: "Shadow order: reviewed by the venue, not placed",
+    ReasonCode.ORDER_VENUE_REFUSED: "Order refused by the venue's pre-trade checks",
+    ReasonCode.ORDER_AMBIGUOUS: "Order state unknown after a lost answer (opens halted)",
     ReasonCode.CROSS_ARM_CONFLICT: "Order refused: opposite side of another experiment arm",
     ReasonCode.EXIT_TAKE_PROFIT: "Exit: profit target hit",
     ReasonCode.EXIT_STOP: "Exit: stop hit",

@@ -51,6 +51,7 @@ from arc.broker.robinhood.oauth import (
 from arc.broker.robinhood.schema_snapshot import check_schema, load_lock, schema_hash
 from arc.broker.robinhood.tools import (
     ALLOWED_TOOLS,
+    GATED_WRITES,
     NEVER_ALLOWED,
     ToolArgumentsError,
     ToolNotAllowed,
@@ -113,21 +114,27 @@ def test_live_orders_lock_date_is_first_2027_session() -> None:
     assert is_session(LIVE_ORDERS_NOT_BEFORE)
 
 
-def test_place_option_order_is_not_allow_listed() -> None:
-    assert "place_option_order" not in ALLOWED_TOOLS
-    assert "cancel_option_order" not in ALLOWED_TOOLS
+def test_gated_writes_are_exactly_place_cancel_decline() -> None:
+    """E29.4 owner update (D142): three gated writes, nothing else; exercise never."""
+    assert {"place_option_order", "cancel_option_order", "decline_trade_approval"} == GATED_WRITES
     assert {"exercise_option", "cancel_option_exercise", "place_equity_order"} <= NEVER_ALLOWED
+    assert "replace_option_order" in NEVER_ALLOWED
     assert not set(ALLOWED_TOOLS) & NEVER_ALLOWED
-    assert {s.kind for s in ALLOWED_TOOLS.values()} == {"read", "simulate"}
-    assert [n for n, s in ALLOWED_TOOLS.items() if not s.retryable] == ["review_option_order"]
+    assert {s.kind for s in ALLOWED_TOOLS.values()} == {"read", "simulate", "gated_write"}
+    assert sorted(n for n, s in ALLOWED_TOOLS.items() if not s.retryable) == [
+        "cancel_option_order",
+        "decline_trade_approval",
+        "place_option_order",
+        "review_option_order",
+    ]
 
 
 def test_every_write_tool_in_the_fixture_is_refused() -> None:
-    """Every fixture tool that is not a read (by name) is off the allow-list."""
+    """Every fixture tool that is not a read, the review or a gated write is refused."""
     for t in fixture_tools():
         name = t["name"]
         if name in ALLOWED_TOOLS:
-            assert name.startswith(("get_", "review_option_order")), name
+            assert name.startswith(("get_", "review_option_order")) or name in GATED_WRITES, name
         else:
             with pytest.raises(ToolNotAllowed):
                 prepare_call(name, {}, PIN)

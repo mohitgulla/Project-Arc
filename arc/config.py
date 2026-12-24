@@ -922,6 +922,16 @@ class ArcSettings(BaseSettings):
             "validated to False and applied from the store only (like auto_approve.live)."
         ),
     )
+    live_orders_enabled: bool = Field(
+        default=False,
+        description=(
+            "D142 (E29.4): the owner's go-live switch for real Robinhood orders (key "
+            "`live.orders_enabled`, confirm code to turn on). Off = every order runs as a "
+            "review_option_order shadow attempt. Real orders also wait for the code "
+            "constant arc.broker.robinhood.LIVE_ORDERS_NOT_BEFORE whatever this says. "
+            "Never from an env var: validated to False and applied from the store only."
+        ),
+    )
     auto_approve_slippage_tolerance: Annotated[float, Field(gt=0.0, le=10.0)] = Field(
         default=1.5,
         description=(
@@ -1677,6 +1687,9 @@ class ArcSettings(BaseSettings):
         if self.live_gate_met:
             log.warning("live_gate_met forced off (set by arc:live-gate in the store only)")
             self.live_gate_met = False
+        if self.live_orders_enabled:
+            log.warning("live_orders_enabled forced off (owner switch in the store only, D142)")
+            self.live_orders_enabled = False
         if self.env is not ArcEnv.LIVE:
             return self
         if not self.auto_approve_scorecard_gate:
@@ -1705,7 +1718,7 @@ class ArcSettings(BaseSettings):
 PER_ENV_SWITCHES: frozenset[str] = frozenset({"auto_approve", "auto_exit_defined_risk"})
 # D70: live-only fields the validators force off; only the store's live key turns them
 # on, applied after validation by arc.control.effective.apply_changes.
-STORE_ONLY_LIVE_FIELDS: frozenset[str] = PER_ENV_SWITCHES | {"live_gate_met"}
+STORE_ONLY_LIVE_FIELDS: frozenset[str] = PER_ENV_SWITCHES | {"live_gate_met", "live_orders_enabled"}
 
 
 def get_settings(**overrides: object) -> ArcSettings:

@@ -40,12 +40,14 @@ __all__ = [
     "open_legs",
 ]
 
-#: Alpaca order statuses that can still trade (the rest are terminal).
+#: Order statuses that can still trade (the rest are terminal). ``pending_approval``
+#: is a Robinhood trade approval still waiting in the app (E29.4: counts as open).
 OPEN_ORDER_STATUSES = frozenset(
     {
         "new",
         "accepted",
         "pending_new",
+        "pending_approval",
         "accepted_for_bidding",
         "partially_filled",
         "pending_replace",

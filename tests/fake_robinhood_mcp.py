@@ -57,6 +57,7 @@ class FakeRobinhood:
         self.mcp_calls: list[dict[str, Any]] = []  # JSON-RPC payloads received
         self.mcp_status_script: list[int] = []  # statuses to answer before normal handling
         self.tool_answers: dict[str, Any] = {}
+        self.drop_reply_for: set[str] = set()  # tools whose reply is dropped after processing
         self.token_delay_s = 0.0
         self.require_session = True
         self.sse = False
@@ -307,7 +308,11 @@ class FakeRobinhood:
                     self._reply(msg, {"tools": fake.tools})
                 elif method == "tools/call":
                     p = msg["params"]
-                    self._reply(msg, fake.answer(p["name"], p.get("arguments") or {}))
+                    answer = fake.answer(p["name"], p.get("arguments") or {})
+                    if p["name"] in fake.drop_reply_for:  # processed, answer lost (E29.4)
+                        self.close_connection = True
+                        return
+                    self._reply(msg, answer)
                 else:
                     self._json(
                         200,

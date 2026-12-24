@@ -190,6 +190,9 @@ NEVER_TUNABLE: frozenset[str] = frozenset(
         # account x order_budget_daily_max), never set by hand.
         "order_budget_account_max",
         "alpaca_rate_lock_dir",
+        # D142 (E29.4): a code constant, arc.broker.robinhood.LIVE_ORDERS_NOT_BEFORE;
+        # named here so no key that looks like it can ever be registered.
+        "live_orders_not_before",
     }
 )
 
@@ -440,6 +443,18 @@ _STATIC: tuple[Tunable, ...] = (
         hard_ceiling=10,
         env="live",
         ref="D70",
+    ),
+    _s(
+        "live.orders_enabled",
+        Group.ACCOUNT,
+        _B,
+        "Send real orders to the live venue (Robinhood). Off: every live order is only "
+        "simulated (a shadow review, nothing placed). No real order is ever sent before "
+        "2027-01-04 whatever this says. Turning it on needs the one-time confirm code.",
+        Risk.TRUE,
+        field="live_orders_enabled",
+        env="live",
+        ref="D142",
     ),
     _s(
         "live.max_contracts_until_gate",

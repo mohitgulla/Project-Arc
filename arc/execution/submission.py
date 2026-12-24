@@ -173,6 +173,20 @@ def _payload_at(proposal: Proposal, limit_price: Decimal | None) -> OrderPayload
     return payload.model_copy(update={"limit_price": Decimal(limit_price)})
 
 
+def _is_live_venue(broker: object, config: ArcSettings) -> bool:
+    """E29.4 (D142): the one non-paper venue ``submit`` may reach.
+
+    ``ARC_ENV=live`` **and** the broker is the Robinhood adapter. Its own rails
+    (review first, date lock, owner switch, shadow attempts) then decide whether
+    anything is placed; every other live broker is still refused (``not_paper``).
+    """
+    if config.env is not ArcEnv.LIVE:
+        return False
+    from arc.broker.robinhood.broker import RobinhoodBroker
+
+    return isinstance(broker, RobinhoodBroker)
+
+
 def build_order(
     proposal: Proposal,
     token: str,
@@ -180,8 +194,12 @@ def build_order(
     step: int = 0,
     limit_price: Decimal | None = None,
     arm_code: str | None = None,
+    closing: bool = False,
 ) -> MlegOrder:
-    """Broker order for attempt ``step`` of ``proposal`` at ``limit_price`` (default: its limit)."""
+    """Broker order for attempt ``step`` of ``proposal`` at ``limit_price`` (default: its limit).
+
+    *closing* (E29.4) marks every leg ``close`` for a venue that needs the effect.
+    """
     payload = _payload_at(proposal, limit_price)
     legs = [MlegLeg(symbol=x.symbol, side=x.side, ratio_qty=x.ratio_qty) for x in payload.legs]
     return MlegOrder(
@@ -190,6 +208,7 @@ def build_order(
         limit_price=payload.limit_price,
         time_in_force=payload.time_in_force,
         client_order_id=attempt_order_id(token, step, arm_code=arm_code),
+        position_effect="close" if closing else "open",
     )
 
 
@@ -235,6 +254,7 @@ def _check(
     supports_mleg: bool = True,
     closing: bool = False,
     arm_code: str | None = None,
+    live_venue: bool = False,
 ) -> MlegOrder:
     if now.tzinfo is None or now.utcoffset() is None:
         raise SubmitRefused(RefusalCode.BAD_TIME, "`now` must be timezone-aware")
@@ -244,7 +264,7 @@ def _check(
         require_trading_allowed(halt, closing=closing)
     except TradingHaltedError as exc:
         raise SubmitRefused(RefusalCode.HALTED, str(exc)) from exc
-    if config.env is not ArcEnv.PAPER:
+    if config.env is not ArcEnv.PAPER and not live_venue:
         raise SubmitRefused(RefusalCode.NOT_PAPER, f"ARC_ENV={config.env} (Phase 1 is paper only)")
     # E13.11 (D1/D56): a single-leg-only venue (Robinhood) never receives a spread.
     if not supports_mleg and len(proposal.structure.legs) > 1:
@@ -265,7 +285,9 @@ def _check(
     try:
         if token is None:
             raise TokenError(TokenErrorCode.MISSING, "gate decision carries no token")
-        order = build_order(proposal, token, step=step, limit_price=limit_price, arm_code=arm_code)
+        order = build_order(
+            proposal, token, step=step, limit_price=limit_price, arm_code=arm_code, closing=closing
+        )
         # D69: the gate verifies its own id; an arm's code is stripped first.
         verify_client_order_id(
             parse_order_id(order.client_order_id).gate_id,
@@ -337,6 +359,7 @@ def submit(
             supports_mleg=getattr(broker, "supports_mleg", True) is not False,
             closing=closing,
             arm_code=broker_arm_code(broker),
+            live_venue=_is_live_venue(broker, config),
         )
     except SubmitRefused as exc:
         log.warning("execution.submit_refused", code=str(exc.code), detail=exc.detail, step=step)

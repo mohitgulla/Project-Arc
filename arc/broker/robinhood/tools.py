@@ -10,10 +10,13 @@ here **before any network I/O** (before a token is even fetched):
   (``~/.arc/live.env``); a caller-supplied different number raises
   :class:`~arc.broker.robinhood.account.AccountPinError`.
 
-v1 is read + simulate. ``place_option_order`` is deliberately absent (E29.4 adds it
-behind :data:`~arc.broker.robinhood.LIVE_ORDERS_NOT_BEFORE` and the owner switch);
-:data:`NEVER_ALLOWED` lists tools no Arc version may ever call (exercise, equity and
-crypto orders, watchlist/alert/scan writes, approval declines).
+v1 was read + simulate. E29.4 adds exactly three ``gated_write`` tools
+(``place_option_order``, ``cancel_option_order``, ``decline_trade_approval``,
+:data:`GATED_WRITES`); :class:`~arc.broker.robinhood.mcp_client.McpClient` sends them
+only through ``call_write``, which refuses a place before
+:data:`~arc.broker.robinhood.LIVE_ORDERS_NOT_BEFORE` and while the owner switch is off.
+:data:`NEVER_ALLOWED` lists tools no Arc version may ever call (exercise, replace,
+equity and crypto orders, advanced orders, watchlist/alert/scan writes).
 
 Argument names follow the live ``tools/list`` snapshot (E29.2, 2026-12-23,
 ``tests/fixtures/robinhood/tools_list.json``); :func:`check_models_against` reports
@@ -30,6 +33,7 @@ from arc.broker.robinhood.account import AccountPin, AccountPinError
 
 __all__ = [
     "ALLOWED_TOOLS",
+    "GATED_WRITES",
     "NEVER_ALLOWED",
     "ToolArgumentsError",
     "ToolNotAllowed",
@@ -205,7 +209,7 @@ class ToolSpec(BaseModel):
 
     name: str
     args: type[_Args]
-    kind: Literal["read", "simulate"]
+    kind: Literal["read", "simulate", "gated_write"]
 
     @property
     def takes_account(self) -> bool:
@@ -217,11 +221,37 @@ class ToolSpec(BaseModel):
         return self.kind == "read"
 
 
-def _spec(name: str, args: type[_Args], kind: Literal["read", "simulate"] = "read") -> ToolSpec:
+def _spec(
+    name: str, args: type[_Args], kind: Literal["read", "simulate", "gated_write"] = "read"
+) -> ToolSpec:
     return ToolSpec(name=name, args=args, kind=kind)
 
 
-#: v1 allow-list: reads + ``review_option_order`` (simulate). Nothing else exists.
+# -- gated writes (E29.4) ------------------------------------------------------
+
+
+class PlaceOptionOrder(ReviewOptionOrder):
+    """A real order. Only the Robinhood broker adapter sends it, through
+    :meth:`~arc.broker.robinhood.mcp_client.McpClient.call_write`, which re-checks
+    :data:`~arc.broker.robinhood.LIVE_ORDERS_NOT_BEFORE` and the owner switch.
+    ``ref_id`` is Robinhood's idempotency key (Arc sends the attempt's client order id).
+    """
+
+    ref_id: str = Field(min_length=1, max_length=256)
+
+
+class CancelOptionOrder(_AccountArgs):
+    order_id: str = Field(min_length=1)
+
+
+class DeclineTradeApproval(_AccountArgs):
+    """Only for Arc's own pending approval requests (cancel of a pending order, halt cleanup)."""
+
+    approval_id: str = Field(min_length=1)
+
+
+#: The allow-list: reads + ``review_option_order`` (simulate) + three gated writes
+#: (owner update on E29.4, D142: nothing else). Nothing else exists.
 ALLOWED_TOOLS: dict[str, ToolSpec] = {
     s.name: s
     for s in (
@@ -240,15 +270,23 @@ ALLOWED_TOOLS: dict[str, ToolSpec] = {
         _spec("get_option_positions", GetOptionPositions),
         _spec("get_option_orders", GetOptionOrders),
         _spec("review_option_order", ReviewOptionOrder, "simulate"),
+        _spec("place_option_order", PlaceOptionOrder, "gated_write"),
+        _spec("cancel_option_order", CancelOptionOrder, "gated_write"),
+        _spec("decline_trade_approval", DeclineTradeApproval, "gated_write"),
     )
 }
 
-#: Never callable by any Arc version (D142 rails). ``place_option_order`` and
-#: ``cancel_option_order`` are not here: E29.4 adds them behind the date lock.
+#: The only tools of kind ``gated_write`` (pinned by a test).
+GATED_WRITES: frozenset[str] = frozenset(
+    n for n, s in ALLOWED_TOOLS.items() if s.kind == "gated_write"
+)
+
+#: Never callable by any Arc version (D142 rails).
 NEVER_ALLOWED: frozenset[str] = frozenset(
     {
         "exercise_option",
         "cancel_option_exercise",
+        "replace_option_order",
         "place_equity_order",
         "review_equity_order",
         "cancel_equity_order",
@@ -258,7 +296,6 @@ NEVER_ALLOWED: frozenset[str] = frozenset(
         "place_advanced_order",
         "cancel_advanced_order",
         "review_advanced_order",
-        "decline_trade_approval",
         "create_watchlist",
         "update_watchlist",
         "follow_watchlist",

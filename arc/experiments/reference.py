@@ -136,6 +136,8 @@ ARM_OWN_TABLES: frozenset[str] = frozenset(
         "routine_state",
         "run_manifests",
         "candidates",  # the rows behind synced ``candidate`` entries (sync_shared_context)
+        # E29.4 (D142): live-venue order intents (never on an arm; the live store's own)
+        "robinhood_order_intents",
     }
 )
 """Tables the scanned code reads that stay per arm (never synced from control)."""

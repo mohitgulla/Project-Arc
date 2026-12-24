@@ -198,17 +198,27 @@ class CostModel(BaseModel):
 
 
 def load_cost_model(
-    path: Path | str | None = None, *, overrides: Mapping[tuple[str, ...], object] | None = None
+    path: Path | str | None = None,
+    *,
+    overrides: Mapping[tuple[str, ...], object] | None = None,
+    venue: str | None = None,
 ) -> CostModel:
     """Load and validate the cost config (default: ``config/costs.yaml``).
 
     *overrides* (D26, ``path -> value`` into the file) patch it before validation.
+    *venue* (E29.4, D142): a ``venues.<venue>`` block, when present, replaces the
+    matching ``costs`` keys (e.g. ``robinhood``'s fee table); ``None`` or an
+    unlisted venue gets ``costs`` unchanged.
     """
     from arc.utils.yamlpatch import apply_overrides
 
     p = Path(path) if path is not None else DEFAULT_COSTS_PATH
     data = apply_overrides(yaml.safe_load(p.read_text()) or {}, overrides)
-    return CostModel.model_validate(data.get("costs", data))
+    base = dict(data.get("costs", data))
+    base.pop("venues", None)
+    if venue is not None:
+        base.update((data.get("venues") or {}).get(venue) or {})
+    return CostModel.model_validate(base)
 
 
 def _valid_quote(bid: float | None, ask: float | None) -> bool:

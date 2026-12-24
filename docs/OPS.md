@@ -187,12 +187,16 @@ experiment arm's `keys_env`). The registry key is
 - `ARC_ENV=live` still requires `~/.arc/live.env` to exist; besides that check only
   `arc/broker/robinhood/` reads it (the `ARC_ROBINHOOD_ACCOUNT` pin, D142), and
   `alpaca/live` is a stub.
-- **Robinhood (D1 → D142):** the E29 chain builds the adapter. E29.1 adds the
-  read-only MCP client (`arc robinhood login|status|tools`, see the E29.1 section at
-  the end of this file); the registry still maps `robinhood/live/*` to the stub
-  until E29.4.
+- **Robinhood (D1 → D142):** the E29 chain builds the adapter. E29.1 added the
+  read-only MCP client (`arc robinhood login|status|tools`, see the E29 sections at
+  the end of this file). E29.4 maps `robinhood/live/mcp` to the real
+  `RobinhoodBroker` (`ARC_ENV=live` + the live store only); `robinhood/live/rest`
+  stays a stub (there is no REST venue). Real orders are locked until
+  `LIVE_ORDERS_NOT_BEFORE = 2027-01-04` and the owner's `live.orders_enabled`; until
+  then every order is a shadow review (E29.4 section at the end of this file).
   D1's constraints (re-checked in D142): no paper mode; OAuth is now DCR + PKCE, not
-  localhost-only; multi-leg is unverified until E29.2, so "single-leg only" stands.
+  localhost-only; E29.2 verified atomic multi-leg reviews, so `supports_mleg` is True
+  (a venue refusal raises `MultiLegUnavailable`; never legged in).
   `arc.execution.submit()` refuses any proposal with more than one leg on an
   adapter with `supports_mleg = False` (`RefusalCode.VENUE_SINGLE_LEG_ONLY`), so a
   future Robinhood adapter can never receive a spread. The arc-gate hook blocks
@@ -3814,10 +3818,12 @@ deterministic code only. The MCP is never registered in a Hermes or Claude profi
   `get_equity_positions|orders|quotes|historicals`, `get_option_chains|instruments|
   quotes|historicals|positions|orders`, `get_trade_approvals`,
   `get_trade_approval_setting`, `review_option_order` (limit only, 1–4 legs). Any other
-  name raises before a token is fetched. `place_option_order` does not exist in the
-  client; E29.4 adds it behind `LIVE_ORDERS_NOT_BEFORE = 2027-01-04` (code constant)
-  and `live.orders_enabled`. Exercise, equity/crypto orders, approval declines and
-  watchlist/alert/scan writes are never allowed.
+  name raises before a token is fetched. E29.4 promotes exactly three **gated
+  writes**, sent only through `McpClient.call_write` (once, never retried):
+  `place_option_order` (refused before `LIVE_ORDERS_NOT_BEFORE = 2027-01-04` ET, a
+  code constant, and while `live.orders_enabled` is off), `cancel_option_order` and
+  `decline_trade_approval` (Arc's own pending approvals only). Exercise, replace,
+  equity/crypto orders and watchlist/alert/scan writes are never allowed.
 - **Account pin:** `ARC_ROBINHOOD_ACCOUNT=<number>` in `~/.arc/live.env` (owner writes
   it; mode 0600). Injected into every call that takes `account_number`; a different
   caller-supplied number raises. Shown only as `••••1234`. From `get_accounts` only
@@ -3891,3 +3897,44 @@ Side-by-side check (read-only; `--db` only stores the instrument map):
       .venv/bin/arc data quotes --tickers SPY,AAPL,MSFT --source both [--dte 35] \
           [--strikes 2] [--db <scratch.db>] [--json]
           # per OCC: bid/ask, spread, quote age, IV (+ source), delta for each source
+
+
+## E29.4 Robinhood broker adapter: review, shadow, place (D142)
+
+`arc/broker/robinhood/broker.py` (`RobinhoodBroker`, registry key
+`robinhood/live/mcp`) is the live venue's `BrokerAdapter`. It is built only with
+`ARC_ENV=live` (the live store `data/arc-live.db`, D70) and the account pin from
+`~/.arc/live.env`; every other process gets `BrokerNotAvailable`. Orders still
+reach it only through `arc.execution.submit()` (gate token + approval), and
+`submit()` waives its `not_paper` refusal for this adapter alone.
+
+- **Review before place, always.** Each ladder attempt runs `review_option_order`
+  first (limit, `regular_hours`, one net `price` + `direction`, all legs in one
+  order, `position_effect` open/close). The answer is stored on the attempt
+  (`AttemptRecord.review`) and on its intent row. A non-empty `order_checks`, an
+  off-tick limit (per-instrument `min_ticks`, coarsest leg wins) or an error answer
+  refuses the order (`order:venue_refused`); a multi-leg refusal raises
+  `MultiLegUnavailable` and is never legged in.
+- **Shadow until go-live.** Placing needs both the code date lock
+  (`arc.broker.robinhood.LIVE_ORDERS_NOT_BEFORE = 2027-01-04`, ET, NEVER_TUNABLE) and
+  the owner switch `live.orders_enabled` (store-only, default off, confirm code to
+  turn on; an env var is forced off). Until both pass, the review is the whole
+  attempt: intent `shadow`, journal `order:shadow`, execution stored `cancelled`
+  with detail `shadow: …`. `McpClient.call_write` re-checks both before the place.
+- **Idempotency.** `robinhood_order_intents` (migration 043) gets a row keyed by
+  the attempt's client order id (sent as `ref_id`) before the review. An id already
+  there is never sent again. A place whose answer was lost is never retried: the
+  adapter lists orders (by `ref_id`) and Arc-matching pending approvals once and
+  adopts the single match; otherwise the intent is `unknown`, the ladder journals
+  `order:ambiguous`, stops as `unconfirmed` and halts opens (scope `opens`).
+  The account number is never stored.
+- **Trade approvals.** A place answered with an `approval_id` gets the broker id
+  `approval:<id>` and status `pending_approval`, which counts as open in the order
+  budget, the ladder and reconcile. Approved resolves to the order whose
+  `ref_id == approval_id`; declined → `cancelled`, expired → `expired`. Cancelling a
+  pending approval declines it, and only one bound to an Arc intent row.
+- **Costs.** `config/costs.yaml` `venues.robinhood` overlays the base model
+  (`load_cost_model(venue="robinhood")`): no commission or OCC fee, ORF only.
+
+Intents are listed read-only from `robinhood_order_intents` on `data/arc-live.db`
+(`ref_id, mode, state, detail`).
