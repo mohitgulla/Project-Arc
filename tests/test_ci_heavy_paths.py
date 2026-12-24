@@ -1,4 +1,4 @@
-"""D144: when CI runs the `heavy` backtest tests, and that skipping them can't hide a failure."""
+"""D144, D145: when CI runs `heavy` and `audit`, and that skipping them can't hide a failure."""
 
 from __future__ import annotations
 
@@ -87,29 +87,32 @@ def test_main_reads_the_diff_and_fails_safe(
     _git(tmp_path, "commit", "-qm", "move out")
     d = _git(tmp_path, "rev-parse", "HEAD")
     monkeypatch.chdir(tmp_path)
-    assert answer(a, b) == "heavy=false\n"
-    assert answer(a, c) == "heavy=true\n"
-    assert answer(c, d) == "heavy=true\n"  # moved out of a relevant path
+    assert answer(a, b) == "heavy=false\naudit=false\n"
+    assert answer(a, c) == "heavy=true\naudit=false\n"
+    assert answer(c, d) == "heavy=true\naudit=false\n"  # moved out of a relevant path
     for base in ("", chp.NO_COMMIT, "deadbeef"):  # nightly, first push, unknown commit
-        assert answer(base, d) == "heavy=true\n"
+        assert answer(base, d) == "heavy=true\naudit=true\n"
+    e = commit("uv.lock")
+    assert answer(d, e) == "heavy=true\naudit=true\n"
 
 
-def _check(jobs: dict[str, Any], results: str, needed: str, heavy: str) -> int:
+def _check(jobs: dict[str, Any], results: str, heavy: str, audit: str) -> int:
     script = jobs["check"]["steps"][0]["run"]
-    env = {"PATH": "/usr/bin:/bin", "RESULTS": results, "HEAVY_NEEDED": needed, "HEAVY": heavy}
+    env = {"PATH": "/usr/bin:/bin", "RESULTS": results, "HEAVY": heavy, "AUDIT": audit}
     # GitHub runs `run:` steps with `bash -e`.
     return subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True).returncode
 
 
-def test_check_accepts_a_skipped_heavy_job_only_when_not_needed(jobs: dict[str, Any]) -> None:
-    ok = "success success success success success success"
-    assert _check(jobs, ok, "true", "success") == 0
-    assert _check(jobs, ok, "false", "skipped") == 0
-    assert _check(jobs, ok, "true", "skipped") != 0
-    assert _check(jobs, ok, "", "skipped") != 0
-    assert _check(jobs, ok, "true", "failure") != 0
-    assert _check(jobs, ok, "true", "cancelled") != 0
-    assert _check(jobs, ok.replace("success", "failure", 1), "false", "skipped") != 0
+def test_check_accepts_a_skipped_job_only_when_not_needed(jobs: dict[str, Any]) -> None:
+    ok = "success success success success success"
+    ran, skipped = "success true", "skipped false"
+    for heavy in (ran, skipped):
+        for audit in (ran, skipped):
+            assert _check(jobs, ok, heavy, audit) == 0
+    for bad in ("skipped true", "skipped ", "failure true", "cancelled true", " "):
+        assert _check(jobs, ok, bad, ran) != 0
+        assert _check(jobs, ok, ran, bad) != 0
+    assert _check(jobs, ok.replace("success", "failure", 1), skipped, skipped) != 0
 
 
 def test_shard_counts_match_the_matrix(jobs: dict[str, Any]) -> None:

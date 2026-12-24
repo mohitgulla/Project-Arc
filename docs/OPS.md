@@ -2751,16 +2751,22 @@ skipped one):
   lands in exactly one shard by a crc32 of its node id (`tests/ci_shard.py`).
 - `gate`: `make test-gate` (100% branch coverage of `arc.gate`)
 - `slow`: `make test-slow` (the seeded Monte Carlo tests marked `slow`)
-- `audit`: `make audit` (pip-audit)
+- `audit`: `make audit` (pip-audit). Runs only when the dependencies change, and nightly
+  (D145): a new advisory would otherwise turn every open PR red at once.
 - `heavy (1/4)` … `heavy (4/4)`: `make test-heavy` (full-menu backtest runs marked
   `heavy`, D144). The `changes` job runs them only when the diff touches a path in
   `scripts/ci_heavy_paths.py`; an unknown diff counts as yes. `check` accepts a skipped
-  `heavy` only when `changes` succeeded and said it isn't needed.
+  `heavy` or `audit` only when `changes` succeeded and said it isn't needed.
 
 The whole workflow also runs nightly on main (09:00 UTC) with the heavy tests on, so a
 break from outside those paths shows up within a day. A backtest test that takes about
 2 s or more gets `@pytest.mark.heavy`; if it depends on a new area, add that path to
 `HEAVY_PATHS`. A new push to a PR cancels the PR's older run.
+
+**Red main → Slack (D145).** The Hermes cron `arc-ci-watch` (hourly, no LLM;
+`hermes/ci/install.sh`) posts to #project-arc when the newest finished run on main of `CI`
+or `Future clock` is red (once per run), when it is green again, and when no nightly run
+has started for 30 h.
 
 Locally `make check` still runs all of it in one go (`ARC_TEST_SHARD` unset = no
 sharding). Keep the `check` name stable: branch protection matches checks by name, so
@@ -2794,6 +2800,12 @@ A live integration test that genuinely needs real time (live quotes, RTH checks,
 hook subprocess verifying real token expiry) marks the call with
 `# wall-clock: <reason>` on the same line or in the comment block directly above it.
 Everything else pins the clock.
+
+**Dates about to expire (D145).** `.github/workflows/future-clock.yml` runs the suite every
+night with the machine's clock 60 days ahead (`faketime`), so a test whose hard-coded date
+is about to pass fails there about two months early. It is not a required check. Fix a
+failure by pinning the date the code under test uses (`now=`, `as_of=`, `clock=`), not by
+moving the expiry further out. Tests marked `serial` and live integration tests are left out.
 
 ### 5.35 Expiry guard and assignment/exercise (E11.4, D73)
 

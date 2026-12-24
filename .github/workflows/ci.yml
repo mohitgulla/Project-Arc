@@ -111,12 +111,13 @@ jobs:
       - name: make test-slow (seeded Monte Carlo)
         run: make test-slow
 
-  # D144: does this change need the heavy backtest tests? Nightly and manual runs always do.
+  # D144, D145: does this change need `heavy` and `audit`? Nightly and manual runs always do.
   changes:
     name: changes
     runs-on: ubuntu-latest
     outputs:
       heavy: ${{ steps.paths.outputs.heavy }}
+      audit: ${{ steps.paths.outputs.audit }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -161,7 +162,7 @@ jobs:
   # Required status check on main (docs/OPS.md §7). Keep the job id and name `check`
   # stable: branch protection matches it by name, and renaming it silently drops the rule.
   # `if: always()` so a failed or cancelled part reports a red `check`, never a skipped one.
-  # `heavy` may be skipped only when `changes` succeeded and said it isn't needed.
+  # `heavy` and `audit` may be skipped only when `changes` succeeded and said so.
   check:
     name: check
     if: always()
@@ -172,17 +173,22 @@ jobs:
         env:
           RESULTS: >-
             ${{ needs.static.result }} ${{ needs.tests.result }} ${{ needs.gate.result }}
-            ${{ needs.slow.result }} ${{ needs.audit.result }} ${{ needs.changes.result }}
-          HEAVY_NEEDED: ${{ needs.changes.outputs.heavy }}
-          HEAVY: ${{ needs.heavy.result }}
+            ${{ needs.slow.result }} ${{ needs.changes.result }}
+          HEAVY: ${{ needs.heavy.result }} ${{ needs.changes.outputs.heavy }}
+          AUDIT: ${{ needs.audit.result }} ${{ needs.changes.outputs.audit }}
         run: |
-          echo "static tests gate slow audit changes: $RESULTS"
-          echo "heavy: $HEAVY (needed: $HEAVY_NEEDED)"
+          echo "static tests gate slow changes: $RESULTS"
+          echo "heavy (result, needed): $HEAVY"
+          echo "audit (result, needed): $AUDIT"
           for r in $RESULTS; do
             if [ "$r" != "success" ]; then exit 1; fi
           done
-          if [ "$HEAVY" = "skipped" ] && [ "$HEAVY_NEEDED" = "false" ]; then exit 0; fi
-          [ "$HEAVY" = "success" ]
+          for part in "$HEAVY" "$AUDIT"; do
+            case "$part" in
+              "success true" | "skipped false") ;;
+              *) exit 1 ;;
+            esac
+          done
 
   # D86 (E21.1, revising D44 / E10.7): fails only when a PR changes a config leaf an
   # open experiment (spec in config/experiments/live/ without a verdict) tests, unless it
@@ -226,7 +232,10 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: uv run python scripts/strategy_lane_check.py --base "$BASE" --head "$HEAD" --body-file "$RUNNER_TEMP/pr_body.md"
 
+  # D145: only when the dependencies change, and nightly (scripts/ci_heavy_paths.py).
   audit:
+    needs: [changes]
+    if: needs.changes.outputs.audit == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

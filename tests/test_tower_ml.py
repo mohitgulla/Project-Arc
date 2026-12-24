@@ -562,6 +562,7 @@ def test_scope_envelope(full: Path) -> None:
     assert body["shared_from_control"] is False
 
 
+@pytest.mark.serial  # wall-clock budget: runs alone, after the parallel pass (Makefile)
 def test_response_time_on_fixture(full: Path) -> None:
     c = _client(full)
     for url in ("/api/ml/models", f"/api/ml/models/m1/{M1}", "/api/ml/studies"):

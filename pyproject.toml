@@ -83,6 +83,7 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "TCH"]
 "arc/journal/models.py" = ["TC001", "TC003"]
 # Runs under the host's system python3 (macOS: 3.9) from the arc-analyst profile, not the venv.
 "hermes/analyst/arc_analyst.py" = ["UP017", "B905"]
+"hermes/ci/arc_ci_watch.py" = ["UP017"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
