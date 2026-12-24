@@ -60,8 +60,12 @@ class OptionContract(BaseModel):
     open_interest_date: dt.date | None = Field(
         None, description="Alpaca contracts `open_interest_date` (the provider's OI as-of)"
     )
-    oi_source: Literal["cboe", "alpaca"] | None = Field(
-        None, description="Set by the scanner's OI merge (arc.data.oi); None = not merged"
+    oi_source: Literal["cboe", "alpaca", "robinhood"] | None = Field(
+        None,
+        description=(
+            "Set by the scanner's OI merge (arc.data.oi), or robinhood for the venue's own "
+            "OI (E29.3, arc.data.robinhood); None = not merged"
+        ),
     )
     volume_source: Literal["today", "prev_session"] | None = Field(
         None, description="Which session's daily bar `volume` is (arc.data.volume)"
@@ -73,6 +77,18 @@ class OptionContract(BaseModel):
 
     # Timestamp of the snapshot
     quote_timestamp: dt.datetime | None = None
+
+    # E29.3 (D142): per-field provenance of a Robinhood-sourced contract. Left out of
+    # dumps when None (every Alpaca / recorded contract), like the E2.5 fields above.
+    quote_source: Literal["robinhood"] | None = Field(
+        None, description="Venue of bid/ask/sizes/OI/volume (None = the Alpaca default)"
+    )
+    iv_source: Literal["robinhood", "arc"] | None = Field(
+        None, description="robinhood = the venue's IV; arc = Arc's own BSM solve (arc.pricing)"
+    )
+    greeks_source: Literal["robinhood", "arc"] | None = Field(
+        None, description="robinhood = the venue's greeks; arc = Arc's own BSM greeks"
+    )
 
     # Data quality
     quality_flags: list[DataQualityFlag] = Field(default_factory=list)
@@ -91,7 +107,14 @@ class OptionContract(BaseModel):
         return out
 
 
-_OPTIONAL_SOURCE_FIELDS = ("open_interest_date", "oi_source", "volume_source")
+_OPTIONAL_SOURCE_FIELDS = (
+    "open_interest_date",
+    "oi_source",
+    "volume_source",
+    "quote_source",
+    "iv_source",
+    "greeks_source",
+)
 
 
 class UnderlyingQuote(BaseModel):

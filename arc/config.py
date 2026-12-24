@@ -960,6 +960,25 @@ class ArcSettings(BaseSettings):
         default=AlpacaOptionsFeed.INDICATIVE,
         description="Alpaca options data feed (ARC_ALPACA_OPTIONS_FEED). Free tier: indicative.",
     )
+    # E29.3 (D142): which venue answers option chains/quotes. alpaca = the pre-E29.3
+    # provider, byte for byte; robinhood = real-time quotes from the Robinhood MCP
+    # (read-only data tools, OAuth tokens in ~/.arc/robinhood/). ARC_ENV=live forces
+    # robinhood (the live venue prices on its own quotes).
+    options_quote_source: Literal["alpaca", "robinhood"] = Field(
+        default="alpaca",
+        description=(
+            "E29.3 (D142): option chain/quote source (ARC_OPTIONS_QUOTE_SOURCE). alpaca "
+            "(default) = Alpaca indicative; robinhood = real-time Robinhood MCP quotes. "
+            "Forced to robinhood when ARC_ENV=live."
+        ),
+    )
+    robinhood_calls_per_minute: Annotated[int, Field(ge=1, le=2000)] = Field(
+        default=600,
+        description=(
+            "E29.3: client-side cap on Robinhood MCP data calls per minute (E29.2 hit no "
+            "limit at 2,349/min; an Arc tick needs < 50)."
+        ),
+    )
     alpaca_history_feed: Literal["sip", "iex"] = Field(
         default="sip",
         description=(
@@ -1625,6 +1644,14 @@ class ArcSettings(BaseSettings):
         """
         if self.env is not ArcEnv.LIVE:
             return self
+        if self.options_quote_source != "robinhood":
+            # E29.3 (D142): the live venue prices on its own quotes.
+            if "options_quote_source" in self.model_fields_set:
+                log.warning(
+                    "options_quote_source forced to robinhood in live",
+                    key="options_quote_source",
+                )
+            self.options_quote_source = "robinhood"
         for name in sorted(PER_ENV_SWITCHES):
             if getattr(self, name):
                 # D85: the paper default is on, so only an explicit value is worth a warning.

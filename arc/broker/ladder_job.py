@@ -461,6 +461,7 @@ def broker_step(ctx: JobContext) -> JobResult:
     arm's paper account.
     """
     from arc.data.alpaca import AlpacaMarketData
+    from arc.data.source import options_market
     from arc.experiments.broker import trading_broker
     from arc.utils.calendar import is_open, now_et
 
@@ -470,7 +471,8 @@ def broker_step(ctx: JobContext) -> JobResult:
         clock=now_et,
         sleep=time.sleep,
         market_open=is_open,
-        market=AlpacaMarketData(),
+        # E29.3 (D142): re-quote on the same source the proposal was priced on.
+        market=options_market(ctx.settings, conn=ctx.conn, alpaca=AlpacaMarketData, merge_oi=False),
     )
 
 

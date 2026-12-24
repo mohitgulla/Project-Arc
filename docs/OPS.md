@@ -3840,3 +3840,54 @@ Commands:
           # approvals on/off, schema hash vs lock; exit 0 only when all is well
       .venv/bin/arc robinhood tools [--snapshot <path>] [--write-lock]
           # server tools vs the allow-list; E29.2 snapshots the live tools/list
+
+
+## E29.3 Robinhood market data: real-time option quotes (D142)
+
+`arc/data/robinhood.py` (`RobinhoodMarketData`) serves option chains and quotes from
+the Robinhood MCP behind the same `MarketDataProvider` protocol as Alpaca. The
+switch is `options_quote_source` (`ARC_OPTIONS_QUOTE_SOURCE`, registry key of the
+same name):
+
+- `alpaca` (default, paper): exactly the pre-E29.3 provider (Alpaca behind the Cboe
+  OI merge). Off-vs-on is proven in-process in `tests/test_data_robinhood.py`.
+- `robinhood`: chains, quotes, OI and volume from Robinhood; history bars stay on
+  Alpaca (regime/VWAP keep their feed) and fall back to `get_equity_historicals`
+  only when no Alpaca keys are set. `ARC_ENV=live` forces `robinhood` (a set
+  `alpaca` is overridden with a warning), because the live venue prices on its own
+  quotes. The scan (`arc/pipeline/env.py`) and the ladder's re-quote
+  (`arc/broker/ladder_job.py`) both follow the switch.
+
+How it reads:
+
+- **Tools (allow_read, no account number):** `get_option_chains`,
+  `get_option_instruments` (paged, 100 rows), `get_option_quotes` (≤ 20 UUIDs per
+  call), `get_equity_quotes`, `get_equity_historicals` (`DATA_TOOLS` in
+  `arc/broker/robinhood/data.py`). The data client is built with no account pin, so
+  any account-bound tool is refused before the network. Only
+  `arc.broker.robinhood.data.market_data_client` opens `~/.arc/robinhood/`.
+- **OCC ↔ UUID map:** table `robinhood_instruments` (migration 042), filled by every
+  chain listing and by single-leg lookups (one `get_option_instruments` call per
+  unknown leg, then cached). No TTL: E29.2 saw no remap; a new UUID for an OCC
+  replaces the old pairing. Kept across store resets (market reference data).
+- **Provenance per field:** `quote_source="robinhood"`; `iv_source` /
+  `greeks_source` = `robinhood`, or `arc` when Robinhood left them null and Arc
+  solved BSM from the mid; `oi_source="robinhood"`. All three new fields are left
+  out of dumps when unset, so Alpaca and recorded payloads are unchanged.
+- **Freshness:** `updated_at` (ns ISO, UTC) → `quote_timestamp`; the shared rules
+  in `arc/data/quality.py` (same as Alpaca) flag `zero_bid`, `missing_greeks` and
+  `stale_timestamp` (> 900 s). An id Robinhood omits from `results` (new listing
+  off-hours) becomes a contract with no quote, flagged `stale_timestamp` +
+  `missing_greeks`; the scanner skips it and `price_structure` refuses it.
+- **Volume:** Robinhood's `volume` is the current session's, labelled `today` once
+  the session opened; before the open it is unlabelled, so the scanner applies the
+  full `min_volume`.
+- **Rate guard:** `robinhood_calls_per_minute` (default 600, a sliding-minute cap per
+  provider; not runtime-tunable). E29.2 measured no limit at 2,349 calls/min; a scan
+  of 20 names needs about 60–100 calls (chain + instrument pages + quote batches).
+
+Side-by-side check (read-only; `--db` only stores the instrument map):
+
+      .venv/bin/arc data quotes --tickers SPY,AAPL,MSFT --source both [--dte 35] \
+          [--strikes 2] [--db <scratch.db>] [--json]
+          # per OCC: bid/ask, spread, quote age, IV (+ source), delta for each source

@@ -136,11 +136,12 @@ class PipelineEnv:
             adapter: BrokerAdapter | None = paper
         else:
             account, positions, adapter = fixture_account, list, None
-        from arc.data.oi import CboeOpenInterestMarket
+        from arc.data.source import options_market
 
-        # E2.5 (D116): Cboe's delayed open interest first, Alpaca's as the fallback.
+        # E2.5 (D116): Cboe's delayed open interest first, Alpaca's as the fallback;
+        # E29.3 (D142): Robinhood's real-time quotes when options_quote_source says so.
         # Inside the tape, so a paired arm replays the merged chain control priced.
-        market: MarketDataProvider = CboeOpenInterestMarket(AlpacaMarketData())
+        market: MarketDataProvider = options_market(settings, conn=conn, alpaca=AlpacaMarketData)
         if conn is not None:
             from arc.experiments.tape import tape_market
 

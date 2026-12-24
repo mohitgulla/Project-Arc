@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from arc.universe.config import LiquidityThresholds
 
 #: Where the screen's near-ATM OI came from (E2.5b).
-ScreenOiSource = Literal["cboe", "alpaca", "mixed"]
+ScreenOiSource = Literal["cboe", "alpaca", "robinhood", "mixed"]
 
 if TYPE_CHECKING:
     from collections.abc import Iterable

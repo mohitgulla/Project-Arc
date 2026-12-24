@@ -31,12 +31,12 @@ from alpaca.trading.requests import GetOptionContractsRequest
 
 from arc.config import AlpacaDataFeed, AlpacaOptionsFeed, get_settings
 from arc.data.base import (
-    DataQualityFlag,
     HistoryBar,
     OptionContract,
     OptionGreeks,
     UnderlyingQuote,
 )
+from arc.data.quality import STALE_SECONDS, check_quality
 from arc.data.volume import VolumeBasis, pick_volume, volume_basis
 from arc.utils.calendar import ET, now_et
 from arc.utils.http_retry import ReadRetryPolicy, install_read_retry
@@ -44,11 +44,7 @@ from arc.utils.ratelimit import AccountRateBucket, bucket_path
 
 log = structlog.get_logger()
 
-# ---------------------------------------------------------------------------
-# Staleness threshold
-# ---------------------------------------------------------------------------
-
-_STALE_SECONDS = 900  # 15 minutes
+_STALE_SECONDS = STALE_SECONDS  # 15 minutes (arc.data.quality)
 
 
 # ---------------------------------------------------------------------------
@@ -88,46 +84,7 @@ def _size(v: object) -> float | None:
     return float(v) if v >= 0 else None
 
 
-def _check_quality(
-    symbol: str,
-    bid: float | None,
-    greeks: OptionGreeks | None,
-    quote_ts: dt.datetime | None,
-    now: dt.datetime,
-) -> list[DataQualityFlag]:
-    """Run data-quality checks on a single option contract snapshot."""
-    flags: list[DataQualityFlag] = []
-
-    # Zero bid
-    if bid is not None and bid == 0.0:
-        flags.append(DataQualityFlag(symbol=symbol, issue="zero_bid", detail="bid=0"))
-
-    # Missing greeks
-    if greeks is None or greeks.delta is None:
-        flags.append(
-            DataQualityFlag(
-                symbol=symbol,
-                issue="missing_greeks",
-                detail="greeks absent or delta=None",
-            )
-        )
-
-    # Stale timestamp
-    if quote_ts is not None:
-        # Ensure both are tz-aware for comparison
-        if quote_ts.tzinfo is None:
-            quote_ts = quote_ts.replace(tzinfo=ET)
-        age = (now - quote_ts).total_seconds()
-        if age > _STALE_SECONDS:
-            flags.append(
-                DataQualityFlag(
-                    symbol=symbol,
-                    issue="stale_timestamp",
-                    detail=f"quote age {age:.0f}s > {_STALE_SECONDS}s",
-                )
-            )
-
-    return flags
+_check_quality = check_quality  # E29.3: shared with the Robinhood adapter
 
 
 # ---------------------------------------------------------------------------
