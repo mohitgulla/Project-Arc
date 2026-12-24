@@ -323,13 +323,15 @@ class TestMaxGain:
     def test_price_ceiling(self) -> None:
         assert R.price_ceiling(_call_spread().legs) == D("1.00")  # the width
         assert R.price_ceiling(G.bull_put().legs) == D("0")  # credit must stay > 0
-        assert R.price_ceiling(G.long_call("SPY", EXP_R, 736, "37.6").legs) is None
+        assert R.price_ceiling(G.long_call("SPY", EXP_R, 736, "37.6", as_of=G.AS_OF).legs) is None
 
     def test_max_gain_cap(self) -> None:
         assert R.max_gain_cap(_call_spread().legs, TICK) == D("0.99")
         assert R.max_gain_cap(_call_spread().legs, D("0.05")) == D("0.95")
         assert R.max_gain_cap(G.bull_put().legs, TICK) == D("-0.01")
-        assert R.max_gain_cap(G.long_call("SPY", EXP_R, 736, "37.6").legs, TICK) is None
+        assert (
+            R.max_gain_cap(G.long_call("SPY", EXP_R, 736, "37.6", as_of=G.AS_OF).legs, TICK) is None
+        )
 
     def test_regression_review_quotes_band_capped_below_width(self) -> None:
         """SPY 736/737 C, combo NBBO [0.47, 2.51]: the far touch is past the $1 width."""

@@ -44,13 +44,27 @@ def _settings() -> ArcSettings:
 
 def _cheap() -> Any:  # $4.00 debit on a $10-wide bull call: $400 max loss / lot
     return debit_vertical(
-        "c", "XOM", EXP, long_strike=170, long_premium=6.0, short_strike=180, short_premium=2.0
+        "c",
+        "XOM",
+        EXP,
+        long_strike=170,
+        long_premium=6.0,
+        short_strike=180,
+        short_premium=2.0,
+        as_of=DAY,
     )
 
 
 def _dear() -> Any:  # $25 debit on a $50-wide bull call: $2,500 / lot > the $1,875 cap
     return debit_vertical(
-        "c", "MU", EXP, long_strike=1000, long_premium=60, short_strike=1050, short_premium=35
+        "c",
+        "MU",
+        EXP,
+        long_strike=1000,
+        long_premium=60,
+        short_strike=1050,
+        short_premium=35,
+        as_of=DAY,
     )
 
 
@@ -122,7 +136,14 @@ def test_menu_shrinks_to_a_passing_lot_count() -> None:
 
 def test_menu_structure_skips_credit_items() -> None:
     cr = credit_vertical(
-        "p", "XOM", EXP, short_strike=160, short_premium=3.0, long_strike=150, long_premium=1.0
+        "p",
+        "XOM",
+        EXP,
+        short_strike=160,
+        short_premium=3.0,
+        long_strike=150,
+        long_premium=1.0,
+        as_of=DAY,
     )
     item = {
         "ticker": "XOM",
