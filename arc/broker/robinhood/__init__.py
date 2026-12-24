@@ -1,0 +1,39 @@
+"""Robinhood Agentic Trading MCP client (E29.1, PLAN D142).
+
+Deterministic Python code that talks to Robinhood's hosted MCP server
+(``https://agent.robinhood.com/mcp/trading``) as a plain JSON-RPC transport. No LLM
+ever sees or drives this connection: the MCP is never registered in a Hermes or
+Claude profile (the arc-gate hook blocks every ``*robinhood*`` tool, E13.11).
+
+Modules:
+
+* :mod:`~arc.broker.robinhood.oauth`: dynamic client registration, PKCE S256,
+  the loopback redirect (``127.0.0.1``, random port, ``iss`` check), the token
+  store in ``~/.arc/robinhood/`` (dir 0700, files 0600) and single-flight refresh
+  under an ``fcntl`` lock (refresh tokens are single-use and rotate on every grant).
+* :mod:`~arc.broker.robinhood.account`: the account pin read from ``~/.arc/live.env``
+  (``ARC_ROBINHOOD_ACCOUNT``), masked to its last 4 everywhere.
+* :mod:`~arc.broker.robinhood.tools`: the client-side tool allow-list (reads plus
+  ``review_option_order``), pydantic argument models, account-pin injection.
+* :mod:`~arc.broker.robinhood.mcp_client`: JSON-RPC over streamable HTTP
+  (``Mcp-Session-Id``), timeouts, bounded retries for reads only.
+* :mod:`~arc.broker.robinhood.schema_snapshot`: the hash of the allow-listed tools'
+  ``inputSchema``; a mismatch with the committed lock is schema drift.
+
+E29.1 places no orders: ``place_option_order`` is not on the allow-list, and
+:data:`LIVE_ORDERS_NOT_BEFORE` (never tunable) is the date before which the E29.4
+adapter must refuse it whatever the owner's ``live.orders_enabled`` switch says.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+
+__all__ = ["LIVE_ORDERS_NOT_BEFORE", "MCP_URL"]
+
+#: The hosted MCP endpoint (streamable HTTP) and the OAuth protected resource.
+MCP_URL = "https://agent.robinhood.com/mcp/trading"
+
+#: D142: no real Robinhood order before the first NYSE session of 2027. A code
+#: constant on purpose: no registry key, env var or config file can move it.
+LIVE_ORDERS_NOT_BEFORE = _dt.date(2027, 1, 4)

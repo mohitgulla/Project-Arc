@@ -1,0 +1,21 @@
+{
+ "sha256": "2bf8f4565f90067c45e4ca7cdd21c2fc93ddc8bb23837dea741bffbffbf77cf3",
+ "source": "hand-built fixture tests/fixtures/robinhood/tools_list.json (E29.1); E29.2 re-pins from the live tools/list",
+ "tools": [
+  "get_accounts",
+  "get_equity_historicals",
+  "get_equity_orders",
+  "get_equity_positions",
+  "get_equity_quotes",
+  "get_option_chains",
+  "get_option_historicals",
+  "get_option_instruments",
+  "get_option_orders",
+  "get_option_positions",
+  "get_option_quotes",
+  "get_portfolio",
+  "get_trade_approval_setting",
+  "get_trade_approvals",
+  "review_option_order"
+ ]
+}
