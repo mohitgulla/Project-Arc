@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -26,7 +27,7 @@ def jobs() -> dict[str, Any]:
         "arc/pricing/bs.py",
         "arc/gate/rules.py",
         "config/ranking.yaml",
-        "config/experiments/e75a_c_ev_cost.yaml",
+        "config/experiments/backtest/e75a_c_ev_cost.yaml",
         "tests/test_backtest_sim.py",
         "uv.lock",
         ".github/workflows/ci.yml",
@@ -39,16 +40,25 @@ def test_relevant_paths_need_the_heavy_tests(path: str) -> None:
 def test_unrelated_paths_do_not() -> None:
     assert not chp.matching(
         ["docs/PLAN.md", "web/src/App.tsx", "arc/slack/client.py", "arc/broker/robinhood/broker.py"]
+        + ["config/experiments/live/verdicts/XP-3.yaml", "tests/fixtures/robinhood/quotes.json"]
     )
 
 
-def test_every_file_with_a_heavy_test_triggers_itself() -> None:
+def test_heavy_test_files_and_the_test_modules_they_import_trigger_the_run() -> None:
     marker = "@pytest.mark." + "heavy"
-    files = [
-        str(p.relative_to(REPO)) for p in (REPO / "tests").glob("*.py") if marker in p.read_text()
-    ]
-    assert files
-    assert sorted(chp.matching(files)) == sorted(files)
+    todo = [p for p in (REPO / "tests").glob("*.py") if marker in p.read_text()]
+    assert todo
+    seen: set[Path] = set()
+    while todo:
+        p = todo.pop()
+        if p in seen:
+            continue
+        seen.add(p)
+        mods = re.findall(r"^\s*(?:from|import) tests\.(\w+)", p.read_text(), re.M)
+        mods += re.findall(r"^\s*from tests import (\w+)", p.read_text(), re.M)
+        todo += [REPO / "tests" / f"{m}.py" for m in mods]
+    files = sorted(str(p.relative_to(REPO)) for p in seen)
+    assert [f for f in files if not chp.matching([f])] == []
 
 
 def _git(repo: Path, *args: str) -> str:
