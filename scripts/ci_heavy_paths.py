@@ -1,8 +1,11 @@
-"""Does this change need the heavy backtest tests? (D144; CI job `changes`)
+"""Which optional CI jobs does this change need? (D144, D145; CI job `changes`)
 
     python3 scripts/ci_heavy_paths.py --base <sha> --head <sha>
 
-Prints ``heavy=true`` or ``heavy=false`` (append it to ``$GITHUB_OUTPUT``). Tests marked
+Prints ``heavy=true|false`` and ``audit=true|false`` (append to ``$GITHUB_OUTPUT``).
+
+``audit`` (pip-audit) depends only on the locked dependencies, and a new advisory turns it
+red on every open PR at once, so it runs when they change and every night. Tests marked
 ``heavy`` rebuild full option menus on synthetic data, about a third of the suite's time,
 so CI runs them only when a changed file can move their result, plus every night on main.
 
@@ -81,12 +84,21 @@ HEAVY_PATHS = (
     "tests/ci_shard.py",
 )
 
+AUDIT_PATHS = (
+    "pyproject.toml",
+    "uv.lock",
+    "Makefile",
+    ".github/workflows/ci.yml",
+    "scripts/ci_heavy_paths.py",
+)
+
 NO_COMMIT = "0" * 40  # GitHub's `before` on the first push of a branch
 
 
-def matching(changed: Iterable[str]) -> list[str]:
-    """The changed paths that call for the heavy tests."""
-    return [p for p in changed if any(fnmatchcase(p, g) for g in HEAVY_PATHS)]
+def matching(changed: Iterable[str], globs: Iterable[str] = HEAVY_PATHS) -> list[str]:
+    """The changed paths that match one of ``globs`` (default: the heavy tests' paths)."""
+    globs = tuple(globs)
+    return [p for p in changed if any(fnmatchcase(p, g) for g in globs)]
 
 
 def changed_files(base: str, head: str) -> list[str] | None:
@@ -107,10 +119,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--head", default="")
     a = ap.parse_args(argv)
     changed = changed_files(a.base, a.head)
-    hits = None if changed is None else matching(changed)
-    why = "no usable diff, running everything" if hits is None else ", ".join(hits[:10]) or "none"
-    sys.stderr.write(f"files that need the heavy tests: {why}\n")
-    sys.stdout.write(f"heavy={'false' if hits == [] else 'true'}\n")
+    for job, globs in (("heavy", HEAVY_PATHS), ("audit", AUDIT_PATHS)):
+        hits = None if changed is None else matching(changed, globs)
+        why = "no usable diff" if hits is None else ", ".join(hits[:10]) or "none"
+        sys.stderr.write(f"files that need {job}: {why}\n")
+        sys.stdout.write(f"{job}={'false' if hits == [] else 'true'}\n")
     return 0
 
 
