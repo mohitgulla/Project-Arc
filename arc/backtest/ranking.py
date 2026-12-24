@@ -54,7 +54,6 @@ from typing import TYPE_CHECKING, Any, Literal
 import numpy as np
 import pandas as pd
 import structlog
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from arc.account_profiles import BuyingPower, load_account_profiles
@@ -112,6 +111,7 @@ from arc.scanner.rank import (
 from arc.sizing import size_contracts
 from arc.structures import analyze, format_occ
 from arc.utils.calendar import ET
+from arc.utils.yamlload import safe_load
 from arc.utils.yamlpatch import deep_merge, overlay_body
 
 if TYPE_CHECKING:
@@ -488,10 +488,10 @@ def load_ranking_file(
     ranking file does not know fail validation (``extra="forbid"``).
     """
     p = Path(path) if path is not None else DEFAULT_RANKING_PATH
-    data: dict[str, Any] = yaml.safe_load(p.read_text()) or {}
+    data: dict[str, Any] = safe_load(p.read_text()) or {}
     for o in overlays:
         # The free-text `experiment:` header says what the overlay tests; not config.
-        data = deep_merge(data, overlay_body(yaml.safe_load(Path(o).read_text())))
+        data = deep_merge(data, overlay_body(safe_load(Path(o).read_text())))
     return RankingFile.model_validate(data)
 
 

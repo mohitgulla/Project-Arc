@@ -64,6 +64,7 @@ from arc.backtest.study_adopt import (
     weekly_cap_or_raise,
 )
 from arc.experiments.models import document_hash
+from arc.utils.yamlload import safe_load
 from arc.utils.yamlpatch import deep_merge
 
 if TYPE_CHECKING:
@@ -319,7 +320,7 @@ def ml_study_hash(spec: MlStudySpec) -> str:
 def load_ml_spec(path: Path) -> MlStudySpec:
     """A spec file; its id must match the file name (``ML-<n>.yaml``)."""
     try:
-        spec = MlStudySpec.model_validate(yaml.safe_load(path.read_text()) or {})
+        spec = MlStudySpec.model_validate(safe_load(path.read_text()) or {})
     except (OSError, yaml.YAMLError) as exc:
         msg = f"{path}: {exc}"
         raise ValueError(msg) from exc
@@ -1031,7 +1032,7 @@ def spec_file_text(spec: MlStudySpec, *, approval: str) -> str:
     )
     doc = spec.model_dump(mode="json", exclude_defaults=True)
     text = head + yaml.safe_dump(doc, sort_keys=False, allow_unicode=True, width=88)
-    again = MlStudySpec.model_validate(yaml.safe_load(text))
+    again = MlStudySpec.model_validate(safe_load(text))
     if ml_study_hash(again) != h:  # pragma: no cover - guards a serialisation change
         msg = f"{spec.id}: the spec file does not re-parse to the locked hash"
         raise AdoptStudyError(msg)
@@ -1061,7 +1062,7 @@ def _committed(study_id: str, studies_dir: Path, main: MainView | None) -> list[
         path = f"{SPECS_DIR}/{study_id}.yaml"
         text = main.files(SPECS_DIR).get(path)
         if text is not None:
-            spec = MlStudySpec.model_validate(yaml.safe_load(text) or {})
+            spec = MlStudySpec.model_validate(safe_load(text) or {})
             out.append((f"origin/main:{path}", ml_study_hash(spec)))
     return out
 

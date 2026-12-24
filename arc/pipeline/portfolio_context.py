@@ -22,7 +22,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import structlog
-import yaml
 from pydantic import ConfigDict
 
 from arc.gate.caps import AllocTier, OpenRisk, alloc_tier, deployed_max_loss
@@ -43,6 +42,7 @@ from arc.positions.portfolio import (
 )
 from arc.structures import parse_occ, structure_stance
 from arc.utils.calendar import ET, dte_calendar
+from arc.utils.yamlload import safe_load
 
 if TYPE_CHECKING:
     import sqlite3
@@ -89,7 +89,7 @@ UNKNOWN_SECTOR = "unknown"
 def load_sectors(path: Path | str | None = None) -> dict[str, str]:
     """``ticker -> sector`` from ``config/sectors.yaml`` (unknown names map to ``unknown``)."""
     p = Path(path) if path is not None else DEFAULT_SECTORS_PATH
-    data = yaml.safe_load(p.read_text()) or {}
+    data = safe_load(p.read_text()) or {}
     out: dict[str, str] = {}
     for sector, tickers in (data.get("sectors") or {}).items():
         for t in tickers or []:
@@ -107,7 +107,7 @@ def load_sector_etfs(path: Path | str | None = None) -> dict[str, str]:
     ``sectors:`` and every value a ticker (raises ``ValueError`` otherwise).
     """
     p = Path(path) if path is not None else DEFAULT_SECTORS_PATH
-    data = yaml.safe_load(p.read_text()) or {}
+    data = safe_load(p.read_text()) or {}
     sectors = set((data.get("sectors") or {}).keys())
     out: dict[str, str] = {}
     for sector, etf in (data.get("sector_etf") or {}).items():
@@ -125,7 +125,7 @@ def load_industries(path: Path | str | None = None) -> dict[str, str]:
     two industries is a config error.
     """
     p = Path(path) if path is not None else DEFAULT_SECTORS_PATH
-    data = yaml.safe_load(p.read_text()) or {}
+    data = safe_load(p.read_text()) or {}
     out: dict[str, str] = {}
     for industry, tickers in (data.get("industries") or {}).items():
         for t in tickers or []:

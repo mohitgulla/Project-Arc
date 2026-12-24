@@ -24,7 +24,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from arc.features.market_health import HealthThresholds
@@ -46,6 +45,7 @@ from arc.routines.config import (
     StrikeLevelsSettings,
     VolumeProfileSettings,
 )
+from arc.utils.yamlload import safe_load
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -180,7 +180,7 @@ def load_strategy_data(path: Path | str | None) -> dict[str, Any]:
     p = Path(path) if path is not None else DEFAULT_STRATEGY_PATH
     if not p.is_file():
         return {}
-    data = yaml.safe_load(p.read_text()) or {}
+    data = safe_load(p.read_text()) or {}
     if not isinstance(data, dict):
         msg = f"{p}: top level must be a mapping"
         raise ValueError(msg)
