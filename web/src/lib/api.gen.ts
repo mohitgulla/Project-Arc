@@ -2656,7 +2656,7 @@ export interface components {
              * Prev Close Source
              * @description arc_close, or broker_last_equity when no Arc close exists (fallback)
              */
-            prev_close_source?: ("arc_close" | "broker_last_equity") | null;
+            prev_close_source?: ("arc_close" | "broker_last_equity" | "venue_sod") | null;
             /**
              * Prev Equity
              * @description Start-of-day equity: Arc's prior-session close (E5.9b, D43)
@@ -2825,7 +2825,7 @@ export interface components {
              * Start Source
              * @description For 'prev close': arc_close (Arc's prior EOD mark) or broker_last_equity
              */
-            start_source?: ("arc_close" | "broker_last_equity") | null;
+            start_source?: ("arc_close" | "broker_last_equity" | "venue_sod") | null;
             /**
              * Start Value
              * @description Equity at the range start
@@ -6075,7 +6075,7 @@ export interface components {
              * Intraday Prev Close Source
              * @description arc_close, or broker_last_equity when no Arc close exists
              */
-            intraday_prev_close_source?: ("arc_close" | "broker_last_equity") | null;
+            intraday_prev_close_source?: ("arc_close" | "broker_last_equity" | "venue_sod") | null;
             performance?: components["schemas"]["Performance"] | null;
             /** Realized */
             realized?: string | null;

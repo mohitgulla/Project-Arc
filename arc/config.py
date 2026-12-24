@@ -30,6 +30,7 @@ from arc.account_profiles import (
     sleeve_for_dte,
     sleeve_of,
 )
+from arc.live_limits import LiveLimits, load_live_limits
 
 if TYPE_CHECKING:
     import datetime as dt
@@ -922,6 +923,18 @@ class ArcSettings(BaseSettings):
             "validated to False and applied from the store only (like auto_approve.live)."
         ),
     )
+    live_limits_file: Path | None = Field(
+        default=None,
+        description="E29.5 (D142): ARC_LIVE_LIMITS_FILE; None -> config/live.yaml (live only).",
+    )
+    live_limits: LiveLimits | None = Field(
+        default=None,
+        description=(
+            "E29.5 (D142): the resolved live-only hard caps (config/live.yaml + D26 `live.*` "
+            "overrides). Loaded when ARC_ENV=live, None in paper. A live open with no limits "
+            "fails closed (gate rule live_limits)."
+        ),
+    )
     live_orders_enabled: bool = Field(
         default=False,
         description=(
@@ -1537,10 +1550,19 @@ class ArcSettings(BaseSettings):
         """If ARC_ENV=live, require ~/.arc/live.env to exist."""
         if self.env is ArcEnv.LIVE and not _LIVE_ENV_PATH.is_file():
             msg = (
-                f"ARC_ENV=live requires {_LIVE_ENV_PATH} to exist. "
-                "Phase 1 is paper-only; this file must NOT be created yet."
+                f"ARC_ENV=live requires {_LIVE_ENV_PATH} to exist (the Robinhood account "
+                "pin, D142; written by the owner only)."
             )
             raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _resolve_live_limits(self) -> ArcSettings:
+        """E29.5 (D142): live loads config/live.yaml; paper never carries live limits."""
+        if self.env is not ArcEnv.LIVE:
+            self.live_limits = None
+        elif self.live_limits is None:
+            self.live_limits = load_live_limits(self.live_limits_file)
         return self
 
     @model_validator(mode="after")
@@ -1654,6 +1676,11 @@ class ArcSettings(BaseSettings):
         """
         if self.env is not ArcEnv.LIVE:
             return self
+        if (self.broker_venue, self.broker_transport) != ("robinhood", "mcp"):
+            # E29.5 (D142): the live venue is the Robinhood MCP account, nothing else.
+            if {"broker_venue", "broker_transport"} & self.model_fields_set:
+                log.warning("broker forced to robinhood/mcp in live", key="broker_venue")
+            self.broker_venue, self.broker_transport = "robinhood", "mcp"
         if self.options_quote_source != "robinhood":
             # E29.3 (D142): the live venue prices on its own quotes.
             if "options_quote_source" in self.model_fields_set:

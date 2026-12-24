@@ -295,16 +295,20 @@ def test_live_still_needs_live_env_file(monkeypatch: pytest.MonkeyPatch, tmp_pat
         settings(env="live")
 
 
-def test_live_env_resolves_only_to_the_stub(
+def test_live_env_resolves_only_to_robinhood(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    """E29.5 (D142): live forces robinhood/mcp; the adapter still needs a pin + store."""
     import arc.config as C
 
     live_env = tmp_path / "live.env"
-    live_env.write_text("")  # existence only; nothing reads it
+    live_env.write_text("")  # existence only; no ARC_ROBINHOOD_ACCOUNT pin
     monkeypatch.setattr(C, "_LIVE_ENV_PATH", live_env)
-    s = settings(env="live")
-    with pytest.raises(BrokerNotAvailable, match="alpaca/live/rest"):
+    s = settings(env="live", broker_venue="alpaca", broker_transport="rest")
+    assert (s.broker_venue, s.broker_transport) == ("robinhood", "mcp")
+    monkeypatch.setattr(C, "get_settings", lambda: s)
+    monkeypatch.setattr("arc.broker.robinhood.account.load_account_pin", lambda path=None: None)
+    with pytest.raises(BrokerNotAvailable, match="robinhood/live/mcp"):
         resolve_broker(s)
 
 

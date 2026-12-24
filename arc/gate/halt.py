@@ -40,7 +40,7 @@ from typing import TYPE_CHECKING
 import structlog
 from pydantic import BaseModel, ConfigDict
 
-from arc.gate.rules import check_daily_loss, evaluate
+from arc.gate.rules import check_daily_loss, daily_loss_threshold, evaluate
 from arc.utils.calendar import ET, is_session
 
 if TYPE_CHECKING:
@@ -209,7 +209,8 @@ def daily_loss_halt_reason(account: AccountSnapshot, config: ArcSettings, ticks:
     if account.last_equity <= 0:
         return f"{daily_loss_breach(account, config)} on {ticks} tick{plural}"
     loss = (account.last_equity - account.equity) / account.last_equity
-    return f"day loss {loss:.2%} >= {config.daily_loss_halt_pct:.2%} on {ticks} tick{plural}"
+    limit = daily_loss_threshold(config)  # E29.5: the live cap in live
+    return f"day loss {loss:.2%} >= {limit:.2%} on {ticks} tick{plural}"
 
 
 class DailyLossTicks(BaseModel):

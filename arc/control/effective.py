@@ -31,6 +31,7 @@ from arc.control.registry import Target, TunableError, lookup, write_raw
 from arc.control.store import ConfigChange, ConfigChangeRepo
 from arc.exits.policy import DEFAULT_EXITS_PATH, load_exit_config
 from arc.experiments.config import DEFAULT_EXPERIMENTS_PATH, load_experiments_config
+from arc.live_limits import DEFAULT_LIVE_LIMITS_PATH, load_live_limits
 from arc.routines.config import DEFAULT_ROUTINES_PATH, load_routines
 from arc.routines.strategy import DEFAULT_STRATEGY_PATH, strategy_path_for
 from arc.scanner.rank import DEFAULT_RANKING_PATH, load_ranking_config
@@ -69,6 +70,7 @@ YAML_PATHS: dict[Target, Path] = {
     Target.RANKING: DEFAULT_RANKING_PATH,
     Target.EXPERIMENTS: DEFAULT_EXPERIMENTS_PATH,
     Target.UNIVERSE: DEFAULT_UNIVERSE_CONFIG,
+    Target.LIVE: DEFAULT_LIVE_LIMITS_PATH,  # E29.5 (D142)
 }
 
 
@@ -138,6 +140,7 @@ def yaml_overrides(
     *,
     routines_path: Path | str | None = None,
     profiles_path: Path | str | None = None,
+    live_path: Path | str | None = None,
 ) -> dict[str, dict[tuple[str, ...], Any]]:
     """``target -> {path: value}`` for every applied YAML-targeted override."""
     out: dict[str, dict[tuple[str, ...], Any]] = {}
@@ -146,6 +149,7 @@ def yaml_overrides(
         Target.ROUTINES: routines_path,
         Target.STRATEGY: strategy_path_for(routines_path) if routines_path else None,
         Target.PROFILES: profiles_path,
+        Target.LIVE: live_path,
     }
     for key, change in sorted(changes.items(), key=lambda kv: kv[1].id):
         try:
@@ -342,18 +346,29 @@ def apply_changes(
             log.error("control.override_invalid", key=key, change_id=change.id, error=str(exc))
             continue
         data = trial
-    yaml_ov = yaml_overrides(changes, profiles_path=base.account_profiles_file)
+    yaml_ov = yaml_overrides(
+        changes, profiles_path=base.account_profiles_file, live_path=base.live_limits_file
+    )
     for target, pairs in overlay_overrides(overlay).items():
         if target in (Target.ROUTINES.value, Target.STRATEGY.value):
             continue  # routines / strategy overlay: effective_routines()
         yaml_ov.setdefault(target, {}).update(pairs)
     if data.get("account_profile") != base.account_profile or yaml_ov.get("account_profiles"):
         data["account_profile_spec"] = None
+    if yaml_ov.get(Target.LIVE.value):
+        data["live_limits"] = None  # E29.5: re-resolved below with the live.* overrides
     data["config_version"] = version
     settings = ArcSettings.model_validate(data)
     profiles = load_account_profiles(
         settings.account_profiles_file, overrides=yaml_ov.get("account_profiles")
     )
+    if settings.env.value == "live" and yaml_ov.get(Target.LIVE.value):
+        try:
+            post["live_limits"] = load_live_limits(
+                settings.live_limits_file, overrides=yaml_ov[Target.LIVE.value]
+            )
+        except ValueError as exc:  # past a hard limit: keep the file's values
+            log.error("control.live_limits_override_invalid", error=str(exc))
     settings = settings.model_copy(
         update={"account_profile_spec": profiles.get(settings.account_profile), **post}
     )

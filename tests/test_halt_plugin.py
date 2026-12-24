@@ -25,6 +25,12 @@ def _load() -> Any:
 plugin = _load()
 
 
+@pytest.fixture(autouse=True)
+def _no_live_store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Host state must not matter: no live store unless a test makes one."""
+    monkeypatch.setattr(plugin, "_LIVE_STORE", tmp_path / "no-live.db")
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
@@ -144,3 +150,22 @@ def test_arc_subprocess_gets_a_clean_python_env(monkeypatch: pytest.MonkeyPatch)
     assert not {"PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV"} & set(env)
     assert env["ARC_ENV"] == "paper"
     assert env["PATH"].split(":")[0].endswith(".venv/bin")
+
+
+def test_live_store_gets_the_command_too(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """E29.5 (D142): with a live store, `!halt` also runs as ARC_ENV=live."""
+    envs: list[str] = []
+
+    def fake_run(cmd, **kw):  # noqa: ANN001, ANN003, ANN202
+        envs.append(kw["env"].get("ARC_ENV", ""))
+        return subprocess.CompletedProcess(cmd, 0, stdout=f"ok-{len(envs)}", stderr="")
+
+    monkeypatch.setattr(plugin.subprocess, "run", fake_run)
+    monkeypatch.setenv("ARC_ENV", "paper")
+    assert plugin.run_arc("halt", "x", "U1") == "ok-1" and envs == ["paper"]
+    live = tmp_path / "arc-live.db"
+    live.write_text("")
+    monkeypatch.setattr(plugin, "_LIVE_STORE", live)
+    envs.clear()
+    assert plugin.run_arc("halt", "x", "U1") == "ok-1\n🔴 LIVE: ok-2"
+    assert envs == ["paper", "live"]

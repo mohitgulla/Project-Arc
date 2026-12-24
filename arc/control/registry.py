@@ -84,6 +84,7 @@ class Target(StrEnum):
     RANKING = "ranking"  # config/ranking.yaml (E6.4a: live Net EV floor)
     EXPERIMENTS = "experiments"  # config/experiments.yaml (E10.1: forward A/B defaults)
     UNIVERSE = "universe"  # config/universe.yaml (liquidity screens, D56)
+    LIVE = "live"  # config/live.yaml (E29.5, D142: live-only hard caps)
 
 
 class ValueType(StrEnum):
@@ -193,6 +194,9 @@ NEVER_TUNABLE: frozenset[str] = frozenset(
         # D142 (E29.4): a code constant, arc.broker.robinhood.LIVE_ORDERS_NOT_BEFORE;
         # named here so no key that looks like it can ever be registered.
         "live_orders_not_before",
+        # E29.5 (D142): the live caps file + its resolved model; the keys are live.*.
+        "live_limits_file",
+        "live_limits",
     }
 )
 
@@ -362,6 +366,22 @@ def _s(key: str, group: Group, typ: ValueType, desc: str, risk: Risk, **kw: Any)
 
 _F, _I, _B = ValueType.FLOAT, ValueType.INT, ValueType.BOOL
 
+
+def _live(name: str, typ: ValueType, desc: str, risk: Risk, **kw: Any) -> Tunable:
+    """E29.5 (D142): a ``config/live.yaml`` key ``live.<name>`` (live-only hard caps)."""
+    return Tunable(
+        key=f"live.{name}",
+        group=Group.ACCOUNT,
+        type=typ,
+        description=desc,
+        target=Target.LIVE,
+        risk=risk,
+        path=(name,),
+        ref="D142",
+        **kw,
+    )
+
+
 _STATIC: tuple[Tunable, ...] = (
     # -- account ---------------------------------------------------------------
     _s(
@@ -482,6 +502,78 @@ _STATIC: tuple[Tunable, ...] = (
         field="live_gate_met",
         env="live",
         ref="D70",
+    ),
+    # E29.5 (D142): live-only hard caps, config/live.yaml. Read only by ARC_ENV=live;
+    # the hard ceilings mirror arc.live_limits.HARD_LIMITS (pinned by a test).
+    _live(
+        "per_trade_max_loss",
+        _F,
+        "Worst-case max loss one live open may carry; sizing clamps to it and the gate "
+        "rejects anything above.",
+        Risk.UP,
+        unit="$",
+        min=50.0,
+        max=1000.0,
+        hard_ceiling=1000.0,
+    ),
+    _live(
+        "max_open_positions",
+        _I,
+        "Simultaneous live positions (the new open included).",
+        Risk.UP,
+        unit="positions",
+        min=1,
+        max=6,
+        hard_ceiling=6,
+    ),
+    _live(
+        "max_opens_per_day",
+        _I,
+        "Live open orders Arc may start per ET day (closes never count).",
+        Risk.UP,
+        unit="opens",
+        min=1,
+        max=5,
+        hard_ceiling=5,
+    ),
+    _live(
+        "max_contracts",
+        _I,
+        "Absolute contracts per live open (the cap live.max_contracts_until_gate "
+        "still applies on top until the live gate is met).",
+        Risk.UP,
+        unit="contracts",
+        min=1,
+        max=5,
+        hard_ceiling=5,
+    ),
+    _live(
+        "daily_loss_halt_pct",
+        _F,
+        "Live daily-loss halt: new opens stop when the day loss reaches this share of "
+        "start-of-day equity (paper keeps daily_loss_halt_pct).",
+        Risk.UP,
+        unit="pct",
+        min=0.01,
+        max=0.20,
+        hard_ceiling=0.20,
+    ),
+    _live(
+        "equity_floor",
+        _F,
+        "Below this live equity no new open is allowed and [Ops] is told (closes never blocked).",
+        Risk.DOWN,
+        unit="$",
+        min=1000.0,
+        max=5000.0,
+        hard_ceiling=1000.0,
+    ),
+    _live(
+        "expect_trade_approvals",
+        _B,
+        "The Robinhood 'Trade approvals' setting this stage expects (on = every order waits for "
+        "the owner in the app). A different setting at Robinhood halts new opens.",
+        Risk.FALSE,
     ),
     _s(
         "auto_approve.slippage_tolerance",
