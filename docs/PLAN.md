@@ -558,6 +558,7 @@ IDs below are the card titles on the board. Dependencies are Kanban parent links
 - E29.2 Read-only spike + soak: real schemas, unattended auth, quotes vs Alpaca, review of 2/4-leg spreads (D142) ← E29.0
 - E29.3 Robinhood market data provider: real-time option quotes, OCC↔UUID map (`robinhood_instruments`, migration 042), per-field `quote_source`/`iv_source`/`greeks_source`, shared quality rules (`arc/data/quality.py`), `options_quote_source` (default `alpaca`; `ARC_ENV=live` forces `robinhood`), `arc data quotes` (D142; docs/OPS.md § E29.3) ← E29.2
 - E29.4 RobinhoodBroker adapter: review/place/cancel/reconcile, date lock 2027-01-04 + `live.orders_enabled`, shadow mode (D142) ← E29.3
+- E29.4a Place safety: intent state `placing` (migration 044); a crash mid-place or an unreadable answer is unknown (looked up, opens halted), never absent or refused (D142) ← E29.4
 - E29.5 Live wiring + safety: ARC_ENV=live on Robinhood, `config/live.yaml` caps, kill switches, LIVE labels (D142) ← E29.4, E29.7
 - E29.6 Live shadow soak ≥5 sessions (D142) ← E29.5
 - E29.8 Pre-restart mini audit, paper + live (D142) ← E29.6

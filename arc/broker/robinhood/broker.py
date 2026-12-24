@@ -18,10 +18,17 @@ client. Only :func:`arc.execution.submit` calls :meth:`RobinhoodBroker.submit_ml
 * **Intent before place.** The ``robinhood_order_intents`` row (keyed by the
   attempt's client order id, sent as ``ref_id``) is committed before the review;
   an id already present is never sent again.
-* **No retry of a place.** A place whose answer was lost is ``ambiguous``; the
-  adapter lists orders (``ref_id``) and pending approvals once and adopts the one
-  match, else marks the intent ``unknown`` and raises
-  :class:`~arc.broker.base.OrderAmbiguous` (the ladder halts opens).
+* **No retry of a place.** The intent is committed as ``placing`` right before the
+  place is sent. Only an explicit answer (tool error / JSON-RPC error) or a refusal
+  raised before any I/O is a refusal; after anything else (lost, truncated or
+  unreadable answer) the place is ``ambiguous``: the adapter lists orders
+  (``ref_id``) and pending approvals once and adopts the one match, else marks the
+  intent ``unknown`` and raises :class:`~arc.broker.base.OrderAmbiguous` (the ladder
+  halts opens).
+* **An unresolved place is never "absent" (E29.4a).** A row left ``placing`` (the
+  process died), ``ambiguous`` or ``unknown`` is looked up again by
+  :meth:`RobinhoodBroker.order_status_by_client_id`; without exactly one match it
+  halts opens and raises instead of answering ``None``.
 * **Trade approvals.** A place that needs in-app approval answers with an
   ``approval_id``; the broker id is then ``approval:<id>``. A pending approval is
   status ``pending_approval`` (open in the order budget, the ladder and reconcile);
@@ -56,7 +63,9 @@ from arc.broker.base import (
     ShadowOrder,
 )
 from arc.broker.robinhood import LiveOrdersLocked, live_orders_block
-from arc.broker.robinhood.intents import IntentRepo, IntentRow
+from arc.broker.robinhood.account import AccountPinError
+from arc.broker.robinhood.intents import UNRESOLVED_STATES, IntentRepo, IntentRow
+from arc.broker.robinhood.mcp_client import McpError, ToolCallError
 from arc.broker.robinhood.tools import ToolArgumentsError, ToolNotAllowed
 
 if TYPE_CHECKING:
@@ -101,7 +110,10 @@ _APPROVAL_STATUS: dict[str, str] = {
 _APPROVED = {"APPROVAL_STATE_APPROVED", "APPROVAL_STATE_AUTO_APPROVED"}
 
 _MULTI_LEG_REFUSAL = re.compile(r"multi[\s_-]?leg|spread|strateg", re.IGNORECASE)
-_TRANSPORT_NAMES = {"McpTransportError", "ConnectionError", "Timeout", "ReadTimeout"}
+#: The only place failures that prove no order exists: an explicit venue answer, or a
+#: refusal raised before any I/O. Everything else is ambiguous (fail closed, E29.4a).
+_PLACE_REFUSALS = (McpError, ToolCallError, ToolNotAllowed, ToolArgumentsError, AccountPinError)
+_ACTOR = "arc:robinhood"
 _PAGES = 20
 _ADOPT_WINDOW = dt.timedelta(minutes=5)
 
@@ -147,10 +159,11 @@ def _time(v: object) -> dt.datetime | None:
     return t if t.tzinfo is not None else None
 
 
-def _is_transport(exc: BaseException) -> bool:
-    if isinstance(exc, ConnectionError | TimeoutError):
-        return True
-    return any(c.__name__ in _TRANSPORT_NAMES for c in type(exc).__mro__)
+def _bound_id(row: IntentRow) -> str | None:
+    """The broker id *row* is bound to (order, else pending approval), if any."""
+    if row.order_id:
+        return row.order_id
+    return APPROVAL_PREFIX + row.approval_id if row.approval_id else None
 
 
 def _scrub(node: Any) -> Any:
@@ -457,12 +470,23 @@ class RobinhoodBroker:
         )
 
     def order_status_by_client_id(self, client_order_id: str) -> BrokerOrderStatus | None:
+        """The order under *client_order_id*; ``None`` only when none can exist.
+
+        An unresolved place (module doc) is looked up at Robinhood: one match is
+        adopted; no match or a failed lookup halts opens and raises
+        :class:`OrderAmbiguous`, so no caller settles it as absent.
+        """
         intent = self.intents.get(client_order_id)
         if intent is not None:
-            if intent.order_id:
-                return self.order_status(intent.order_id)
-            if intent.approval_id:
-                return self.order_status(APPROVAL_PREFIX + intent.approval_id)
+            if bid := _bound_id(intent):
+                return self.order_status(bid)
+            if intent.state in UNRESOLVED_STATES:
+                try:
+                    bid = self._resolve(intent)
+                except OrderAmbiguous as exc:
+                    self._halt_opens(intent, exc)
+                    raise
+                return self.order_status(bid)
             if intent.state in ("shadow", "refused", "intent", "reviewed"):
                 return None  # nothing was ever placed under this id
         for o in self._orders():
@@ -604,10 +628,8 @@ class RobinhoodBroker:
 
     def _replayed(self, row: IntentRow) -> str:
         """*row*'s ref_id was attempted already: never send it again."""
-        if row.order_id:
-            return row.order_id
-        if row.approval_id:
-            return APPROVAL_PREFIX + row.approval_id
+        if bid := _bound_id(row):
+            return bid
         if row.state == "shadow":
             raise ShadowOrder(f"shadow: {row.detail}", review=row.review)
         if row.state == "refused":
@@ -639,32 +661,30 @@ class RobinhoodBroker:
     def _place(
         self, ref_id: str, args: dict[str, Any], order: MlegOrder, review: dict[str, Any]
     ) -> str:
+        now, enabled = self.now(), bool(self.orders_enabled())
+        # Committed before the send: if the process dies now, the order may exist.
+        self.intents.update(ref_id, state="placing", now=now)
         try:
             answer = _data(
-                self.client.call_write(
-                    "place_option_order",
-                    args,
-                    now=self.now(),
-                    orders_enabled=bool(self.orders_enabled()),
-                )
+                self.client.call_write("place_option_order", args, now=now, orders_enabled=enabled)
             )
         except LiveOrdersLocked as exc:  # the switch flipped between review and place
             self.intents.update(ref_id, state="shadow", now=self.now(), detail=str(exc))
             raise ShadowOrder(f"shadow: {exc}", review=review) from exc
-        except Exception as exc:  # noqa: BLE001 - classified below
-            if not _is_transport(exc):  # an answer: Robinhood refused it
-                detail = self._redact(f"place refused: {type(exc).__name__}: {exc}")[:500]
-                self.intents.update(ref_id, state="refused", now=self.now(), detail=detail)
-                if len(order.legs) > 1 and _MULTI_LEG_REFUSAL.search(str(exc)):
-                    raise MultiLegUnavailable(detail, review=review) from exc
-                raise OrderRefusedByVenue(detail, review=review) from exc
-            return self._ambiguous(ref_id, args, self._redact(f"{type(exc).__name__}: {exc}")[:500])
+        except _PLACE_REFUSALS as exc:
+            detail = self._redact(f"place refused: {type(exc).__name__}: {exc}")[:500]
+            self.intents.update(ref_id, state="refused", now=self.now(), detail=detail)
+            if len(order.legs) > 1 and _MULTI_LEG_REFUSAL.search(str(exc)):
+                raise MultiLegUnavailable(detail, review=review) from exc
+            raise OrderRefusedByVenue(detail, review=review) from exc
+        except Exception as exc:  # noqa: BLE001 - no readable answer: the order may exist
+            return self._ambiguous(ref_id, self._redact(f"{type(exc).__name__}: {exc}")[:500])
         nested_order = answer.get("order") if isinstance(answer.get("order"), dict) else {}
         nested_appr = answer.get("approval") if isinstance(answer.get("approval"), dict) else {}
         order_id = answer.get("order_id") or nested_order.get("id")
         approval_id = answer.get("approval_id") or nested_appr.get("approval_id")
         if not order_id and not approval_id:
-            return self._ambiguous(ref_id, args, "place answered without an order or approval id")
+            return self._ambiguous(ref_id, "place answered without an order or approval id")
         self.intents.update(
             ref_id,
             state="placed",
@@ -675,34 +695,67 @@ class RobinhoodBroker:
         log.info("robinhood.order_placed", ref=ref_id[-6:], approval=bool(approval_id))
         return str(order_id) if order_id else APPROVAL_PREFIX + str(approval_id)
 
-    def _ambiguous(self, ref_id: str, args: dict[str, Any], why: str) -> str:
-        """The place lost its answer: one listing, adopt the single match, else unknown."""
+    def _ambiguous(self, ref_id: str, why: str) -> str:
+        """The place has no readable answer: one listing, adopt the match, else unknown."""
         self.intents.update(ref_id, state="ambiguous", now=self.now(), detail=why)
         log.error("robinhood.place_ambiguous", ref=ref_id[-6:], error=why)
         row = self.intents.get(ref_id)
         assert row is not None  # noqa: S101
+        return self._resolve(row)
+
+    def _resolve(self, row: IntentRow) -> str:
+        """Look an unresolved place up once: the adopted broker id, or mark it
+        ``unknown`` and raise :class:`OrderAmbiguous`. Never sends anything.
+        """
+        ref_id, why = row.ref_id, row.detail or "the place was sent but no answer was stored"
+        match: tuple[str, str] | None = None
         try:
-            match = self._find(row, args)
+            match = self._find(row)
+            outcome = "no match"
         except Exception as exc:  # noqa: BLE001 - a failed lookup leaves it unknown
-            match = None
-            why = f"{why}; lookup failed: {type(exc).__name__}: {exc}"[:900]
+            outcome = self._redact(f"lookup failed: {type(exc).__name__}: {exc}")[:400]
         if match is not None:
             kind, value = match
-            self.intents.update(
+            wrote = self.intents.update(
                 ref_id,
                 state="adopted",
                 now=self.now(),
                 order_id=value if kind == "order" else None,
                 approval_id=value if kind == "approval" else None,
                 detail=f"{why}; adopted {kind}",
+                only_unresolved=True,
             )
-            log.warning("robinhood.place_adopted", ref=ref_id[-6:], kind=kind)
-            return value if kind == "order" else APPROVAL_PREFIX + value
-        self.intents.update(ref_id, state="unknown", now=self.now(), detail=f"{why}; no match")
-        msg = f"Robinhood place {ref_id[-6:]} state unknown ({why}); not re-sent"
+            if wrote:
+                log.warning("robinhood.place_adopted", ref=ref_id[-6:], kind=kind)
+        elif row.state != "unknown":  # a repeated lookup keeps the first detail
+            self.intents.update(
+                ref_id,
+                state="unknown",
+                now=self.now(),
+                detail=f"{why}; {outcome}",
+                only_unresolved=True,
+            )
+        # Read back: the placing process may have stored its answer meanwhile.
+        stored = self.intents.get(ref_id)
+        if stored is not None and (bid := _bound_id(stored)):
+            return bid
+        log.error("robinhood.place_unknown", ref=ref_id[-6:], outcome=outcome)
+        msg = f"Robinhood place {ref_id[-6:]} state unknown ({why}; {outcome}); not re-sent"
         raise OrderAmbiguous(msg)
 
-    def _find(self, row: IntentRow, args: dict[str, Any]) -> tuple[str, str] | None:
+    def _halt_opens(self, row: IntentRow, exc: OrderAmbiguous) -> None:
+        """Opens-only halt for an unresolved place, once per session per order."""
+        from arc.gate.halt import HaltSwitch
+        from arc.store.repos import HaltRepo
+
+        HaltSwitch(HaltRepo(self.conn)).halt_opens_once(
+            actor=_ACTOR,
+            reason=f"Robinhood order {row.ref_id[-16:]} state unknown; check it in the app",
+            now=self.now(),
+        )
+        log.error("robinhood.opens_halted", ref=row.ref_id[-6:], error=str(exc))
+
+    def _find(self, row: IntentRow) -> tuple[str, str] | None:
         taken = self.intents.adopted_ids()
         since = (row.created_at - _ADOPT_WINDOW).isoformat()
         orders = [
@@ -714,14 +767,17 @@ class RobinhoodBroker:
             return "order", str(orders[0]["id"])
         if orders:
             return None  # two orders under one ref_id: never guess
-        want = {leg["option_id"] for leg in args["legs"]}
+        want = {leg["option_id"] for leg in row.request["legs"]}
+        # Bounded on both sides: a lookup long after a crash must not adopt a later
+        # attempt's approval on the same legs.
         pending = [
             a
             for a in self._approvals()
             if a.get("state") == "APPROVAL_STATE_PENDING"
             and str(a.get("approval_id")) not in taken
             and _option_ids(a.get("proposed_order")) == want
-            and (_time(a.get("created_at")) or row.created_at) >= row.created_at - _ADOPT_WINDOW
+            and abs((_time(a.get("created_at")) or row.created_at) - row.created_at)
+            <= _ADOPT_WINDOW
         ]
         if len(pending) == 1:
             return "approval", str(pending[0]["approval_id"])

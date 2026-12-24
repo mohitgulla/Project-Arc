@@ -105,7 +105,11 @@ def _parse_body(resp: requests.Response, want_id: int) -> dict[str, Any]:
             if line.startswith("data:"):
                 data_lines.append(line[5:].lstrip())
             elif not line and data_lines:
-                msg = json.loads("\n".join(data_lines))
+                try:
+                    msg = json.loads("\n".join(data_lines))
+                except ValueError:  # e.g. a truncated stream: no answer was read
+                    err = "undecodable event-stream data"
+                    raise McpTransportError(err, status=resp.status_code) from None
                 data_lines = []
                 if isinstance(msg, dict) and msg.get("id") == want_id:
                     return msg
@@ -122,6 +126,21 @@ def _parse_body(resp: requests.Response, want_id: int) -> dict[str, Any]:
         err = "answer does not carry the request id"
         raise McpTransportError(err, status=resp.status_code)
     return msg
+
+
+def _raise_rpc_error(msg: dict[str, Any]) -> None:
+    """Raise :class:`McpError` for a JSON-RPC ``error`` object.
+
+    ``error: null`` is no error, and any other non-object is a malformed answer
+    (:class:`McpTransportError`): neither may read as the venue refusing the call.
+    """
+    e = msg.get("error")
+    if e is None:
+        return
+    if not isinstance(e, dict):
+        err = "malformed JSON-RPC error member"
+        raise McpTransportError(err)
+    raise McpError(e.get("code"), _short(str(e.get("message", ""))))
 
 
 class McpClient:
@@ -205,9 +224,7 @@ class McpClient:
             err = f"{method}: HTTP {resp.status_code}"
             raise McpTransportError(err, status=resp.status_code)
         msg = _parse_body(resp, req_id)
-        if "error" in msg:
-            e = msg["error"] if isinstance(msg["error"], dict) else {}
-            raise McpError(e.get("code"), _short(str(e.get("message", ""))))
+        _raise_rpc_error(msg)
         return msg.get("result")
 
     def _notify(self, method: str) -> None:
@@ -233,9 +250,7 @@ class McpClient:
             err = f"initialize: HTTP {resp.status_code}"
             raise McpTransportError(err, status=resp.status_code)
         msg = _parse_body(resp, req_id)
-        if "error" in msg:
-            e = msg["error"] if isinstance(msg["error"], dict) else {}
-            raise McpError(e.get("code"), _short(str(e.get("message", ""))))
+        _raise_rpc_error(msg)
         self.session_id = resp.headers.get("Mcp-Session-Id") or None
         result = msg.get("result") or {}
         self.server_info = result.get("serverInfo")
@@ -315,6 +330,9 @@ class McpClient:
             )
             raise
         result = result or {}
+        if not isinstance(result, dict):
+            err = f"{name}: result is not an object"
+            raise McpTransportError(err)
         ms = round((self.monotonic() - t0) * 1000)
         if result.get("isError"):
             log.warning("robinhood.mcp.tool_error", tool=name, ms=ms)
