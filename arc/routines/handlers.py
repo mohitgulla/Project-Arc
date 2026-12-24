@@ -2577,10 +2577,11 @@ def scalp_tape_line(result: ScalpRunResult) -> str:
         return ""
     if not tape.present:
         return tape.text  # "Options tape: no fresh info (age …)"
-    vix = f"VIX {tape.vix:.1f}" if tape.vix is not None else "VIX n/a"
+    vix = f"VIX {tape.vix:.1f}" if tape.vix is not None else ""  # E2.5c: no source any more
     ratio = f" · 9D/30D {tape.vix9d / tape.vix:.2f}" if tape.vix9d is not None and tape.vix else ""
     n = len(tape.tickers)
-    line = f"Options tape: {vix}{ratio} · {n} ticker{'s' if n != 1 else ''}"
+    head = f"{vix}{ratio} · " if vix else ""
+    line = f"Options tape: {head}{n} ticker{'s' if n != 1 else ''}"
     if result.tape_corroborated:
         line += f" · corroborated {', '.join(sorted(result.tape_corroborated))}"
     return line

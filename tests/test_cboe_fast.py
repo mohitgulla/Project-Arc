@@ -27,6 +27,7 @@ from arc.control.registry import (
     TunableError,
     lookup,
 )
+from arc.data.base import OptionContract, UnderlyingQuote
 from arc.ingest import cboe_fast as cf
 from arc.routines.config import load_routines
 from arc.routines.handlers import BUILTIN_HANDLERS, JobContext, options_fast_source
@@ -58,6 +59,57 @@ def fixture_get(url: str) -> bytes:
     if "symbol_data" in url:
         return (FIX / "symbol_data_opt.csv").read_bytes()
     raise AssertionError(url)
+
+
+class CaptureMarket:
+    """Alpaca-shaped market serving the NVDA capture for any ticker (E2.5c)."""
+
+    def __init__(self, bad: str | None = None) -> None:
+        self.bad = bad
+        self.seen: list[str] = []
+        self.capture = cf.parse_delayed_chain((FIX / "NVDA.json").read_bytes())
+
+    def underlying_quote(self, symbol: str) -> UnderlyingQuote:
+        px = self.capture.spot
+        assert px is not None
+        return UnderlyingQuote(symbol=symbol, bid=px, ask=px, mid=px, timestamp=NOW)
+
+    def history_bars(self, *_: Any, **__: Any) -> list[Any]:
+        return []
+
+    def option_chain(self, ticker: str, start: dt.date, end: dt.date) -> list[OptionContract]:
+        self.seen.append(ticker)
+        if ticker == self.bad:
+            raise ConnectionError(ticker)
+        return [
+            OptionContract(
+                symbol=r.occ_symbol,
+                underlying=ticker,
+                expiration=r.expiry,
+                strike=r.strike,
+                option_type=r.option_type,
+                bid=r.bid,
+                ask=r.ask,
+                bid_size=r.bid_size,
+                ask_size=r.ask_size,
+                implied_volatility=r.iv,
+                open_interest=r.open_interest,
+                open_interest_date=dt.date(2026, 10, 5),  # previous session: fresh
+                volume=r.volume,
+                volume_source="today",
+            )
+            for r in self.capture.rows
+            if start <= r.expiry <= end
+        ]
+
+
+def _run(ctx: JobContext, get: Any = None, market: Any = None, sleep: Any = None) -> Any:
+    return options_fast_source(
+        ctx,
+        get=get or fixture_get,
+        market=market or CaptureMarket(),
+        sleep=sleep or (lambda _: None),
+    )
 
 
 def _quote(price: float, ts: str = "2026-10-06T10:39:16") -> bytes:
@@ -462,54 +514,84 @@ def _latest(conn: sqlite3.Connection, kind: str) -> list[Any]:
 class TestHandler:
     def test_all_parts(self, conn: sqlite3.Connection) -> None:
         sleeps: list[float] = []
-        res = options_fast_source(
-            _ctx(conn, tickers=["NVDA", "AMD"]), get=fixture_get, sleep=sleeps.append
-        )
+        res = _run(_ctx(conn, tickers=["NVDA", "AMD"]), sleep=sleeps.append)
         m = res.metrics
-        assert m["failed_parts"] == [] and m["parts_ok"] == 3
+        assert m["failed_parts"] == [] and m["parts_ok"] == 2
         assert (m["tickers_requested"], m["tickers_fetched"]) == (2, 2)
         assert sleeps == [0.2]  # serial pacing between tickers, none before the first
-        assert res.summary.startswith("VIX 15.40 · 2/2 chains · 200 exchange rows")
+        assert res.summary.startswith("2/2 chains · 200 exchange rows")
         assert [e.subject for e in _latest(conn, "chain_snapshot")] == ["NVDA", "AMD"]
         ev = _latest(conn, "exchange_volume")[0].payload
         assert ev["rows"][0]["underlying"] == "NVDA" and ev["total_rows_parsed"] == 200
-        assert _latest(conn, "index_vols")[0].subject == "market"
-        assert cf.tape_from_store(conn, NOW, dt.timedelta(minutes=30)).startswith(
-            "VIX complex (Cboe"
+        assert _latest(conn, "index_vols") == []  # E2.5c: retired
+        assert "NVDA 242.22" in cf.tape_from_store(conn, NOW, dt.timedelta(minutes=30))
+        scalp = cf.scalp_tape_from_store(conn, NOW, dt.timedelta(minutes=30))
+        assert scalp.present and set(scalp.tickers) == {"NVDA", "AMD"} and scalp.vix is None
+
+    def test_snapshot_matches_the_cboe_parser(self) -> None:
+        """Same numbers as the retired Cboe path on the same capture, source apart."""
+        mkt = CaptureMarket()
+        kw: dict[str, Any] = {
+            "ticker": "NVDA",
+            "today": TODAY,
+            "dte_window": WINDOW,
+            "fetched_at": NOW.isoformat(),
+            "strikes": 3,
+        }
+        old = cf.snapshot_ticker(mkt.capture, **kw)
+        slots: list[int] = []
+        new = cf.snapshot_from_market(
+            mkt,  # type: ignore[arg-type]
+            max_spread_pct=0.05,
+            take=lambda: slots.append(1),
+            **kw,
         )
+        skip = {"source", "quote_ts"}
+        assert new.source == "alpaca"
+        assert new.model_dump(exclude=skip) == old.model_dump(exclude=skip)
+        assert len(slots) >= 3  # the shared Alpaca data budget is used
+
+    def test_previous_session_volume_never_counts(self) -> None:
+        class Prev(CaptureMarket):
+            def option_chain(self, *a: Any) -> list[OptionContract]:
+                return [
+                    c.model_copy(update={"volume_source": "prev_session"})
+                    for c in super().option_chain(*a)
+                ]
+
+        snap = cf.snapshot_from_market(
+            Prev(),  # type: ignore[arg-type]
+            "NVDA",
+            today=TODAY,
+            dte_window=WINDOW,
+            fetched_at=NOW.isoformat(),
+            strikes=3,
+            max_spread_pct=0.05,
+        )
+        assert (snap.call_volume_td, snap.put_volume_td) == (0, 0)
 
     def test_part_isolation(self, conn: sqlite3.Connection) -> None:
         def get(url: str) -> bytes:
-            if "symbol_data" in url or "_VIX.json" in url:
-                raise ConnectionError("down")
-            return fixture_get(url)
+            raise ConnectionError("down")
 
-        res = options_fast_source(_ctx(conn, tickers=["NVDA"]), get=get, sleep=lambda _: None)
-        assert res.metrics["failed_parts"] == ["exchange_volume", "index_vols"]
+        res = _run(_ctx(conn, tickers=["NVDA"]), get=get)
+        assert res.metrics["failed_parts"] == ["exchange_volume"]
         assert res.metrics["parts_ok"] == 1
-        assert "failed: exchange_volume, index_vols" in res.summary
-        assert _latest(conn, "index_vols") == [] and len(_latest(conn, "chain_snapshot")) == 1
+        assert "failed: exchange_volume" in res.summary
+        assert len(_latest(conn, "chain_snapshot")) == 1
 
     def test_all_parts_fail(self, conn: sqlite3.Connection) -> None:
         def down(url: str) -> bytes:
             raise ConnectionError(url)
 
         with pytest.raises(RuntimeError, match="all parts failed"):
-            options_fast_source(_ctx(conn, tickers=["NVDA"]), get=down, sleep=lambda _: None)
+            _run(_ctx(conn, tickers=["NVDA"]), get=down, market=CaptureMarket(bad="NVDA"))
 
     def test_ticker_skips_and_cap(self, conn: sqlite3.Connection) -> None:
         names = [f"T{i:02d}" for i in range(70)]
-        seen: list[str] = []
-
-        def get(url: str) -> bytes:
-            if "/delayed_quotes/options/" in url:
-                seen.append(url.rsplit("/", 1)[1])
-                if url.endswith("T01.json"):
-                    raise ConnectionError("x")
-            return fixture_get(url)
-
-        res = options_fast_source(_ctx(conn, tickers=names), get=get, sleep=lambda _: None)
-        assert len(seen) == 50  # max_tickers
+        mkt = CaptureMarket(bad="T01")
+        res = _run(_ctx(conn, tickers=names), market=mkt)
+        assert len(mkt.seen) == 50  # max_tickers
         assert res.metrics["tickers_skipped"] == {"T01": "fetch_error:ConnectionError"}
         assert res.metrics["tickers_fetched"] == 49
 
@@ -524,10 +606,8 @@ class TestHandler:
         def big(url: str) -> bytes:
             return b"x" * 20_000_001 if "symbol_data" in url else fixture_get(url)
 
-        res = options_fast_source(ctx, get=big, sleep=lambda _: None)
-        assert res.metrics["tickers_skipped"] == {"NVDA": "no_expiry_in_window"}
-        assert res.metrics["failed_parts"] == ["chain_snapshot", "exchange_volume"]
-        assert "max_csv_bytes" in res.metrics["exchange_market_errors"]["opt"]
+        with pytest.raises(RuntimeError, match="NVDA no_expiry_in_window.*max_csv_bytes"):
+            _run(ctx, get=big)
 
     def test_active_list_scope(self, conn: sqlite3.Connection) -> None:
         from arc.routines import handlers
@@ -559,11 +639,11 @@ def test_cli_tape(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     db = tmp_path / "arc.db"
     c = connect(db)
     migrate(c)
-    options_fast_source(_ctx(c, tickers=["NVDA"]), get=fixture_get, sleep=lambda _: None)
+    _run(_ctx(c, tickers=["NVDA"]))
     c.close()
     assert cf.main(["--tape", "--db", str(db), "--now", NOW.isoformat()]) == 0
     out = capsys.readouterr().out
-    assert "VIX complex (Cboe ~15-min delayed, 10:39 ET)" in out
+    assert "NVDA 242.22" in out
     assert cf.main(["--tape", "--db", str(db)]) == 0  # --now defaults to the newest entry
     assert "NVDA 242.22" in capsys.readouterr().out
     with pytest.raises(SystemExit):

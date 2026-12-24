@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import json
 import math
 from pathlib import Path
 from typing import Any
@@ -16,7 +15,7 @@ from arc.data.base import HistoryBar, OptionContract, UnderlyingQuote
 from arc.features.vol import atm_iv_from_chain, atm_term_points, constant_maturity_iv
 from arc.iv import backfill as bf
 from arc.iv import optionstrategist as osf
-from arc.iv.record import CrossCheck, crosscheck_names, iv30_from_chain, parse_cboe_iv30, record_day
+from arc.iv.record import CrossCheck, crosscheck_names, iv30_from_chain, record_day, reference_iv30
 from arc.iv.store import (
     BACKFILL,
     FORWARD,
@@ -192,11 +191,27 @@ def test_iv30_from_chain_errors() -> None:
         iv30_from_chain(m, "X", DAY, max_spread_pct=0.05)
 
 
-def test_parse_cboe_iv30() -> None:
-    assert parse_cboe_iv30(json.dumps({"data": {"iv30": 12.548}})) == pytest.approx(0.12548)
-    assert parse_cboe_iv30(b'{"data": {"iv30": 0}}') is None
-    assert parse_cboe_iv30(b'{"data": {}}') is None
-    assert parse_cboe_iv30(b"not json") is None
+def test_reference_iv30_uses_the_same_contracts() -> None:
+    m = _Market(379.0, 379.2)
+    asked: list[str] = []
+
+    def ref(contracts: Any) -> dict[str, float]:
+        asked.extend(c.symbol for c in contracts)
+        return {c.symbol: 0.33 for c in contracts}
+
+    assert reference_iv30(m.chain, 379.0, DAY, ref) == pytest.approx(0.33)
+    assert len(asked) == 4 and all("00380000" in s for s in asked)  # ATM x 2 expiries x C/P
+    # one expiry unanswered: no reference, never a one-sided guess
+    first = m.chain[0].expiration
+    assert (
+        reference_iv30(
+            m.chain,
+            379.0,
+            DAY,
+            lambda cs: {c.symbol: 0.33 for c in cs if c.expiration == first},
+        )
+        is None
+    )
 
 
 def test_crosscheck() -> None:
@@ -209,35 +224,34 @@ def test_crosscheck() -> None:
 
 def test_record_day_writes_rows_and_flags_breach(conn: Any) -> None:
     m = _Market(379.0, 379.2)
-    calls: list[str] = []
+    answers = iter([0.20, 0.41, None])  # NVDA, SPY, QQQ (reference down)
 
-    def cboe(url: str) -> bytes:
-        calls.append(url)
-        if "QQQ" in url:
-            raise RuntimeError("cboe down")
-        iv = 20.0 if "NVDA" in url else 41.0
-        return json.dumps({"data": {"iv30": iv}}).encode()
+    def ref(contracts: Any) -> dict[str, float]:
+        iv = next(answers)
+        if iv is None:
+            raise RuntimeError("robinhood down")
+        return {c.symbol: iv for c in contracts}
 
     res = record_day(
         conn, m, ["NVDA", "AAPL", "BAD", "nvda"], DAY, now=NOW, max_spread_pct=0.05,
-        cboe_get=cboe, crosscheck_max_pts=3.0, crosscheck_max_names=1,
+        reference=ref, crosscheck_max_pts=3.0, crosscheck_max_names=1,
     )  # fmt: skip
     assert sorted(r.ticker for r in res.rows) == ["AAPL", "NVDA", "QQQ", "SPY"]
     assert set(res.errors) == {"BAD"}
     assert sorted(c.ticker for c in res.checks) == ["NVDA", "QQQ", "SPY"]  # AAPL not sampled
     assert [c.ticker for c in res.breaches] == ["NVDA"]
     m_ = res.metrics()
-    assert m_["breaches"] == ["NVDA"] and m_["crosscheck"]["QQQ"]["cboe"] is None
+    assert m_["breaches"] == ["NVDA"] and m_["crosscheck"]["QQQ"]["ref"] is None
     assert m_["recorded"] == 4 and m_["errors"] == 1
     nvda = IvStore(conn).rows("NVDA", [FORWARD])[0]
-    assert nvda.detail["breach"] is True and nvda.detail["cboe_iv30"] == pytest.approx(0.2)
-    assert any(u.endswith("/SPY.json") for u in calls)
+    assert nvda.detail["breach"] is True and nvda.detail["ref_iv30"] == pytest.approx(0.2)
+    assert nvda.detail["ref_source"] == "robinhood"
 
 
-def test_record_day_without_cboe(conn: Any) -> None:
+def test_record_day_without_reference(conn: Any) -> None:
     res = record_day(
         conn, _Market(379.0, 379.2), ["AAPL"], DAY, now=NOW, max_spread_pct=0.05,
-        cboe_get=None, crosscheck_max_pts=3.0, crosscheck_max_names=5,
+        reference=None, crosscheck_max_pts=3.0, crosscheck_max_names=5,
     )  # fmt: skip
     assert [r.ticker for r in res.rows] == ["AAPL"] and res.checks == []
 

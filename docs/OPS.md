@@ -2383,10 +2383,12 @@ old). IV is context only: `arc.gate` may not import `arc.iv` (import-linter).
 
 **Daily record + [Ops] alert.** `iv.record` (background lane, `writes: []`) records
 today's active list + open underlyings + candidates + SPY/QQQ and checks SPY, QQQ and
-up to `iv_crosscheck_max_names` (5) names against Cboe's `iv30`. A gap over
+up to `iv_crosscheck_max_names` (5) names against Robinhood's IV for the same
+at-the-money contracts (E2.5c; Cboe's `iv30` answers 403 since 2026-11-20). A gap over
 `iv_crosscheck_max_pts` (3 vol pts) flags the row; the monitor's `iv_crosscheck`
 check opens one `[Ops]` alert (degraded, nothing halted) and resolves it on the
-next recorded day within the threshold. The run summary lists `ours/Cboe` per name.
+next recorded day within the threshold. A day on which no sampled name got a reference
+IV alerts too. The run summary lists `ours/Robinhood` per name.
 
 **Backfill (owner-approved one-off on the live DB; rehearse on a copy first).**
 
@@ -2522,41 +2524,42 @@ fixtures: `arc/ingest/fixtures/cboe/` (session 2026-10-05).
 - Check: `arc routines run options_daily --db <scratch> --now <date>T23:00-04:00
   --no-slack`, then `arc context show --db <scratch> --kind options_daily --latest`.
 
-### 5.29 Cboe options tape: `options_fast` (E13.6, D56)
+### 5.29 Options tape: `options_fast` (E13.6, D56; sources changed by E2.5c)
+
+**E2.5c (2026-12-24):** Cboe's delayed-quote JSON (`/api/global/delayed_quotes/`) has
+answered 403 since 2026-11-20. `chain_snapshot` now comes from Alpaca (whole chain:
+quotes, IV, today's volume, on the shared Alpaca data budget) with Robinhood open interest
+for its near-ATM strikes. `index_vols` is retired: no permitted source has the intraday
+VIX complex, so the tape has no VIX line and is fresh when any ticker snapshot is.
+`exchange_volume` still comes from Cboe. A part that writes nothing for a full session
+raises the `source_parts` alert (§ Data source alerts).
 
 One `options_fast` source (`feed: scalp`, every 30m 09:00-16:00 ET on trading days,
-`lane: background`, `ttl: 20m`) with three isolated parts. Code:
+`lane: background`, `ttl: 20m`) with two isolated parts. Code:
 `arc/ingest/cboe_fast.py` (seeded from the archived E4.13 `options_tape.py`);
 fixtures: `arc/ingest/fixtures/cboe/` (`_VIX*.json`, `NVDA.json`, `symbol_data_opt.csv`,
 captured 2026-10-06 ~10:50 ET). Context data only, never a gate input.
 
 | Part | Endpoint (free, no key, D3; UA `Mozilla/5.0 (Project Arc)`) | Kind (subject) |
 |---|---|---|
-| Index vols | `https://cdn.cboe.com/api/global/delayed_quotes/quotes/_<SYM>.json` for VIX, VIX9D, VXN, VIX1D, VIX3M, VVIX | `index_vols` (`market`): values + quote time, `ratio_9d_30d`, `ratio_30d_3m`, `flags` |
-| Chain snapshot | `https://cdn.cboe.com/api/global/delayed_quotes/options/<T>.json`, one per ticker, serial, `pace_s` 0.2 | `chain_snapshot` (ticker): session call/put volume, P/C, nearest expiry in the entry DTE window, 3 strikes nearest spot (call + put top of book, sizes, IV, OI), ATM spread/OI |
+| Chain snapshot | Alpaca option chain + Robinhood `get_option_quotes` (OI), one ticker at a time, `pace_s` 0.2 | `chain_snapshot` (ticker): session call/put volume, P/C, nearest expiry in the entry DTE window, 3 strikes nearest spot (call + put top of book, sizes, IV, OI), ATM spread/OI |
 | Exchange volume | `https://www.cboe.com/us/options/market_statistics/symbol_data/csv/?mkt=<opt\|cone\|ctwo\|exo>` (default `[opt]`) | `exchange_volume` (`market`): per-underlying volume / matched / routed on Cboe's own book, active names + top 10 others (max 60 rows) |
 
-- **Data is ~15 minutes delayed** (Cboe's free delayed feed). `as_of` on every index
-  quote is Cboe's `last_trade_time`; the tape line prints it (`10:39 ET`).
 - **Scope:** active list (D51/D56) ∪ open underlyings, active first, capped at
   `max_tickers` (50; runtime-tunable 1-60, `arc config set
   sources.options_fast.max_tickers <n>`). Measured 2026-10-06 11:17 ET: 50 chains +
   6 quotes + the `opt` CSV in 45 s (~0.7 s per chain + 0.2 s pacing), in the background lane.
-- **Flags:** `9d_over_30d` (VIX9D > VIX), `backwardation_30d_3m` (VIX > VIX3M),
-  `vix_gt_25`, `vix_gt_35` (`options_fast.vix_flags`; labels only, the gate's
-  `no_trade_vix_max` is the rule). Strictly above; a missing quote gives no ratio and
-  no flag. The tape marks flips vs the previous `index_vols` entry with ⚑.
 - **Skips per ticker** land in `metrics.tickers_skipped`: `spot_missing`,
   `no_expiry_in_window`, `fetch_error:<Exception>`. A part with no output is in
   `metrics.failed_parts`; the run is `ok` while at least one part wrote and fails only
-  when all three failed (VIX itself unreadable, 0 chains, every CSV down).
+  when both failed (0 chains, every CSV down).
 - **Size guard:** `options_fast.max_csv_bytes` (20 MB; never tunable) caps one
   `symbol_data` download (the `opt` CSV was ~1.7 MB on 2026-10-06).
 - **Freshness:** the Scalp's tape treats any part older than the `options_fast`
   category `max_age` (30m) as stale; nothing fresh → `Options tape: no fresh options
   tape (…)`, never a failure. The Scalp reads the tape only from E13.10.
 - **Not called:** the BZX book (`/json/bzx/book/<T>`) and `futures/VX.json` answer
-  403; depth is the per-contract top of book from the delayed chain.
+  403; depth is the per-contract top of book from the chain.
 - **Terms:** Cboe delayed quotes and market statistics are for personal,
   non-commercial use. Arc stores them for its own decisions and shows them only on
   internal surfaces; no redistribution.
@@ -3177,27 +3180,27 @@ The same text is the approval card's `Levels` fact and the Tower trade detail's
 D86/D98). Rollback: `!arc config set strike_levels off` (menu, card and stored analytics
 byte-identical to before E23.3).
 
-### Scanner liquidity inputs: Cboe open interest + today-only volume (E2.5, D116)
+### Scanner liquidity inputs: Robinhood open interest + today-only volume (E2.5, E2.5c, D116)
 
 The scanner's `low_open_interest` / `low_volume` filters (`scanner_min_open_interest`
 100, `scanner_min_volume` 10) now read:
 
-- **Open interest:** Cboe's delayed chain first
-  (`cdn.cboe.com/api/global/delayed_quotes/options/<T>.json`, the same endpoint and parser
-  as `options_fast`, `arc/ingest/cboe_fast.py`), one GET per scanned ticker per run with
-  the D114 read retry, cached for the run (`arc/data/oi.py`, `CboeOpenInterestMarket`
-  wraps the live provider in `PipelineEnv.live` and `arc chains`; it sits inside the
-  experiment tape, so paired arms replay the merged chain). The universe liquidity
-  screen (`UniverseGuard`, so the Scout/Trending screens and `arc universe check`)
-  wraps its default chain market the same way (E2.5b); its ADV read stays the bare SIP
-  adapter, and an injected market is used as given. `LiquidityMetrics.oi_source`
-  (`cboe` | `alpaca` | `mixed` | null over the counted near-ATM contracts) is logged
-  on `universe.screen` and printed by `arc universe check`. A contract missing from
-  Cboe falls back to Alpaca's contracts OI only when its `open_interest_date` is on or
-  after the previous session; otherwise OI is unknown and the filter fails it. A Cboe
-  failure (HTTP, non-chain body, empty chain) logs `scanner.oi_source
-  oi_source=alpaca_fallback` and never fails the scan. Each contract carries
-  `oi_source` (`cboe` | `alpaca`, omitted when unset).
+- **Open interest (E2.5c, owner 2026-12-24):** Robinhood's read-only `get_option_quotes`
+  first, on paper too (`arc/data/oi.py`, `RobinhoodOpenInterestMarket` wraps the live
+  provider in `PipelineEnv.live`, `arc chains` and the universe screen). Only two-sided
+  contracts are asked (the screen: only its near-ATM strikes), 200 per quote call, cached
+  for the run. It sits inside the experiment tape, so paired arms replay the merged
+  chain. Portfolio marks and order re-pricing read quotes without OI, so they make no
+  Robinhood call. No account number is sent.
+- **Fallback:** Alpaca's contracts OI, only when its `open_interest_date` is on or after
+  the previous session (Alpaca usually dates it two sessions back, so expect it to be too
+  old). Otherwise OI is unknown and the filter fails it. After repeated Robinhood failures
+  the run stops asking; `scanner.oi_source` logs the reason. A name Robinhood does not
+  list is not counted as a failure.
+- `oi_source` (`robinhood` | `alpaca`, omitted when unset) is on each contract;
+  `LiquidityMetrics.oi_source` can also be `mixed` and is printed by `arc universe check`.
+- **Paper now needs the Robinhood login.** If it lapses, screens and scans fail closed and
+  the `oi_coverage` alert says so: check `arc robinhood status`, then `arc robinhood login`.
 - **Volume** (`arc/data/volume.py`): before 10:00 ET (and on non-session days) the
   previous session's full-day bar against the full minimum (`volume_source
   prev_session`). From 10:00 ET today's `dailyBar` only (a bar dated any other day is
@@ -3205,13 +3208,29 @@ The scanner's `low_open_interest` / `low_volume` filters (`scanner_min_open_inte
   where elapsed = time since the open ÷ half the regular session (early closes from the
   exchange calendar), so the full minimum applies from midday. At 10:00 on a normal day
   the minimum is 2; at 11:15 it is 6.
-- **Log:** `scanner.scan` adds `oi_cboe`, `oi_alpaca`, `oi_unknown`, `volume_source`
+- **Log:** `scanner.scan` adds `oi_robinhood`, `oi_alpaca`, `oi_unknown`, `volume_source`
   (counts), `min_volume_today` and `rejected`. `arc chains <T>` prints the same line
-  (`open interest cboe N · alpaca N · unknown N  volume today N …`).
+  (`open interest robinhood N · alpaca N · unknown N  volume today N …`).
 - **Ops alert:** when Alpaca's modal `open_interest_date` in a Quant run is older than
   the previous session, one informational `data:alpaca_oi_stale:<date>` row is written
-  to `ops_alerts` per day (recorded resolved; Cboe is primary, nothing to do).
+  to `ops_alerts` per day (recorded resolved; Robinhood is primary, nothing to do).
 - No switch: shipped on (D116, D86). Rollback is a revert PR.
+
+### Data source alerts (E2.5c)
+
+Monitor checks (`arc/monitoring/checks.py`), each one `[Ops]` alert that opens once and
+clears by itself; none halts anything:
+
+| Key | Opens when | Clears when |
+|---|---|---|
+| `feed:part:<job>:<kind>` | an interval source ran `ok` in the last full session but wrote none of one declared kind | that kind is written |
+| `feed:oi:screen` / `feed:oi:scan` | OI unknown for more than half the names of the last run | a run knows most of them |
+| `feed:tier:trending` / `feed:tier:discovery` | the job's last two sessions admitted no new name (carried names do not count; halted runs are not judged) | a run admits a name |
+| `feed:symbol_master` | the symbol list has 0 optionable names (failed) or runs on kept flags (degraded) | Alpaca's list is fetched |
+
+**Symbol list:** when Alpaca's asset call fails or returns no optionable name,
+`symbols` keeps the last good option flags (`broker_as_of` dates them) and refetches on its
+next run. By hand: `arc universe refresh`.
 
 ### Liquidity-aware strike and expiry choice (E2.6, D116)
 
@@ -3855,8 +3874,8 @@ the Robinhood MCP behind the same `MarketDataProvider` protocol as Alpaca. The
 switch is `options_quote_source` (`ARC_OPTIONS_QUOTE_SOURCE`, registry key of the
 same name):
 
-- `alpaca` (default, paper): exactly the pre-E29.3 provider (Alpaca behind the Cboe
-  OI merge). Off-vs-on is proven in-process in `tests/test_data_robinhood.py`.
+- `alpaca` (default, paper): the Alpaca provider behind the E2.5c OI merge
+  (Robinhood open interest only; quotes stay Alpaca's). Off-vs-on is proven in-process in `tests/test_data_robinhood.py`.
 - `robinhood`: chains, quotes, OI and volume from Robinhood; history bars stay on
   Alpaca (regime/VWAP keep their feed) and fall back to `get_equity_historicals`
   only when no Alpaca keys are set. `ARC_ENV=live` forces `robinhood` (a set

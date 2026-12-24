@@ -213,7 +213,7 @@ def test_plan_for_a_scalp_arm_shares_raw_docs_and_the_tape() -> None:
     plan = arm_plan(load_routines(), {"routines": {"funnel": {"scalp": {"x": 1}}}}, RunnerConfig())
     assert plan.arm_personas == ["scalp"]
     assert plan.own_producers == ["scalp"]
-    assert {"raw_doc_ref", "index_vols", "chain_snapshot"} <= set(plan.shared_kinds)
+    assert {"raw_doc_ref", "chain_snapshot", "exchange_volume"} <= set(plan.shared_kinds)
 
 
 def test_plan_never_syncs_book_kinds_on_the_research_exit_path() -> None:

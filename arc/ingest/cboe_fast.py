@@ -919,7 +919,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m arc.ingest.cboe_fast")
     ap.add_argument("--tape", action="store_true", help="print the options tape block")
     ap.add_argument("--db", default=None, help="SQLite path (default: data/arc.db)")
-    ap.add_argument("--now", default=None, help="ISO time (default: the newest index_vols write)")
+    ap.add_argument("--now", default=None, help="ISO time (default: the newest options_fast write)")
     ap.add_argument("--config", default=None, help="routines YAML (category max_age)")
     args = ap.parse_args(argv)
     if not args.tape:
@@ -931,14 +931,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.now:
             now = _dt.datetime.fromisoformat(args.now).astimezone(ET)
         else:
-            # The newest index_vols write time (``valid_from`` = the writing tick's
+            # The newest options_fast write time (``valid_from`` = the writing tick's
             # sub-second ``now``), not its ``fetched_at``: that one is truncated to the
             # second, so querying at it hides every entry written later in that same
             # second (E13.10).
             from arc.context.ttl import from_db
 
             row = conn.execute(
-                "SELECT max(valid_from) FROM context_entries WHERE kind = 'index_vols'"
+                "SELECT max(valid_from) FROM context_entries "
+                "WHERE kind IN ('index_vols', 'chain_snapshot')"
             ).fetchone()
             now = from_db(row[0]) if row and row[0] else _dt.datetime.now(ET)
         sys.stdout.write(tape_from_store(conn, now, td) + "\n")

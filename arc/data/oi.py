@@ -44,6 +44,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "OI_HEALTH_KEY",
+    "NoAnswerError",
     "OiCounts",
     "OiHealth",
     "OiSource",
@@ -193,6 +194,10 @@ def _two_sided(c: OptionContract) -> bool:
 # ---------------------------------------------------------------------------
 
 
+class NoAnswerError(LookupError):
+    """Robinhood answered, but with none of the contracts asked."""
+
+
 class RobinhoodOptionReader:
     """Robinhood option quotes (OI, IV) for the contracts asked, by OCC symbol.
 
@@ -282,7 +287,7 @@ class RobinhoodOptionReader:
             self.seconds += self._clock() - t0
         if not got:
             msg = f"Robinhood answered none of {len(contracts)} contracts"
-            raise LookupError(msg)
+            raise NoAnswerError(msg)
         return {ids[uid]: q for uid, q in got.items() if uid in ids}
 
     def implied_vols(self, contracts: Sequence[OptionContract]) -> dict[str, float]:
@@ -398,7 +403,8 @@ class RobinhoodOpenInterestMarket:
             try:
                 got = self.reader.quotes(todo)
             except Exception as exc:  # noqa: BLE001 - OI enrichment never fails the scan
-                self._failures += 1
+                # A name Robinhood does not list is not an outage: it never trips the stop.
+                self._failures += not isinstance(exc, NoAnswerError)
                 self.error = f"{type(exc).__name__}: {str(exc)[:200]}"
                 log.warning(
                     "scanner.oi_source",

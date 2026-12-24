@@ -517,13 +517,13 @@ def test_live_forces_robinhood(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
     )
 
 
-def test_options_market_alpaca_is_the_pre_e29_3_provider() -> None:
-    from arc.data.oi import CboeOpenInterestMarket
+def test_options_market_alpaca_merges_robinhood_oi() -> None:
+    from arc.data.oi import RobinhoodOpenInterestMarket
     from arc.data.source import options_market
 
     inner = RecordedMarketData.from_files(SPY_CHAIN_FIXTURE)
     m = options_market(_settings(), alpaca=lambda: inner)
-    assert type(m) is CboeOpenInterestMarket and m.inner is inner
+    assert type(m) is RobinhoodOpenInterestMarket and m.inner is inner
     assert options_market(_settings(), alpaca=lambda: inner, merge_oi=False) is inner
 
 

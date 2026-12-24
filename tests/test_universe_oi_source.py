@@ -1,15 +1,14 @@
-"""E2.5b: the universe liquidity screen reads Cboe open interest (Alpaca fallback).
+"""E2.5b: the universe liquidity screen reads Robinhood open interest (E2.5c; Alpaca fallback).
 
 The production guard (no injected ``market_factory``) wraps its chain market in
-:class:`~arc.data.oi.CboeOpenInterestMarket`, like the scanner (E2.5, D116); an
-injected factory is used as given; a Cboe failure falls back to fresh Alpaca OI and
-never fails the screen. Offline: Alpaca is faked, the Cboe body is built here.
+:class:`~arc.data.oi.RobinhoodOpenInterestMarket`, like the scanner (E2.5, D116); an
+injected factory is used as given; a Robinhood failure falls back to fresh Alpaca OI,
+and with neither the screen fails closed. Offline: both are faked.
 """
 
 from __future__ import annotations
 
 import datetime as dt
-import json
 from types import SimpleNamespace
 from typing import Any
 
@@ -20,11 +19,12 @@ from structlog.testing import capture_logs
 
 from arc.config import ArcSettings
 from arc.data.base import OptionContract
-from arc.data.oi import CboeOpenInterestMarket
+from arc.data.oi import RobinhoodOpenInterestMarket, RobinhoodOptionReader
 from arc.universe.cli import _metrics_line
 from arc.universe.guard import UniverseGuard
 from arc.universe.screen import LiquidityMetrics, screen_oi_source
 from arc.utils.calendar import ET
+from tests.test_scanner_liquidity_inputs import _Robinhood
 
 NOW = dt.datetime(2026, 10, 16, 11, 0, tzinfo=ET)  # Fri session; Alpaca cutoff Thu Oct 15
 FRESH = dt.date(2026, 10, 15)
@@ -58,19 +58,13 @@ def _chain(alpaca_oi: int | None, oi_date: dt.date | None) -> list[OptionContrac
     ]
 
 
-def _cboe_body(oi_each: int) -> bytes:
-    return json.dumps(
-        {
-            "data": {
-                "symbol": "X",
-                "current_price": 100.0,
-                "options": [
-                    {"option": c.symbol, "bid": 1.0, "ask": 1.1, "open_interest": oi_each}
-                    for c in _chain(None, None)
-                ],
-            }
-        }
-    ).encode()
+def _wire(guard: UniverseGuard, oi: int | None, error: Exception | None = None) -> _Robinhood:
+    """Put a fake Robinhood behind the guard's production OI market."""
+    rh = _Robinhood({} if oi is None else {c.symbol: oi for c in _chain(None, None)}, error)
+    market, _ = guard._markets()  # noqa: SLF001
+    assert isinstance(market, RobinhoodOpenInterestMarket)
+    market.reader = RobinhoodOptionReader(rh, now=lambda: NOW)
+    return rh
 
 
 class _FakeAlpaca:
@@ -111,54 +105,49 @@ def _guard() -> UniverseGuard:
 
 
 class TestDefaultMarket:
-    def test_default_chain_market_is_cboe_wrapped(self, fake_alpaca: Any) -> None:
+    def test_default_chain_market_merges_robinhood_oi(self, fake_alpaca: Any) -> None:
         g = _guard()
         market, adv = g._markets()  # noqa: SLF001 - the production wiring under test
-        assert isinstance(market, CboeOpenInterestMarket)
+        assert isinstance(market, RobinhoodOpenInterestMarket)
         assert isinstance(market.inner, _FakeAlpaca)
         # ADV stays the bare SIP adapter (E23.0a), not wrapped
-        assert isinstance(adv, _FakeAlpaca) and not isinstance(adv, CboeOpenInterestMarket)
+        assert isinstance(adv, _FakeAlpaca) and not isinstance(adv, RobinhoodOpenInterestMarket)
         assert fake_alpaca.made == [None, "sip"]
         assert g._markets()[0] is market  # noqa: SLF001 - built once per run
 
-    def test_cboe_primary(self, fake_alpaca: Any) -> None:
+    def test_robinhood_primary(self, fake_alpaca: Any) -> None:
         fake_alpaca.chain = _chain(1, STALE)  # stale, sparse Alpaca OI
         g = _guard()
-        market, _ = g._markets()  # noqa: SLF001
-        urls: list[str] = []
-        market._get = lambda url: urls.append(url) or _cboe_body(400)  # noqa: SLF001
+        rh = _wire(g, 400)
         with capture_logs() as logs:
             res = g.screen("X", "loose")
         m = res.metrics
         assert m.error is None
-        assert m.oi_source == "cboe"
+        assert m.oi_source == "robinhood"
         assert m.atm_open_interest == 400 * 6  # 3 near-ATM strikes x call/put
         assert res.passed
-        assert len(urls) == 1 and "/X.json" in urls[0]
+        # only the 6 counted contracts are asked: 3 strike lookups + 1 quote batch
+        assert rh.count("get_option_instruments") == 3
+        (ids,) = [a["instrument_ids"] for n, a in rh.calls if n == "get_option_quotes"]
+        assert len(ids) == 6
         ev = [e for e in logs if e["event"] == "universe.screen"]
-        assert ev and ev[0]["oi_source"] == "cboe" and ev[0]["atm_oi"] == 2400
+        assert ev and ev[0]["oi_source"] == "robinhood" and ev[0]["atm_oi"] == 2400
 
-    def test_cboe_failure_falls_back_to_fresh_alpaca(self, fake_alpaca: Any) -> None:
+    def test_failure_falls_back_to_fresh_alpaca(self, fake_alpaca: Any) -> None:
         fake_alpaca.chain = _chain(150, FRESH)
         g = _guard()
-        market, _ = g._markets()  # noqa: SLF001
-
-        def boom(url: str) -> bytes:
-            raise ConnectionError("cdn down")
-
-        market._get = boom  # noqa: SLF001
+        _wire(g, None, ConnectionError("not signed in"))
         res = g.screen("X", "loose")
         assert res.metrics.error is None
         assert res.metrics.oi_source == "alpaca"
         assert res.metrics.atm_open_interest == 150 * 6
 
-    def test_cboe_failure_and_stale_alpaca_is_unknown(self, fake_alpaca: Any) -> None:
+    def test_failure_and_stale_alpaca_is_unknown(self, fake_alpaca: Any) -> None:
         fake_alpaca.chain = _chain(150, STALE)
         g = _guard()
-        market, _ = g._markets()  # noqa: SLF001
-        market._get = lambda url: b"not json"  # noqa: SLF001
+        _wire(g, None, ConnectionError("not signed in"))
         res = g.screen("X", "loose")
-        assert res.metrics.error is None  # the screen never blocks on Cboe
+        assert res.metrics.error is None
         assert res.metrics.atm_open_interest is None and res.metrics.oi_source is None
         assert not res.passed
 
@@ -166,7 +155,11 @@ class TestDefaultMarket:
 class TestInjectedMarket:
     def test_injected_factory_not_rewrapped(self, fake_alpaca: Any) -> None:
         inner = _FakeAlpaca()
-        wrapped = CboeOpenInterestMarket(inner, get=lambda u: _cboe_body(9), today=NOW.date)  # type: ignore[arg-type]
+        wrapped = RobinhoodOpenInterestMarket(
+            inner,
+            reader=RobinhoodOptionReader(_Robinhood({}), now=lambda: NOW),
+            today=NOW.date,
+        )  # type: ignore[arg-type]
         for given_market in (inner, wrapped):
             g = UniverseGuard.from_settings(
                 _settings(), now=NOW, load_master=False, market_factory=lambda m=given_market: m

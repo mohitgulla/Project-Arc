@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import json
 from typing import Any
 from unittest import mock
 
@@ -73,10 +72,10 @@ def test_shipped_iv_record_job() -> None:
 
 
 def test_iv_record_handler(conn: Any) -> None:
-    def cboe(url: str) -> bytes:
-        return json.dumps({"data": {"iv30": 30.0}}).encode()  # ours ~41 -> breach
+    def ref(contracts: Any) -> dict[str, float]:
+        return {c.symbol: 0.30 for c in contracts}  # ours ~41 -> breach
 
-    res = iv_record_source(_ctx(conn), market=_Market(379.0, 379.2), cboe_get=cboe)
+    res = iv_record_source(_ctx(conn), market=_Market(379.0, 379.2), reference=ref)
     assert "3 tickers recorded" in res.summary  # AAPL + SPY + QQQ (cross-check names)
     assert "BREACH" in res.summary and res.metrics["breaches"]
     assert {r.ticker for r in IvStore(conn).rows_on(DAY, FORWARD)} == {"AAPL", "QQQ", "SPY"}
@@ -85,7 +84,7 @@ def test_iv_record_handler(conn: Any) -> None:
 def test_iv_record_handler_all_fail(conn: Any) -> None:
     m = _Market(0.0, 0.0)
     with pytest.raises(RuntimeError, match="no IV recorded"):
-        iv_record_source(_ctx(conn), market=m, cboe_get=None)
+        iv_record_source(_ctx(conn), market=m, reference=lambda _: {})
 
 
 def _store_checked(conn: Any, day: dt.date, ours: float, cboe: float | None) -> None:
@@ -105,7 +104,7 @@ def test_iv_crosscheck_check_opens_and_resolves(conn: Any) -> None:
     res = checks.iv_crosscheck(conn, r, NOW)
     assert res.severity == "degraded"
     (f,) = res.findings
-    assert f.key == "iv_crosscheck" and "SPY ours 20.0 vs Cboe 15.0 (+5.0 pts)" in f.message
+    assert f.key == "iv_crosscheck" and "SPY ours 20.0 vs reference 15.0 (+5.0 pts)" in f.message
     n = alerts.RecordingOpsNotifier()
     out = alerts.apply(conn, [res], now=NOW, correlation={}, notifier=n)
     assert [a.key for a in out.opened] == ["iv_crosscheck"]
@@ -116,12 +115,20 @@ def test_iv_crosscheck_check_opens_and_resolves(conn: Any) -> None:
     assert fresh.severity == "ok" and "all within threshold" in fresh.summary
     out = alerts.apply(conn, [fresh], now=later, correlation={}, notifier=n)
     assert [a.key for a in out.resolved] == ["iv_crosscheck"]
-    assert "IV back within the Cboe cross-check threshold" in n.posts[-1]
+    assert "IV back within the cross-check threshold" in n.posts[-1]
 
 
-def test_iv_crosscheck_ignores_unchecked_rows(conn: Any) -> None:
+def test_iv_crosscheck_ignores_unsampled_rows(conn: Any) -> None:
+    IvStore(conn).upsert([IvRow("SPY", DAY, 0.2, "chain_cm30", FORWARD, detail={})], now=NOW)
+    res = checks.iv_crosscheck(conn, _routines(), NOW)
+    assert res.severity == "ok" and "0 names" in res.summary
+
+
+def test_iv_crosscheck_without_any_reference_alerts(conn: Any) -> None:
+    """E2.5c: a dead reference source is not "all within threshold"."""
     _store_checked(conn, DAY, 0.20, None)
-    assert "0 names" in checks.iv_crosscheck(conn, _routines(), NOW).summary
+    res = checks.iv_crosscheck(conn, _routines(), NOW)
+    assert res.severity == "degraded" and "no reference IV" in res.findings[0].message
 
 
 # ---------------------------------------------------------------------------
