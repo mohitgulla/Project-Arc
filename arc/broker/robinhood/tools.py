@@ -15,9 +15,9 @@ behind :data:`~arc.broker.robinhood.LIVE_ORDERS_NOT_BEFORE` and the owner switch
 :data:`NEVER_ALLOWED` lists tools no Arc version may ever call (exercise, equity and
 crypto orders, watchlist/alert/scan writes, approval declines).
 
-Argument names come from the third-party capture of the server's ``tools/list``
-(2026-10-12) plus Robinhood's public tool table; E29.2 replaces the fixture with the
-real snapshot, and :func:`check_models_against` reports any model/schema drift.
+Argument names follow the live ``tools/list`` snapshot (E29.2, 2026-12-23,
+``tests/fixtures/robinhood/tools_list.json``); :func:`check_models_against` reports
+any model/schema drift.
 """
 
 from __future__ import annotations
@@ -68,25 +68,36 @@ class GetPortfolio(_AccountArgs):
 
 
 class GetEquityPositions(_AccountArgs):
+    nonzero: bool | None = None
     cursor: str | None = None
 
 
 class GetEquityOrders(_AccountArgs):
     order_id: str | None = None
-    state: str | None = None
+    states: list[str] | None = None
+    state_group: Literal["open", "closed"] | None = None
+    side: str | None = None
     symbol: str | None = None
     created_at_gte: str | None = None
+    updated_at_gte: str | None = None
     placed_agent: str | None = None
     agent_initiated: bool | None = None
+    limit: int | None = Field(default=None, ge=1, le=200)
     cursor: str | None = None
 
 
 class GetTradeApprovals(_AccountArgs):
-    """Hand-built (not in the 3p capture); E29.2 confirms the real arguments."""
+    """Pending approvals, or exactly ``approval_ids`` (≤ 100) in any state (E29.2)."""
+
+    approval_ids: list[str] | None = Field(default=None, max_length=100)
+    asset_class: (
+        Literal["ASSET_CLASS_EQUITY", "ASSET_CLASS_OPTION", "ASSET_CLASS_CRYPTO"] | None
+    ) = None
+    cursor: str | None = None
 
 
 class GetTradeApprovalSetting(_AccountArgs):
-    """Answer carries ``data.setting.human_must_approve_trades`` (3p)."""
+    """Answer: ``data.setting.{account_number, human_must_approve_trades, updated_at}``."""
 
 
 # -- equity market data ------------------------------------------------------
@@ -151,12 +162,15 @@ class GetOptionPositions(_AccountArgs):
 
 class GetOptionOrders(_AccountArgs):
     order_id: str | None = None
-    state: str | None = None
+    states: list[str] | None = None
+    state_group: Literal["open", "closed"] | None = None
     created_at_gte: str | None = None
+    updated_at_gte: str | None = None
     chain_ids: str | None = None
     underlying_type: str | None = None
     placed_agent: str | None = None
     agent_initiated: bool | None = None
+    limit: int | None = Field(default=None, ge=1, le=200)
     cursor: str | None = None
 
 
@@ -171,17 +185,19 @@ class OptionLeg(_Args):
 
 
 class ReviewOptionOrder(_AccountArgs):
-    """Simulate only: ``review_option_order`` places nothing."""
+    """Simulate only: ``review_option_order`` places nothing.
+
+    The live schema also lists ``chain_symbol``, ``underlying_type`` (both "Do not
+    send. Ignored") and ``stop_price`` (stop orders only); Arc sends none of them.
+    """
 
     legs: list[OptionLeg] = Field(min_length=1, max_length=4)
-    direction: Literal["debit", "credit"] | None = None
+    direction: Literal["debit", "credit"] | None = None  # required by RH with ≥ 2 legs
     type: Literal["limit"] = "limit"  # Arc only ever prices limit orders
     quantity: str
     price: str | None = None
     time_in_force: Literal["gfd", "gtc"] | None = None
-    market_hours: str | None = None
-    chain_symbol: str | None = None
-    underlying_type: str | None = None
+    market_hours: Literal["regular_hours"] | None = None
 
 
 class ToolSpec(BaseModel):

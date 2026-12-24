@@ -81,11 +81,24 @@ def _short(text: str, limit: int = 300) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def _body_text(resp: requests.Response) -> str:
+    """The answer body as text, UTF-8 unless the server names another charset.
+
+    E29.2: Robinhood answers ``text/event-stream`` with no ``charset``, and
+    ``requests`` then falls back to ISO-8859-1 (RFC 2616 for ``text/*``), which turns
+    every non-ASCII character (``—``, ``×``, ``•``) into mojibake. SSE is UTF-8 by
+    definition (WHATWG), so only an explicit charset parameter overrides it.
+    """
+    ctype = resp.headers.get("Content-Type") or ""
+    explicit = "charset=" in ctype.lower()
+    return resp.content.decode(resp.encoding if explicit and resp.encoding else "utf-8", "replace")
+
+
 def _parse_body(resp: requests.Response, want_id: int) -> dict[str, Any]:
     ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
     if ctype == "text/event-stream":
         data_lines: list[str] = []
-        for line in [*resp.text.splitlines(), ""]:
+        for line in [*_body_text(resp).splitlines(), ""]:
             if line.startswith("data:"):
                 data_lines.append(line[5:].lstrip())
             elif not line and data_lines:

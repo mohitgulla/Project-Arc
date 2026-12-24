@@ -1,6 +1,6 @@
 {
- "sha256": "2bf8f4565f90067c45e4ca7cdd21c2fc93ddc8bb23837dea741bffbffbf77cf3",
- "source": "hand-built fixture tests/fixtures/robinhood/tools_list.json (E29.1); E29.2 re-pins from the live tools/list",
+ "sha256": "7d64ebf73fb3fc1ac83abe4c873cc618377f162e0cc6cca7587d39930e9462c4",
+ "source": "live tools/list 2026-12-24",
  "tools": [
   "get_accounts",
   "get_equity_historicals",
