@@ -7,8 +7,13 @@ lock-check:
 
 # Known-vulnerability scan of the locked environment (PyPI advisory DB).
 # The project itself is not published on PyPI, so it is skipped, not audited.
+# Ignored (each with a reason; drop the flag once a fixed release is locked):
+# - CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9): Pillow <=13.0.0 ImageMath INT32_MIN / -1
+#   crash on a crafted TIFF. No patched release on PyPI yet (fix due in 13.1.0).
+#   Pillow comes in only via matplotlib (chart rendering); arc never calls ImageMath
+#   or decodes untrusted images.
 audit:
-	uv run pip-audit --skip-editable
+	uv run pip-audit --skip-editable --ignore-vuln CVE-2026-137940
 
 lint:
 	uv run ruff check arc/ tests/
