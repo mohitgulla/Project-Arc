@@ -3,7 +3,7 @@
 You are working a Kanban card for Project Arc, an agentic **options** trading system. Read `docs/PLAN.md` first; it is the plan of record. Card titles map to §4 of that document.
 
 ## Hard rules
-- **Paper only.** `ARC_ENV` defaults to `paper`. Never add live credentials, never write code that reads a live credential file.
+- **Paper only.** `ARC_ENV` defaults to `paper`. Never add live credentials, never write code that reads a live credential file — **except** the Robinhood live venue under PLAN D142 (epic E29): only `arc/broker/robinhood/` and the live wiring may read `~/.arc/live.env` / `~/.arc/robinhood/`, real orders are locked until 2027-01-04 and the owner's `live.orders_enabled` switch, and no test, CI job or worker ever places an order.
 - **The risk gate is deterministic.** Nothing under `arc/gate/` may import an LLM client, call a network, or read prompt text. Pure functions, 100% branch coverage (`make test-gate`).
 - **Personas never call the broker.** Only `arc.execution.submit()` may submit an order and it requires a `GateToken` and an `ApprovalRecord` for the same payload hash.
 - **Secrets** live in `~/.hermes/.env` only. Never commit `.env`, keys, or account ids.
