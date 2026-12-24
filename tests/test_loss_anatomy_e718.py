@@ -401,6 +401,7 @@ def test_guard_table_baseline_and_block() -> None:
     assert g.loc[1, "blocked_mean_R"] == -0.5 and g.loc[1, "sum_R"] == 0.2
 
 
+@pytest.mark.heavy
 def test_classifier_time_ordered_runs() -> None:
     pytest.importorskip("sklearn")
     rng = np.random.default_rng(5)

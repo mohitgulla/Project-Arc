@@ -160,6 +160,7 @@ def test_spread_quotes_oi_volume_and_shape(data_dir: Path) -> None:
     assert r["oi_near_atm"] < r["oi_total"] or r["rows"] <= 88
 
 
+@pytest.mark.heavy
 def test_d9_pass_is_the_live_screen(data_dir: Path) -> None:
     df = _stats(data_dir).daily.set_index("date")
     v = _view(data_dir)
@@ -248,6 +249,7 @@ def _triple_after(data_dir: Path, ticker: str, cut: dt.date) -> None:
     o.write(ticker, ohlc)
 
 
+@pytest.mark.heavy
 def test_mutating_every_row_after_d_leaves_day_d_unchanged(data_dir: Path) -> None:
     days = sessions(START, N)
     cut = days[110]
@@ -260,6 +262,7 @@ def test_mutating_every_row_after_d_leaves_day_d_unchanged(data_dir: Path) -> No
     assert before.iloc[130]["spot"] != after.iloc[130]["spot"]  # later rows did change
 
 
+@pytest.mark.heavy
 def test_iv30_and_iv_rank_equal_history_view(data_dir: Path) -> None:
     df = _stats(data_dir).daily.set_index("date")
     v = _view(data_dir)
@@ -279,6 +282,7 @@ def test_iv30_and_iv_rank_equal_history_view(data_dir: Path) -> None:
     assert n > 100
 
 
+@pytest.mark.heavy
 def test_history_view_hook_reads_daily_with_identical_numbers(data_dir: Path) -> None:
     rows = load_universe(data_dir)[1]
     days = sessions(START, N)
@@ -446,6 +450,7 @@ def _runner(data_dir: Path, n: int = N, **kw: object) -> StatsRunner:
     )
 
 
+@pytest.mark.heavy
 def test_runner_waits_for_complete_tickers_and_is_idempotent(data_dir: Path) -> None:
     from arc.data.history.store import ParquetHistoryStore
 
@@ -479,6 +484,7 @@ def test_runner_requires_oi_on_every_session(data_dir: Path) -> None:
     assert r.checkpoint_status()["c2"]["done"] == 0  # partial never counts
 
 
+@pytest.mark.heavy
 def test_code_change_recomputes(data_dir: Path) -> None:
     r = _runner(data_dir)
     assert r.run_ticker("AAA") == "computed"
@@ -487,6 +493,7 @@ def test_code_change_recomputes(data_dir: Path) -> None:
     assert r2.run_ticker("AAA") == "computed"
 
 
+@pytest.mark.heavy
 def test_follow_processes_tickers_as_the_pull_completes_them(data_dir: Path) -> None:
     days = sessions(START, N)
     spots = spot_path(N)

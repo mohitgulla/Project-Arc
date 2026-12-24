@@ -698,6 +698,7 @@ class TestReport:
         assert "1.235" in t and "–" in t and "∞" in t and "12,346" in t
         assert format_table(df.iloc[0:0]) == "_no trades_\n"
 
+    @pytest.mark.heavy
     def test_run_report_synthetic(self, synth_env: dict[str, object], tmp_path) -> None:  # type: ignore[no-untyped-def]
         out = run_report(
             store=synth_env["store"],  # type: ignore[arg-type]
@@ -736,6 +737,7 @@ class TestReport:
         assert out["d4"].empty
         assert "_no trades_" in (tmp_path / "o" / "report.md").read_text()
 
+    @pytest.mark.heavy
     def test_cli_offline(self, synth_env: dict[str, object], tmp_path) -> None:  # type: ignore[no-untyped-def]
         from arc.cli import main
 
@@ -787,6 +789,7 @@ class TestExitPolicyHook:
         assert set(df["exit_reason"]) == {"expiry"}
         assert df["exit_date"].isna().all()
 
+    @pytest.mark.heavy
     def test_policy_mode_closes_early(self, synth_env: dict[str, object]) -> None:
         from arc.exits import load_exit_config
 
@@ -802,6 +805,7 @@ class TestExitPolicyHook:
         assert (early["pnl"] <= early["pnl_mid"] + 1e-9).all()
         assert (managed["pnl"] >= -managed["max_loss"] - 1e-6).all()
 
+    @pytest.mark.heavy
     def test_policy_thresholds_respected(self, synth_env: dict[str, object]) -> None:
         from arc.exits import ExitConfig, ExitPolicy
 

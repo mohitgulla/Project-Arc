@@ -80,6 +80,7 @@ def _book(chains: dict[dt.date, pd.DataFrame]) -> dict[dt.date, pd.DataFrame]:
     return {d: ch[["symbol", "mid", "spread"]].reset_index(drop=True) for d, ch in chains.items()}
 
 
+@pytest.mark.heavy
 def test_a_leg_dropped_from_the_entry_chain_no_longer_rides_to_expiry(
     view: HistoryView,  # noqa: F811
 ) -> None:
@@ -154,6 +155,7 @@ def _split_after(
     return chains, c
 
 
+@pytest.mark.heavy
 def test_a_forward_split_inside_the_hold_follows_the_restruck_contract(
     view: HistoryView,  # noqa: F811
 ) -> None:
@@ -191,6 +193,7 @@ def test_a_forward_split_inside_the_hold_follows_the_restruck_contract(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.heavy
 def test_estimated_fill_spread_reprices_fills_only(view: HistoryView) -> None:  # noqa: F811
     c = _a_candidate(view)
     h = view.load("AAA")
@@ -207,6 +210,7 @@ def test_estimated_fill_spread_reprices_fills_only(view: HistoryView) -> None:  
     assert e.outcome.trade.pnl < q.outcome.trade.pnl  # wider fills cost more
 
 
+@pytest.mark.heavy
 def test_walk_knobs_scale_size_cap_day_risk_and_drop_kinds(view: HistoryView) -> None:  # noqa: F811
     t = {"AAA": _ticker(view, "AAA"), "ZZZ": _ticker(view, "ZZZ")}
     base = _run(t)

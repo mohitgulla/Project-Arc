@@ -322,6 +322,7 @@ def test_ladder_flags_a_sign_flip_vs_the_first_rung() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.heavy
 def test_dev_runs_append_to_the_ledger_and_write_the_report(
     data_dir: Path, ranking_path: Path, tmp_path: Path
 ) -> None:
@@ -380,6 +381,7 @@ def test_dev_runs_append_to_the_ledger_and_write_the_report(
     assert (run_dir / "report.md").is_file()
 
 
+@pytest.mark.heavy
 def test_holdout_runs_once_per_spec_hash(
     data_dir: Path, ranking_path: Path, tmp_path: Path
 ) -> None:
@@ -400,6 +402,7 @@ def test_holdout_runs_once_per_spec_hash(
     assert "VERDICT · cash_debit · t1 vs control" in md
 
 
+@pytest.mark.heavy
 def test_overfit_holdout_needs_the_flag_and_is_stamped(
     data_dir: Path, ranking_path: Path, tmp_path: Path
 ) -> None:
@@ -426,6 +429,7 @@ def test_universe_off_the_ladder_and_bad_ranker_are_refused(
     assert not (tmp_path / "ledger.jsonl").exists()
 
 
+@pytest.mark.heavy
 def test_the_d25_rule_is_applied_verbatim(
     data_dir: Path, ranking_path: Path, tmp_path: Path
 ) -> None:
@@ -470,6 +474,7 @@ def test_the_d25_rule_is_applied_verbatim(
     assert s.decision_rule.text() == rule.text(s.decision_rule.bootstrap.ci)
 
 
+@pytest.mark.heavy
 def test_overlay_arm_builds_its_own_config(
     data_dir: Path, ranking_path: Path, tmp_path: Path
 ) -> None:

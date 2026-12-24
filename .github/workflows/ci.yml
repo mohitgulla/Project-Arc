@@ -5,6 +5,15 @@ on:
     branches: [main]
   push:
     branches: [main]
+  # D144: every test on main, nightly (09:00 UTC), whatever changed.
+  schedule:
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+
+# A new push to a PR cancels that PR's older run. Runs on main are never cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Least privilege: jobs only read the repo.
 permissions:
@@ -34,17 +43,17 @@ jobs:
       - name: lock-check, lint, format
         run: make lock-check lint fmt
 
-  # The non-gate suite, hashed by test node id into 3 shards (tests/ci_shard.py).
-  # Change the shard count in both `matrix.shard` and ARC_TEST_SHARD's `/3`.
+  # The non-gate suite, hashed by test node id into 4 shards (tests/ci_shard.py).
+  # Change the shard count in both `matrix.shard` and ARC_TEST_SHARD's `/4`.
   tests:
-    name: tests (${{ matrix.shard }}/3)
+    name: tests (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     env:
-      ARC_TEST_SHARD: ${{ matrix.shard }}/3
+      ARC_TEST_SHARD: ${{ matrix.shard }}/4
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -102,23 +111,78 @@ jobs:
       - name: make test-slow (seeded Monte Carlo)
         run: make test-slow
 
+  # D144: does this change need the heavy backtest tests? Nightly and manual runs always do.
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    outputs:
+      heavy: ${{ steps.paths.outputs.heavy }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Match changed files (scripts/ci_heavy_paths.py)
+        id: paths
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python3 scripts/ci_heavy_paths.py --base "$BASE" --head "$HEAD" >> "$GITHUB_OUTPUT"
+
+  heavy:
+    name: heavy (${{ matrix.shard }}/4)
+    needs: [changes]
+    if: needs.changes.outputs.heavy == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      ARC_TEST_SHARD: ${{ matrix.shard }}/4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install dependencies (fails if uv.lock is stale)
+        run: uv sync --locked
+
+      - name: make test-heavy (one shard)
+        run: make test-heavy
+
   # Required status check on main (docs/OPS.md §7). Keep the job id and name `check`
   # stable: branch protection matches it by name, and renaming it silently drops the rule.
   # `if: always()` so a failed or cancelled part reports a red `check`, never a skipped one.
+  # `heavy` may be skipped only when `changes` succeeded and said it isn't needed.
   check:
     name: check
     if: always()
-    needs: [static, tests, gate, slow, audit]
+    needs: [static, tests, gate, slow, audit, changes, heavy]
     runs-on: ubuntu-latest
     steps:
       - name: Every part of make check passed
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          RESULTS: >-
+            ${{ needs.static.result }} ${{ needs.tests.result }} ${{ needs.gate.result }}
+            ${{ needs.slow.result }} ${{ needs.audit.result }} ${{ needs.changes.result }}
+          HEAVY_NEEDED: ${{ needs.changes.outputs.heavy }}
+          HEAVY: ${{ needs.heavy.result }}
         run: |
-          echo "static tests gate slow audit: $RESULTS"
+          echo "static tests gate slow audit changes: $RESULTS"
+          echo "heavy: $HEAVY (needed: $HEAVY_NEEDED)"
           for r in $RESULTS; do
             if [ "$r" != "success" ]; then exit 1; fi
           done
+          if [ "$HEAVY" = "skipped" ] && [ "$HEAVY_NEEDED" = "false" ]; then exit 0; fi
+          [ "$HEAVY" = "success" ]
 
   # D86 (E21.1, revising D44 / E10.7): fails only when a PR changes a config leaf an
   # open experiment (spec in config/experiments/live/ without a verdict) tests, unless it

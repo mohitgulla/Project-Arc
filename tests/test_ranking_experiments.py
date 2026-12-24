@@ -257,6 +257,7 @@ def baseline_dir(
     return out
 
 
+@pytest.mark.heavy
 @pytest.mark.parametrize("path", EXPERIMENTS, ids=lambda p: p.stem)
 def test_experiment_smoke_on_fixture_dataset(
     path: Path,
@@ -286,6 +287,7 @@ def test_experiment_smoke_on_fixture_dataset(
     assert {"pnl_diff", "ci_lo", "ci_hi", "switch", "subperiods_won"} <= set(cmp_.columns)
 
 
+@pytest.mark.heavy
 def test_cost_filter_only_removes_trades(
     synth: dict[str, object],  # noqa: F811
     tmp_path: Path,
@@ -298,6 +300,7 @@ def test_cost_filter_only_removes_trades(
     assert frames["trades"].empty
 
 
+@pytest.mark.heavy
 def test_measured_slippage_reaches_the_base_run(
     synth: dict[str, object],  # noqa: F811
     baseline_dir: Path,

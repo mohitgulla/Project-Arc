@@ -812,6 +812,7 @@ def _db(path: Path) -> Path:
     return path
 
 
+@pytest.mark.heavy
 def test_cli_data_check_and_cache(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
     from arc.cli import main
 
