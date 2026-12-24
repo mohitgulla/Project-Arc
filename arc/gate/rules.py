@@ -141,6 +141,12 @@ class RuleCode(StrEnum):
     OPEN_RISK_CAP = "open_risk_cap"
     # D131 (E28.5): at most cluster_cap_max_names open names per correlation cluster
     CLUSTER_CAP = "cluster_cap"
+    # E29.5 (D142): live-only hard caps (config/live.yaml) and the equity floor
+    LIVE_LIMITS = "live_limits"
+    LIVE_MAX_LOSS = "live_per_trade_max_loss"
+    LIVE_MAX_CONTRACTS = "live_max_contracts"
+    LIVE_OPENS_PER_DAY = "live_max_opens_per_day"
+    LIVE_EQUITY_FLOOR = "live_equity_floor"
     RULE_ERROR = "rule_error"
 
 
@@ -337,17 +343,79 @@ def check_cluster_cap(
     )
 
 
+def daily_loss_threshold(config: ArcSettings) -> Decimal:
+    """The daily-loss halt share: the live cap in live (E29.5, D142), else the paper knob."""
+    if config.env.value == "live" and config.live_limits is not None:
+        return config.live_limits.daily_loss_halt_pct
+    return _d(config.daily_loss_halt_pct)
+
+
+def max_open_positions(config: ArcSettings) -> int:
+    """``max_open_positions``, capped by the live limit in live (E29.5, D142)."""
+    if config.env.value == "live" and config.live_limits is not None:
+        return min(config.max_open_positions, config.live_limits.max_open_positions)
+    return config.max_open_positions
+
+
 def check_daily_loss(account: AccountSnapshot, config: ArcSettings) -> list[Violation]:
-    """Day loss vs previous close must stay below ``daily_loss_halt_pct``."""
+    """Day loss vs previous close must stay below the daily-loss halt share.
+
+    Paper: ``daily_loss_halt_pct``. Live (E29.5, D142): ``live.daily_loss_halt_pct``.
+    """
     if account.last_equity <= 0:
         return _v(RuleCode.DAILY_LOSS, f"invalid start-of-day equity {account.last_equity}")
     loss_pct = (account.last_equity - account.equity) / account.last_equity
-    if loss_pct >= _d(config.daily_loss_halt_pct):
+    limit = daily_loss_threshold(config)
+    if loss_pct >= limit:
         return _v(
             RuleCode.DAILY_LOSS,
-            f"day loss {loss_pct:.4%} >= halt threshold {config.daily_loss_halt_pct:.2%}",
+            f"day loss {loss_pct:.4%} >= halt threshold {limit:.2%}",
         )
     return []
+
+
+def check_live_limits(
+    proposal: Proposal, d: Derived | None, account: AccountSnapshot, config: ArcSettings
+) -> list[Violation]:
+    """E29.5 (D142): the live-only hard caps of ``config/live.yaml`` on a live open.
+
+    Paper is never checked. Live with no loaded limits fails closed. Per open:
+    worst-case max loss ≤ ``per_trade_max_loss`` (unbounded / unknown fails),
+    contracts ≤ ``max_contracts``, opens started today < ``max_opens_per_day``
+    (an uncounted day fails), and equity ≥ ``equity_floor``. Opens only (the caller
+    skips it for closes, which are never blocked by these).
+    """
+    if config.env.value != "live":
+        return []
+    lim = config.live_limits
+    if lim is None:
+        return _v(RuleCode.LIVE_LIMITS, "live caps not loaded (config/live.yaml)")
+    out: list[Violation] = []
+    if account.equity < lim.equity_floor:
+        out += _v(
+            RuleCode.LIVE_EQUITY_FLOOR,
+            f"equity ${account.equity:,.2f} < live floor ${lim.equity_floor:,.2f}",
+        )
+    n = proposal.sizing.contracts
+    if n > lim.max_contracts:
+        out += _v(RuleCode.LIVE_MAX_CONTRACTS, f"{n} contracts > live max {lim.max_contracts}")
+    total = d.max_loss_total if d is not None else None
+    if total is None:
+        out += _v(RuleCode.LIVE_MAX_LOSS, "max loss unknown or unbounded")
+    elif total > lim.per_trade_max_loss:
+        out += _v(
+            RuleCode.LIVE_MAX_LOSS,
+            f"max loss ${total:,.2f} > live per-trade cap ${lim.per_trade_max_loss:,.2f}",
+        )
+    used = account.live_opens_today
+    if used is None:
+        out += _v(RuleCode.LIVE_OPENS_PER_DAY, "live opens today not counted")
+    elif used >= lim.max_opens_per_day:
+        out += _v(
+            RuleCode.LIVE_OPENS_PER_DAY,
+            f"{used} live open(s) today >= max {lim.max_opens_per_day}",
+        )
+    return out
 
 
 def check_halt(account: AccountSnapshot, *, closing: bool = False) -> list[Violation]:
@@ -1006,10 +1074,11 @@ def check_short_premium_regime(
 
 
 def check_max_open_positions(portfolio: Portfolio, config: ArcSettings) -> list[Violation]:
-    """Open positions + this one ≤ ``max_open_positions``."""
+    """Open positions + this one ≤ ``max_open_positions`` (live: also the live cap)."""
     n = len(portfolio.positions) + 1
-    if n > config.max_open_positions:
-        return _v(RuleCode.MAX_POSITIONS, f"{n} positions > max {config.max_open_positions}")
+    cap = max_open_positions(config)
+    if n > cap:
+        return _v(RuleCode.MAX_POSITIONS, f"{n} positions > max {cap}")
     return []
 
 
@@ -1202,6 +1271,7 @@ def evaluate(
             violations += _run("per_underlying", lambda: check_per_underlying(risk_d, a, pf, c))
             violations += _run("open_risk", lambda: check_open_risk(risk_d, a, pf, c))
             violations += _run("cluster_cap", lambda: check_cluster_cap(dd, pf, m, c))
+            violations += _run("live_limits", lambda: check_live_limits(p, risk_d, a, c))
         violations += _run("spread_tick", lambda: check_spread_tick(p, dd, m, c))
         violations += _run("max_gain", lambda: check_max_gain(dd))
         if band is not None:

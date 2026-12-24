@@ -3948,3 +3948,68 @@ reach it only through `arc.execution.submit()` (gate token + approval), and
 
 Intents are listed read-only from `robinhood_order_intents` on `data/arc-live.db`
 (`ref_id, mode, state, detail`).
+
+## E29.5 Live runbook: ARC_ENV=live on Robinhood (D142)
+
+> Robinhood: "You are ultimately responsible for the trades your AI agent places."
+> Real orders stay locked until 2027-01-04 **and** the owner's `live.orders_enabled`;
+> until then every live order is a `review_option_order` shadow.
+
+`ARC_ENV=live` runs the same pipeline on the pinned Robinhood account and the live
+store `data/arc-live.db` (D70: a live process refuses the paper store and vice
+versa). Live forces `broker_venue/transport = robinhood/mcp`; an experiment arm store
+never trades live. Every Slack post from a live process starts with `🔴 LIVE`.
+
+**Live caps** (`config/live.yaml`, loaded only in live; owner 2026-12-24, option B).
+Each is a registry key `live.<key>` (`!arc set live.max_opens_per_day 1`), bounded by
+the code ceilings in `arc/live_limits.py:HARD_LIMITS` (an edit past them fails to load).
+
+| key | value | where it bites |
+|---|---|---|
+| `per_trade_max_loss` | $500 | sizing drops contracts to fit; one contract over → no trade (`live_loss_cap`); gate `live_per_trade_max_loss` |
+| `max_open_positions` | 4 | gate `max_open_positions` uses the smaller of this and the paper knob |
+| `max_opens_per_day` | 2 | every open execution started this ET day counts (filled or not); gate `live_max_opens_per_day`, re-checked by the ladder right before the order is claimed |
+| `max_contracts` | 1 | sizing clamp + gate `live_max_contracts` (the D70 cap also applies until the live gate) |
+| `daily_loss_halt_pct` | 10% | live daily-loss halt (`>=`); paper keeps `daily_loss_halt_pct` |
+| `equity_floor` | $2,000 | below it: gate `live_equity_floor` blocks opens + kill switch; closes never blocked |
+| `expect_trade_approvals` | on | the Robinhood setting this stage expects (E29.9 changes it) |
+
+**Start-of-day equity.** Robinhood has no previous close, so the broker records its
+own reading per ET day in `routine_state` `live_sod_equity:<date>` (baseline source
+`venue_sod`): the first reading before 09:30 ET, or while flat with no Arc order
+intent today. A reading with positions on during the session is never used; with no
+baseline the gate's daily-loss rule refuses every open (fail closed). A deposit is
+seen as a rise of `pending_deposits` and netted out; a withdrawal reads as a loss
+(false halt, never a hidden loss).
+
+**Kill switches** (every live `monitor` tick, read-only). Each raises an opens-only
+halt once per ET session (actor `arc:live-kill`) and posts `[Ops] LIVE kill switch: …`:
+schema-hash drift (re-pin with `arc robinhood tools --write-lock` after review), auth
+expired / refresh failed (`arc robinhood login`), account pin mismatch, an intent in
+state `unknown`, equity under the floor, and the trade-approval setting differing
+from `expect_trade_approvals` (or unreadable). Reconcile mismatches halt opens through
+the reconciler as on paper.
+
+**Redaction.** The MCP client masks the pinned account number in every string it
+returns (approval URLs carry `accountNumber=<number>`), in error text, and before
+anything is stored, logged, posted or served; only the exact `account_number` field
+reaches the pin check, which then drops it.
+
+Commands:
+
+      # read-only evidence: real account (masked), equity, zero orders
+      ARC_ENV=live .venv/bin/arc routines run monitor --db <scratch>/live.db --no-slack
+      # halt: from Slack `!halt <reason>` (both stores once data/arc-live.db exists)
+      ARC_ENV=live .venv/bin/arc halt --actor <owner id> --reason "<why>"
+          # live: also cancels Arc's working Robinhood orders (ref_id in the intents)
+          # and declines its pending approvals; the owner's own app orders are untouched
+      ARC_ENV=live .venv/bin/arc resume --actor <owner id>   # owner, after checking the app
+      ARC_ENV=live .venv/bin/arc halt-status
+
+**Start.** `arc robinhood status` must exit 0 (token, pin, approvals, schema), then run
+the live routines (E29.6 soak) with `ARC_ENV=live`; `auto_approve.live` stays off.
+
+**Revoke in the Robinhood app** (any doubt): MCP account tab → Agent Settings →
+Safety Controls → turn **Trade approvals** ON (every order then waits for the owner),
+or disconnect the agent there to revoke its tokens. Decline any pending approval in
+the app. Then `!halt` and check the next `monitor` tick shows the kill switch.

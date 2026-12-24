@@ -32,6 +32,21 @@ class AccountInfo(BaseModel):
     last_equity: Decimal | None = Field(
         None, description="Equity at the previous session close (gate daily-loss basis)"
     )
+    sod_equity: Decimal | None = Field(
+        None,
+        description=(
+            "E29.5 (D142): the venue's own start-of-day equity, recorded before the open "
+            "or while flat (Robinhood: arc.broker.robinhood.baseline). Preferred over "
+            "Arc's prior close; None = the venue has none (Alpaca)."
+        ),
+    )
+    transfers_today: Decimal = Field(
+        Decimal(0),
+        description=(
+            "E29.5 (D142): deposits since Arc's prior close that sod_equity does not "
+            "include; added to that close so a transfer never reads as P&L."
+        ),
+    )
 
 
 class BrokerPosition(BaseModel):

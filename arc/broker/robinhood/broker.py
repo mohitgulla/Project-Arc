@@ -332,14 +332,28 @@ class RobinhoodBroker:
         p = _data(self.client.call("get_portfolio", {}))
         raw_bp = p.get("buying_power")
         bp: dict[str, Any] = raw_bp if isinstance(raw_bp, dict) else {}
+        equity = _dec(p.get("total_value")) or Decimal(0)
+        # E29.5 (D142): Robinhood has no previous-close equity; record our own
+        # start-of-day reading (before the open or while flat) and net out deposits.
+        from arc.broker.robinhood.baseline import observe_start_of_day
+
+        sod = observe_start_of_day(
+            self.conn,
+            now=self.now(),
+            equity=equity,
+            pending_deposits=_dec(p.get("pending_deposits")) or Decimal(0),
+            flat=lambda: not self.positions(),
+        )
         return AccountInfo(
             account_id=acct.masked,
-            equity=_dec(p.get("total_value")) or Decimal(0),
+            equity=equity,
             buying_power=_dec(bp.get("buying_power")) or Decimal(0),
             cash=_dec(p.get("cash")) or Decimal(0),
             options_buying_power=_dec(bp.get("buying_power")),
             non_marginable_buying_power=_dec(bp.get("unleveraged_buying_power")),
             options_approved_level=int(m.group(1)) if m else None,
+            sod_equity=sod.sod_equity,
+            transfers_today=sod.transfers,
         )
 
     def _pages(self, tool: str, args: dict[str, Any], key: str) -> list[dict[str, Any]]:
@@ -828,13 +842,45 @@ class RobinhoodBroker:
                 n += 1
         return n
 
+    def cancel_open_orders(self) -> int:
+        """E29.5 (D142) ``!halt`` cleanup: cancel Arc's working orders, decline its approvals.
+
+        Only orders whose ``ref_id`` is one of Arc's intents are touched (the owner's
+        own app orders are never cancelled). Cancels and declines only remove risk, so
+        they are not date-locked. Returns how many were cancelled or declined.
+        """
+        n = self.decline_own_pending()
+        ours = {r for r in self.intents.ref_ids()}
+        since = (self.now() - dt.timedelta(days=7)).isoformat()
+        for o in self._orders(created_at_gte=since):
+            status = RH_ORDER_STATUS.get(str(o.get("state") or ""), "")
+            if status not in _WORKING or o.get("ref_id") not in ours:
+                continue
+            self.client.call_write(
+                "cancel_option_order",
+                {"order_id": str(o.get("id"))},
+                now=self.now(),
+                orders_enabled=bool(self.orders_enabled()),
+            )
+            n += 1
+        return n
+
+
+#: Order statuses that can still fill (cancel them on a halt).
+_WORKING = frozenset({"new", "accepted", "partially_filled", "pending_new", "pending_replace"})
+
 
 def live_broker(
-    spec: BrokerSpec, *, account_label: str
+    spec: BrokerSpec,
+    *,
+    account_label: str,
+    conn: sqlite3.Connection | None = None,
 ) -> RobinhoodBroker:  # pragma: no cover - live token store, pin and store
     """The production adapter: pin from ``~/.arc/live.env``, tokens from ``~/.arc/robinhood/``.
 
     Refuses unless the process runs ``ARC_ENV=live`` (D70: the live store only).
+    E29.5: *conn* is the caller's (live-stamped) store, e.g. a job's ``--db``; without
+    it the env's default live store is opened.
     """
     from arc.broker.registry import BrokerNotAvailable
     from arc.broker.robinhood.account import load_account_pin
@@ -852,7 +898,8 @@ def live_broker(
     pin = load_account_pin()
     if pin is None:
         raise BrokerNotAvailable(spec, "no ARC_ROBINHOOD_ACCOUNT pin in ~/.arc/live.env")
-    conn = open_store(settings=settings)
+    if conn is None:
+        conn = open_store(settings=settings)
     conn.row_factory = sqlite3.Row
     client = McpClient(TokenProvider(TokenStore(), now=now_et), pin)
     return RobinhoodBroker(

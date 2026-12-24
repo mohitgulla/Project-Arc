@@ -452,6 +452,8 @@ def _run_halt_command(args: argparse.Namespace) -> int:
         rec = switch.halt(actor=args.actor, reason=args.reason, now=now_et(), scope=scope)
         label = "HALTED" if scope is HaltScope.ALL else "OPENS HALTED"
         _out(f"{label} {rec.id} by {rec.actor}: {rec.reason}")
+        if line := _cancel_live_orders():
+            _out(line)
         return 0
     if args.command == "resume":
         try:
@@ -484,7 +486,33 @@ def _run_halt_command(args: argparse.Namespace) -> int:
     if reply is None:
         return 3
     _out(reply)
+    from arc.slack.commands import CommandVerb, parse_command
+
+    cmd = parse_command(args.text, slack_user=args.user)
+    if cmd is not None and cmd.verb is CommandVerb.HALT and (line := _cancel_live_orders()):
+        _out(line)
     return 0
+
+
+def _cancel_live_orders() -> str:
+    """E29.5 (D142): after a live halt, cancel Arc's Robinhood orders (``""`` in paper).
+
+    The halt row is already written; a venue failure is reported, never raised.
+    """
+    from arc.config import ArcEnv, get_settings
+
+    if get_settings().env is not ArcEnv.LIVE:
+        return ""
+    from arc.broker.registry import resolve_broker
+    from arc.live_safety import cancel_venue_orders
+
+    try:
+        broker = resolve_broker(get_settings())
+    except Exception as exc:  # noqa: BLE001 - halt stands; tell the owner to use the app
+        return (
+            f"Robinhood unreachable ({type(exc).__name__}); cancel open orders in the Robinhood app"
+        )
+    return cancel_venue_orders(broker)
 
 
 def _fmt_candidate(c: ScanCandidate) -> str:

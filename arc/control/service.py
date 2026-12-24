@@ -257,6 +257,8 @@ class ControlService:
             return self.base.account_profiles_file
         if target is Target.UNIVERSE:
             return self.base.universe_config_file
+        if target is Target.LIVE:
+            return self.base.live_limits_file
         return None
 
     def view(self, key: str, settings: ArcSettings | None = None) -> KeyView:
@@ -392,7 +394,11 @@ class ControlService:
                         raise TunableError(msg)
                 return
             # YAML targets: load the file's own model with the overrides.
-            ov = yaml_overrides(active, profiles_path=self.base.account_profiles_file)
+            ov = yaml_overrides(
+                active,
+                profiles_path=self.base.account_profiles_file,
+                live_path=self.base.live_limits_file,
+            )
             if t.target is Target.EXITS:
                 from arc.exits.policy import load_exit_config
 
@@ -415,6 +421,10 @@ class ControlService:
                 from arc.universe.config import load_universe_config
 
                 load_universe_config(self.base.universe_config_file, overrides=ov.get("universe"))
+            elif t.target is Target.LIVE:
+                from arc.live_limits import load_live_limits
+
+                load_live_limits(self.base.live_limits_file, overrides=ov.get("live"))
             elif t.target in (Target.ROUTINES, Target.STRATEGY):
                 from arc.routines.config import load_routines
 

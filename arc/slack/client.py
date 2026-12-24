@@ -30,6 +30,22 @@ CHANNEL_ARC_INVESTOR: str = "C0C4NS1AL3X"
 #: #arc-analyst (E9.1; the Analyst profile's channel). E26.3's study runner posts here.
 CHANNEL_ARC_ANALYST: str = "C0C5CB72LG5"
 
+#: E29.5 (D142): every post from an ``ARC_ENV=live`` process starts with this label.
+LIVE_LABEL = "🔴 LIVE"
+
+
+def live_label(text: str, blocks: list[dict[str, Any]] | None, *, live: bool) -> tuple[str, Any]:
+    """*text* / *blocks* with the LIVE label (unchanged in paper; never doubled)."""
+    if not live:
+        return text, blocks
+    if not text.startswith(LIVE_LABEL):
+        text = f"{LIVE_LABEL} · {text}"
+    if blocks:
+        head = {"type": "context", "elements": [{"type": "mrkdwn", "text": f"*{LIVE_LABEL}*"}]}
+        if blocks[0] != head:
+            blocks = [head, *blocks]
+    return text, blocks
+
 
 class ArcSlackClient:
     """Thin wrapper around ``slack_sdk.WebClient`` for Arc posting patterns.
@@ -41,7 +57,10 @@ class ArcSlackClient:
         created from the ``SLACK_BOT_TOKEN`` environment variable.
     """
 
-    def __init__(self, client: WebClient | None = None) -> None:
+    def __init__(self, client: WebClient | None = None, *, live: bool | None = None) -> None:
+        # E29.5 (D142): a live process labels every post LIVE. *live* defaults to the
+        # process env (``ARC_ENV``), like the token below.
+        self.live = live if live is not None else os.environ.get("ARC_ENV", "paper") == "live"
         if client is None:
             token = os.environ.get("SLACK_BOT_TOKEN", "")
             if not token:
@@ -63,6 +82,7 @@ class ArcSlackClient:
         Returns the Slack API response; the caller should capture
         ``response["ts"]`` to use as ``thread_ts`` for replies.
         """
+        text, blocks = live_label(text, blocks, live=self.live)
         kwargs: dict[str, Any] = {"channel": channel, "text": text}
         if blocks:
             kwargs["blocks"] = blocks
@@ -92,6 +112,7 @@ class ArcSlackClient:
         """
         if persona is not None:
             text = f"{persona_label(persona)} {text}"
+        text, blocks = live_label(text, blocks, live=self.live)
         kwargs: dict[str, Any] = {
             "channel": channel,
             "thread_ts": thread_ts,
@@ -114,6 +135,7 @@ class ArcSlackClient:
         blocks: list[dict[str, Any]] | None = None,
     ) -> SlackResponse:
         """Update an existing message."""
+        text, blocks = live_label(text, blocks, live=self.live)
         kwargs: dict[str, Any] = {"channel": channel, "ts": ts, "text": text}
         if blocks:
             kwargs["blocks"] = blocks
@@ -125,6 +147,7 @@ class ArcSlackClient:
         self, *, channel: str, user: str, text: str, thread_ts: str | None = None
     ) -> SlackResponse:
         """Post a message only *user* can see (e.g. a refused approval click)."""
+        text, _ = live_label(text, None, live=self.live)
         kwargs: dict[str, Any] = {"channel": channel, "user": user, "text": text}
         if thread_ts:
             kwargs["thread_ts"] = thread_ts
