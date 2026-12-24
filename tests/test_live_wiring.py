@@ -45,6 +45,12 @@ def live_cfg(**kw: object) -> ArcSettings:
         )
 
 
+@pytest.fixture(autouse=True)
+def _no_host_scan(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The kill switches never read this machine's real agent configs in tests."""
+    monkeypatch.setattr("arc.broker.robinhood.foreign_clients.scan_local_agent_configs", lambda: [])
+
+
 def _mem() -> sqlite3.Connection:
     c = connect(":memory:")
     migrate(c)
@@ -249,6 +255,7 @@ def _wrap(data: dict[str, Any]) -> dict[str, Any]:
 def fake() -> Iterator[FakeRobinhood]:
     with FakeRobinhood() as f:
         f.tool_answers["get_option_orders"] = _wrap({"orders": [], "next": None})
+        f.tool_answers["get_equity_orders"] = _wrap({"orders": [], "next": None})
         f.tool_answers["get_trade_approvals"] = _wrap({"approvals": [], "next": None})
         f.tool_answers["get_option_positions"] = _wrap({"positions": [], "next": None})
         f.tool_answers["get_portfolio"] = _wrap(

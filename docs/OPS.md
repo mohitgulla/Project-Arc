@@ -4007,7 +4007,23 @@ schema-hash drift (re-pin with `arc robinhood tools --write-lock` after review),
 expired / refresh failed (`arc robinhood login`), account pin mismatch, an intent in
 state `unknown`, equity under the floor, and the trade-approval setting differing
 from `expect_trade_approvals` (or unreadable). Reconcile mismatches halt opens through
-the reconciler as on paper.
+the reconciler as on paper. Two more look for another AI agent (E29.5b):
+
+- **Foreign order.** An option or equity order changed in the last 7 days, or a pending
+  trade approval, that Arc did not place and that is not marked `agent_initiated: false`.
+  A missing flag or a failed read also trips. The owner's own manual orders never trip.
+  Check the app's connected agents, disconnect the unknown one, then `!resume`. The same
+  order trips again each session until 7 days after its last change.
+- **Foreign client.** Another AI client on this Mac has `agent.robinhood.com` in an MCP
+  server entry (Claude Code, Claude Desktop, Codex, Cursor, any Hermes profile), or its
+  config cannot be read. The alert names the client and the file, never the contents.
+  Remove the entry (or fix the file), then `!resume`.
+
+The scan cannot see cloud connectors (claude.ai, ChatGPT, Grok), other machines, a config
+folder moved by `CLAUDE_CONFIG_DIR` / `CODEX_HOME`, servers passed on a command line, or
+packaged `.mcpb` bundles. An order from any of those still trips the foreign-order check
+after the fact. Robinhood has no tool that lists connected agents, so look at that list
+in the app before enabling orders.
 
 **Redaction.** The MCP client masks the pinned account number in every string it
 returns (approval URLs carry `accountNumber=<number>`), in error text, and before
