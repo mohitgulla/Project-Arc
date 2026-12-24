@@ -24,6 +24,9 @@ Rule (deterministic, a pure read of ``pnl_snapshots``):
    reconcile, i.e. a gap of more than one session).
 3. Neither available: ``None`` (callers show no day P&L; the gate's daily-loss
    rule fails closed on a 0 baseline).
+0. **Venue reading first** (``source = venue_sod``, E29.5, D142): a venue with no
+   previous-close field (Robinhood) records its own start-of-day equity before
+   the open or while flat; when present it is used ahead of 1 and 2.
 
 Not pinned per day in ``routine_state``: the reconciler writes a row for the ET
 day of its own run, so a previous-session close cannot land during the current
@@ -47,7 +50,7 @@ if TYPE_CHECKING:
 
 __all__ = ["Baseline", "BaselineSource", "day_pnl", "start_of_day_equity"]
 
-BaselineSource = Literal["arc_close", "broker_last_equity"]
+BaselineSource = Literal["arc_close", "broker_last_equity", "venue_sod"]
 
 
 class Baseline(BaseModel):
@@ -57,7 +60,11 @@ class Baseline(BaseModel):
 
     value: Decimal = Field(..., description="Start-of-day equity (prev close), dollars")
     source: BaselineSource = Field(
-        ..., description="arc_close = Arc's prior-session EOD mark; broker_last_equity = fallback"
+        ...,
+        description=(
+            "arc_close = Arc's prior-session EOD mark; broker_last_equity = fallback; "
+            "venue_sod = the venue's own start-of-day reading (E29.5, Robinhood)"
+        ),
     )
     as_of: _dt.datetime | None = Field(
         None, description="snapshot_at of the Arc close row; None for the broker fallback"
@@ -106,15 +113,30 @@ def _arc_close(conn: sqlite3.Connection, session: _dt.date) -> tuple[Decimal, st
 
 
 def start_of_day_equity(
-    conn: sqlite3.Connection, day: _dt.date, *, broker_last_equity: Decimal | None
+    conn: sqlite3.Connection,
+    day: _dt.date,
+    *,
+    broker_last_equity: Decimal | None,
+    venue_sod: Decimal | None = None,
+    transfers: Decimal = Decimal(0),
 ) -> Baseline | None:
-    """The start-of-day equity for ET *day* (see module doc). ``None`` when unknown."""
+    """The start-of-day equity for ET *day* (see module doc). ``None`` when unknown.
+
+    E29.5 (D142): *venue_sod* is a venue's own start-of-day reading (Robinhood has
+    no previous-close field; :mod:`arc.broker.robinhood.baseline` records one before
+    the open or while flat, valued like every intraday tick). It wins when present.
+    *transfers* are deposits since then that the prior close does not include; they
+    are added to it, so a deposit never reads as a day gain.
+    """
     prev = previous_session(day)
+    if venue_sod is not None and venue_sod > 0:
+        return Baseline(value=venue_sod, source="venue_sod", as_of=None, day=day,
+                        prev_session=prev)  # fmt: skip
     close = _arc_close(conn, prev)
     if close is not None:
         value, at = close
-        return Baseline(value=value, source="arc_close", as_of=_parse_ts(at), day=day,
-                        prev_session=prev)  # fmt: skip
+        return Baseline(value=value + max(transfers, Decimal(0)), source="arc_close",
+                        as_of=_parse_ts(at), day=day, prev_session=prev)  # fmt: skip
     if broker_last_equity is not None and broker_last_equity > 0:
         return Baseline(value=broker_last_equity, source="broker_last_equity", as_of=None,
                         day=day, prev_session=prev)  # fmt: skip

@@ -161,6 +161,11 @@ class IntentRepo:
         ).fetchall()
         return {v for r in rows for v in r if v}
 
+    def ref_ids(self) -> set[str]:
+        """Every Arc ``ref_id`` (E29.5: a halt cancels only Arc's own orders)."""
+        rows = self.conn.execute("SELECT ref_id FROM robinhood_order_intents").fetchall()
+        return {str(r[0]) for r in rows}
+
     def in_state(self, *states: IntentState) -> list[IntentRow]:
         marks = ", ".join("?" for _ in states)
         rows = self.conn.execute(

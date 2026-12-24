@@ -271,6 +271,10 @@ def monitor(ctx: JobContext, env: PipelineEnv) -> JobResult:
 
     info = env.account()
     switch = HaltSwitch(HaltRepo(ctx.conn), now=now)
+    # E29.5 (D142): live kill switches (schema drift, auth, pin, unknown intent,
+    # equity floor, trade-approval setting) each stop new opens and post [Ops].
+    kills = _live_kill_switches(ctx, env)
+    notices.extend(f"LIVE kill switch: {k.reason}" for k in kills)
     # E3.9a (D137): last session's daily-loss halt ends at this session (the tick
     # clears it first; this covers a manual `arc routines run monitor`).
     for expired in switch.expire_stale_session_halts(now):
@@ -300,6 +304,9 @@ def monitor(ctx: JobContext, env: PipelineEnv) -> JobResult:
         "halt_raised": new_halt is not None,
         "daily_loss_ticks": ticks.count,  # E3.9: consecutive breached ticks this session
     }
+    if settings.env.value == "live":  # E29.5: the masked account and the tripped switches
+        metrics["account"] = info.account_id
+        metrics["kill_switches"] = [k.switch for k in kills]
 
     positions = env.positions()
     breakdown: dict[str, dict[str, float | str]] = {}
@@ -409,7 +416,27 @@ def monitor(ctx: JobContext, env: PipelineEnv) -> JobResult:
 
 
 def monitor_step(ctx: JobContext) -> JobResult:
-    """Dispatcher entry point: live Alpaca paper account + market data (read-only)."""
+    """Dispatcher entry point: the env's account + market data (read-only).
+
+    Paper: Alpaca. ``ARC_ENV=live`` (E29.5, D142): the pinned Robinhood account.
+    """
     from arc.pipeline.steps import _LazyEnv
 
     return monitor(ctx, cast("PipelineEnv", _LazyEnv(ctx)))
+
+
+def _live_kill_switches(ctx: JobContext, env: PipelineEnv) -> list[Any]:
+    """E29.5 (D142): the live kill switches that raised a new opens-only halt now.
+
+    Paper (or a non-Robinhood broker, e.g. a fixture env) runs nothing. A switch
+    that already halted this session is not reported again (``halt_opens_once``).
+    """
+    if ctx.settings.env.value != "live":
+        return []
+    broker = getattr(env, "broker", None)
+    if broker is None or getattr(broker, "venue", None) != "robinhood":
+        return []
+    from arc.live_safety import live_kill_switches, raise_kill_halts
+
+    hits = live_kill_switches(broker, ctx.settings)
+    return raise_kill_halts(ctx.conn, hits, now=ctx.now, run_id=ctx.run_id)

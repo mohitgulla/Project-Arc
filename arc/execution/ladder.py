@@ -853,6 +853,32 @@ def execute(
         raise
 
 
+def _live_open_refusal(c: _Ctx, kind: str) -> str | None:
+    """E29.5 (D142): why a live open may not start now (``None`` = it may).
+
+    The gate checked ``live.max_opens_per_day`` / ``live.max_contracts`` when the open
+    was proposed, but several opens gated in the same run all saw the same count, so
+    the caps are checked once more against the store right before the claim. Paper
+    and closes are never refused here.
+    """
+    config = c.config
+    if kind != "open" or config.env.value != "live":
+        return None
+    lim = config.live_limits
+    if lim is None:
+        return "live caps not loaded (config/live.yaml); live open not sent"
+    assert c.proposal is not None  # noqa: S101 - execute() always sets it
+    if c.proposal.sizing.contracts > lim.max_contracts:
+        return f"{c.proposal.sizing.contracts} contracts > live max {lim.max_contracts}; not sent"
+    from arc.pipeline.market import live_opens_today
+
+    used = live_opens_today(c.conn, config, now=c.clock())
+    if used is None or used >= lim.max_opens_per_day:
+        shown = "uncounted" if used is None else str(used)
+        return f"live opens today {shown} >= max {lim.max_opens_per_day}; not sent"
+    return None
+
+
 def _execute(
     c: _Ctx,
     band: PriceBand,
@@ -869,6 +895,10 @@ def _execute(
     conn, config, clock, run_id = c.conn, c.config, c.clock, c.run_id
     phash, t, proposal = c.phash, c.ticker, c.proposal
     execs = ExecutionRepo(conn)
+    refusal = _live_open_refusal(c, kind)
+    if refusal is not None:  # E29.5 (D142): checked again right before the claim
+        log.warning("execution.live_cap_refused", proposal_hash=phash, detail=refusal)
+        return ExecutionOutcome(phash, ExecStatus.REJECTED, band, t, detail=refusal)
     claimed = execs.start(
         proposal_hash=phash,
         kind=kind,

@@ -92,6 +92,15 @@ class AccountSnapshot(_Frozen):
             "so the live_size_cap rule caps (fail closed). Ignored in paper."
         ),
     )
+    live_opens_today: int | None = Field(
+        None,
+        ge=0,
+        description=(
+            "E29.5 (D142): live open orders Arc already started this ET day "
+            "(arc.pipeline.market.live_opens_today). None = not counted, which the "
+            "live_max_opens_per_day rule treats as over the cap (fail closed). Live only."
+        ),
+    )
     as_of: dt.datetime = Field(..., description="When the snapshot was taken (tz-aware)")
 
 

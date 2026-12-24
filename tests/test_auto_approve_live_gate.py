@@ -338,7 +338,10 @@ def test_live_size_cap_and_gate_status(conn: sqlite3.Connection) -> None:
     a = AccountSnapshot(equity=Decimal(1), last_equity=Decimal(1), as_of=NOW)
     assert live_size_cap(paper(), a) is None
     assert live_size_cap(live(), a) == 1  # unknown -> capped
-    assert live_size_cap(live(), a.model_copy(update={"live_gate_met": True})) is None
+    # E29.5 (D142): the gate met lifts only the D70 cap; live.max_contracts (1) stays.
+    assert live_size_cap(live(), a.model_copy(update={"live_gate_met": True})) == 1
+    no_limits = live().model_copy(update={"live_limits": None})
+    assert live_size_cap(no_limits, a.model_copy(update={"live_gate_met": True})) is None
     assert live_gate_status(conn, paper(), now=NOW) is None
     stamp(conn, "live")
     assert live_gate_status(conn, live(), now=NOW) is False

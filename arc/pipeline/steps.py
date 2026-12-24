@@ -168,6 +168,8 @@ from arc.pipeline.market import (
     deployed_book_max_loss,
     limit_price,
     live_gate_status,
+    live_loss_cap,
+    live_opens_today,
     live_size_cap,
     market_snapshot,
     market_trend,
@@ -5051,6 +5053,7 @@ _SIZING_REASONS = {
     "ok": ReasonCode.SIZING_OK,
     "capped": ReasonCode.SIZING_CAPPED,
     "live_capped": ReasonCode.SIZING_CAPPED,  # D70: the live cap; payload carries live_cap
+    "live_loss_cap": ReasonCode.SIZING_CAP_ZERO,  # E29.5: one contract > live max loss
     "cap_zero": ReasonCode.SIZING_CAP_ZERO,
     "budget_exhausted": ReasonCode.SIZING_BUDGET_EXHAUSTED,
     "risk_zero": ReasonCode.SIZING_RISK_ZERO,
@@ -5194,6 +5197,7 @@ def _propose_opens(ctx: JobContext, env: PipelineEnv) -> JobResult:
         baseline=account_baseline(ctx.conn, info, fetched_at),
         orders_used_today=budget.budget.used,
         live_gate_met=live_gate_status(ctx.conn, settings, now=fetched_at),
+        live_opens_today=live_opens_today(ctx.conn, settings, now=fetched_at),  # E29.5
     )
     portfolio = build_portfolio(
         ctx.conn,
@@ -5424,8 +5428,8 @@ def _propose_opens(ctx: JobContext, env: PipelineEnv) -> JobResult:
             cap_label=tier.describe(),
             open_risk_headroom=risk.headroom if risk.shown else None,  # D131 (E28.3)
         )
-        live_cap = live_size_cap(settings, account)  # D70: None in paper / gate met
-        size = apply_live_cap(size, live_cap, info.equity)
+        live_cap = live_size_cap(settings, account)  # D70 / E29.5: None in paper
+        size = apply_live_cap(size, live_cap, info.equity, max_loss_cap=live_loss_cap(settings))
         sizing_payload = size.model_dump(mode="json") | {
             "max_loss_per_contract": str(st.max_loss) if st.max_loss is not None else None,
             "worst_loss_per_contract": (

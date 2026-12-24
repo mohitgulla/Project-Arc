@@ -228,6 +228,7 @@ def _run(
         cluster_matrix,
         limit_price,
         live_gate_status,
+        live_opens_today,
         market_snapshot,
         market_trend,
         next_earnings,
@@ -302,6 +303,7 @@ def _run(
         baseline=account_baseline(conn, info, fetched),
         orders_used_today=budget.used,
         live_gate_met=live_gate_status(conn, gs, now=fetched),
+        live_opens_today=live_opens_today(conn, gs, now=fetched, exclude_proposal_hash=own),
     )
     portfolio = build_portfolio(
         conn,

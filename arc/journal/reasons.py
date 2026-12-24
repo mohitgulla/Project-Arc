@@ -260,6 +260,11 @@ class ReasonCode(StrEnum):
     GATE_SHORT_PREMIUM_REGIME = "gate:short_premium_regime"  # D131 (E28.2)
     GATE_OPEN_RISK_CAP = "gate:open_risk_cap"  # D131 (E28.3)
     GATE_CLUSTER_CAP = "gate:cluster_cap"  # D131 (E28.5)
+    GATE_LIVE_LIMITS = "gate:live_limits"  # E29.5 (D142)
+    GATE_LIVE_MAX_LOSS = "gate:live_per_trade_max_loss"  # E29.5 (D142)
+    GATE_LIVE_MAX_CONTRACTS = "gate:live_max_contracts"  # E29.5 (D142)
+    GATE_LIVE_OPENS_PER_DAY = "gate:live_max_opens_per_day"  # E29.5 (D142)
+    GATE_LIVE_EQUITY_FLOOR = "gate:live_equity_floor"  # E29.5 (D142)
     # approval (E6.1)
     OWNER_APPROVE = "owner_approve"
     OWNER_REJECT = "owner_reject"
@@ -539,6 +544,11 @@ REASON_LABELS: dict[ReasonCode, str] = {
     ReasonCode.SLEEVE_FULL: "No menu: DTE sleeve full",
     ReasonCode.GATE_OPEN_RISK_CAP: "Gate: over the portfolio open-risk cap",
     ReasonCode.GATE_CLUSTER_CAP: "Gate: correlation cluster full (open-name cap)",
+    ReasonCode.GATE_LIVE_LIMITS: "Gate: live caps missing (config/live.yaml)",
+    ReasonCode.GATE_LIVE_MAX_LOSS: "Gate: above the live per-trade max loss",
+    ReasonCode.GATE_LIVE_MAX_CONTRACTS: "Gate: above the live contract cap",
+    ReasonCode.GATE_LIVE_OPENS_PER_DAY: "Gate: live opens per day used up",
+    ReasonCode.GATE_LIVE_EQUITY_FLOOR: "Gate: live equity below the floor",
     ReasonCode.CLUSTER_CAP: "No menu: correlation cluster full (open-name cap)",
     ReasonCode.GATE_SHORT_PREMIUM_REGIME: "Gate: SPY below its trend (no new bull puts / condors)",
     ReasonCode.REGIME_GATE_CREDIT_OFF: "Menus: bull puts / condors off (SPY below its trend)",

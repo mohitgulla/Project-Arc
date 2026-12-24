@@ -67,6 +67,7 @@ SizingCode = Literal[
     "cash_zero",
     "open_risk_capped",
     "open_risk_cap",
+    "live_loss_cap",  # E29.5 (D142): one contract is over live.per_trade_max_loss
 ]
 
 
@@ -209,19 +210,47 @@ def size_contracts(
     )
 
 
-def apply_live_cap(size: SizingResult, cap: int | None, equity: Decimal) -> SizingResult:
-    """D70: clamp a live open to *cap* contracts while the live scorecard gate is not met.
+def apply_live_cap(
+    size: SizingResult,
+    cap: int | None,
+    equity: Decimal,
+    *,
+    max_loss_cap: Decimal | None = None,
+) -> SizingResult:
+    """Clamp a live open to *cap* contracts and *max_loss_cap* dollars of max loss.
 
-    ``cap=None`` (paper, or the live gate met) returns *size* unchanged, as does a
-    no-trade result. Only ever lowers the count (a layer under D18, never above it).
+    D70: *cap* while the live scorecard gate is not met (E29.5: also the absolute
+    ``live.max_contracts``). E29.5 (D142): *max_loss_cap* is ``live.per_trade_max_loss``;
+    contracts drop until the total fits, and when not even one fits the result is a
+    no-trade ``live_loss_cap``. ``None`` caps (paper) return *size* unchanged, as does
+    a no-trade result. Only ever lowers the count (a layer under D18, never above it).
     """
-    if cap is None or not size.trade or size.contracts <= cap:
+    if not size.trade:
         return size
     per = size.max_loss_total / size.contracts
-    total = per * cap
+    n = size.contracts if cap is None else min(size.contracts, cap)
+    if max_loss_cap is not None and per > 0:
+        fit = int(max_loss_cap // per)
+        if fit < 1:
+            return size.model_copy(
+                update={
+                    "contracts": 0,
+                    "max_loss_total": Decimal(0),
+                    "pct_equity": 0.0,
+                    "code": "live_loss_cap",
+                    "reason": (
+                        f"one contract's max loss ${per:,.2f} > live per-trade cap "
+                        f"${max_loss_cap:,.2f}"
+                    ),
+                }
+            )
+        n = min(n, fit)
+    if n >= size.contracts:
+        return size
+    total = per * n
     return size.model_copy(
         update={
-            "contracts": cap,
+            "contracts": n,
             "max_loss_total": total,
             "pct_equity": float(total / equity) if equity > 0 else 0.0,
             "code": "live_capped",

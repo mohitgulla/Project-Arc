@@ -1131,7 +1131,13 @@ def reconcile(
         report.equity, report.last_equity = info.equity, info.last_equity
         # E5.9b (D43): day P&L against Arc's prior-session close (read before this
         # run writes today's snapshot), the broker's last_equity only as fallback.
-        report.baseline = start_of_day_equity(conn, day, broker_last_equity=info.last_equity)
+        report.baseline = start_of_day_equity(
+            conn,
+            day,
+            broker_last_equity=info.last_equity,
+            venue_sod=info.sod_equity,  # E29.5 (D142): Robinhood's own reading
+            transfers=info.transfers_today,
+        )
         report.day_pnl = baseline_day_pnl(info.equity, report.baseline)
     except Exception as exc:  # noqa: BLE001 - reported as a mismatch (fail closed)
         report.mismatches.append(Mismatch(kind=MismatchKind.BROKER_ERROR, subject="account",

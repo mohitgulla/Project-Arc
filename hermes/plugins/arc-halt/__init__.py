@@ -63,13 +63,32 @@ def _arc_env(base: dict[str, str] | None = None) -> dict[str, str]:
 
 
 def run_arc(verb: str, rest: str, user: str) -> str:
-    """Apply the command through the Arc CLI; return the reply text."""
+    """Apply the command through the Arc CLI; return the reply text.
+
+    E29.5 (D142): once the live store exists (``data/arc-live.db``), the same command
+    also runs with ``ARC_ENV=live``, so ``!halt`` stops both books (and cancels Arc's
+    Robinhood orders) and ``!resume`` clears both. Each side's reply is shown.
+    """
+    paper = _run_one(verb, rest, user, _arc_env())
+    if not _LIVE_STORE.is_file():
+        return paper
+    live_env = {k: v for k, v in _arc_env().items() if k != "ARC_DB_PATH"}
+    live_env["ARC_ENV"] = "live"
+    live = _run_one(verb, rest, user, live_env)
+    return f"{paper}\n🔴 LIVE: {live}"
+
+
+#: D70: the live process's default store; only present once live has run.
+_LIVE_STORE = REPO_DIR / "data" / "arc-live.db"
+
+
+def _run_one(verb: str, rest: str, user: str, env: dict[str, str]) -> str:
     text = f"!{verb} {rest}".strip()
     try:
         out = subprocess.run(
             [str(_arc_bin()), "slack-command", "--user", user, "--text", text],
             cwd=REPO_DIR,
-            env=_arc_env(),
+            env=env,
             capture_output=True,
             text=True,
             timeout=TIMEOUT_S,

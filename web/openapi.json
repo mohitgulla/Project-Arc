@@ -4413,7 +4413,8 @@
               {
                 "enum": [
                   "arc_close",
-                  "broker_last_equity"
+                  "broker_last_equity",
+                  "venue_sod"
                 ],
                 "type": "string"
               },
@@ -4948,7 +4949,8 @@
               {
                 "enum": [
                   "arc_close",
-                  "broker_last_equity"
+                  "broker_last_equity",
+                  "venue_sod"
                 ],
                 "type": "string"
               },
@@ -13646,7 +13648,8 @@
               {
                 "enum": [
                   "arc_close",
-                  "broker_last_equity"
+                  "broker_last_equity",
+                  "venue_sod"
                 ],
                 "type": "string"
               },

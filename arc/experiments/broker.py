@@ -83,6 +83,8 @@ def trading_broker(
 
         # Venue, env and transport are NEVER_TUNABLE, so the base settings decide them.
         s = settings if settings is not None else get_settings()
+        if s.env.value == "live":
+            return _live_broker(conn, s)  # E29.5 (D142): never an arm, always the pin
         if ident is None:
             return resolve_broker(s)
         inner = resolve_broker(
@@ -98,6 +100,26 @@ def trading_broker(
     if vb.shared:
         _attach_rate_bucket(inner, settings, conn)
     return cast("BrokerAdapter", vb)  # the real broker's methods via __getattr__
+
+
+def _live_broker(conn: sqlite3.Connection, settings: ArcSettings) -> BrokerAdapter:
+    """E29.5 (D142): the live store trades the pinned Robinhood account only.
+
+    No experiment arm ever runs live (D142: no experiments), so an arm identity on a
+    live store is refused. The adapter shares *conn* (a job's ``--db``) so its intent
+    and start-of-day rows land in the store the job reads.
+    """
+    from arc.broker.registry import BrokerNotAvailable, build_broker, spec_from_settings
+
+    spec = spec_from_settings(settings)
+    if read_identity(conn) is not None:
+        raise BrokerNotAvailable(spec, "an experiment arm store never trades live (D142)")
+    if spec.key != ("robinhood", "live", "mcp"):
+        return build_broker(spec)  # a stub: raises BrokerNotAvailable
+    from arc.broker.robinhood.broker import live_broker
+
+    adapter = live_broker(spec, account_label="live", conn=conn)
+    return cast("BrokerAdapter", adapter)
 
 
 def _attach_rate_bucket(

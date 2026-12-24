@@ -118,7 +118,7 @@ def _book(ctx: JobContext, env: PipelineEnv) -> tuple[Any, AccountSnapshot, Port
     # D32: closes are charged against the full daily cap (the gate's order_budget rule).
     budget = read_budget(ctx, env, settings, now=ctx.clock())
     # E10.2: the profile's day-trade limit on same-day closes (its own store's count).
-    from arc.pipeline.market import day_trades_used, live_gate_status
+    from arc.pipeline.market import day_trades_used, live_gate_status, live_opens_today
 
     dt_rule = settings.profile.day_trades
     account = account_snapshot(
@@ -130,6 +130,7 @@ def _book(ctx: JobContext, env: PipelineEnv) -> tuple[Any, AccountSnapshot, Port
             ctx.conn, ctx.now.astimezone(ET).date(), dt_rule.window_sessions
         ),
         live_gate_met=live_gate_status(ctx.conn, settings, now=ctx.now),  # D70
+        live_opens_today=live_opens_today(ctx.conn, settings, now=ctx.now),  # E29.5
     )
     return info, switch.apply(account), portfolio, switch
 
@@ -588,6 +589,7 @@ def _open_leg(
         cluster_correlations,
         cluster_matrix,
         limit_price,
+        live_loss_cap,
         live_size_cap,
         market_snapshot,
         market_trend,
@@ -658,7 +660,9 @@ def _open_leg(
         open_risk_headroom=risk.headroom if risk.shown else None,
     )
     # D70: a live swap open is clamped like any live open (closes never are).
-    size = apply_live_cap(size, live_size_cap(settings, account), info.equity)
+    size = apply_live_cap(
+        size, live_size_cap(settings, account), info.equity, max_loss_cap=live_loss_cap(settings)
+    )
     if not size.trade:
         _cancel(ctx, sw, f"open no longer fits after the close ({size.reason})")
         return f"swap {sw['id']} cancelled: {size.reason}"

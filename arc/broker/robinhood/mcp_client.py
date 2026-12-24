@@ -321,6 +321,17 @@ class McpClient:
             result = self._rpc(
                 "tools/call", {"name": name, "arguments": args}, retryable=spec.retryable
             )
+        except McpError as exc:
+            log.warning(
+                "robinhood.mcp.call_failed",
+                tool=name,
+                error=type(exc).__name__,
+                ms=round((self.monotonic() - t0) * 1000),
+            )
+            text = self._redact(str(exc))
+            if text != str(exc):  # E29.5: the error text echoed the account number
+                raise McpError(exc.code, text.removeprefix(f"MCP error {exc.code}: ")) from None
+            raise
         except Exception as exc:
             log.warning(
                 "robinhood.mcp.call_failed",
@@ -336,18 +347,53 @@ class McpClient:
         ms = round((self.monotonic() - t0) * 1000)
         if result.get("isError"):
             log.warning("robinhood.mcp.tool_error", tool=name, ms=ms)
-            text = _text_of(result)
-            if self.pin is not None:  # the server may echo the account number back
-                text = text.replace(self.pin.number.get_secret_value(), self.pin.masked)
+            text = self._redact(_text_of(result))
             raise ToolCallError(f"{name}: {_short(text)}")
         log.info("robinhood.mcp.call", tool=name, ms=ms)
         if "structuredContent" in result:
-            return result["structuredContent"]
+            return self._redact(result["structuredContent"])
         text = _text_of(result)
         try:
-            return json.loads(text)
+            return self._redact(json.loads(text))
         except ValueError:
-            return text
+            return self._redact(text)
+
+    def _redact(self, node: Any) -> Any:
+        """E29.5 (D142): the pinned number masked inside every string value, at any depth.
+
+        ``get_trade_approvals`` returns ``approval_url`` with ``accountNumber=<full>``
+        and error texts may echo it; nothing past the client boundary sees it.
+        """
+        if self.pin is None:
+            return node
+        return redact_number(node, self.pin.number.get_secret_value(), self.pin.masked)
+
+
+def redact_number(node: Any, number: str, masked: str, *, _key: object = None) -> Any:
+    """*node* with *number* replaced by *masked* inside every string (keys and values).
+
+    One exception: an ``account_number`` field holding exactly *number* is kept, because
+    :func:`~arc.broker.robinhood.account.pinned_account` matches the pin on it and then
+    drops the row's number (and the broker's ``_scrub`` drops the key everywhere else).
+    """
+    if not number:
+        return node
+    if isinstance(node, str):
+        if _key in _NUMBER_KEYS and node == number:
+            return node
+        return node.replace(number, masked) if number in node else node
+    if isinstance(node, dict):
+        return {
+            redact_number(k, number, masked): redact_number(v, number, masked, _key=k)
+            for k, v in node.items()
+        }
+    if isinstance(node, list):
+        return [redact_number(v, number, masked) for v in node]
+    return node
+
+
+#: Fields whose exact value is an account number the pin is matched on.
+_NUMBER_KEYS = frozenset({"account_number"})
 
 
 def _text_of(result: dict[str, Any]) -> str:

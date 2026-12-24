@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import sqlite3
 from collections import defaultdict
 from decimal import Decimal
 from typing import TYPE_CHECKING
@@ -46,7 +47,6 @@ from arc.structures import MarketInputs, analyze, max_gain_loss, net_greeks, par
 from arc.utils.calendar import ET, dte_calendar
 
 if TYPE_CHECKING:
-    import sqlite3
     from collections.abc import Iterable, Mapping, Sequence
 
     from arc.betas.corr import CorrMatrix
@@ -124,7 +124,13 @@ def account_baseline(
     """
     from arc.reconcile.baseline import start_of_day_equity
 
-    return start_of_day_equity(conn, now.astimezone(ET).date(), broker_last_equity=info.last_equity)
+    return start_of_day_equity(
+        conn,
+        now.astimezone(ET).date(),
+        broker_last_equity=info.last_equity,
+        venue_sod=info.sod_equity,  # E29.5 (D142): Robinhood's own start-of-day reading
+        transfers=info.transfers_today,
+    )
 
 
 def account_snapshot(
@@ -135,6 +141,7 @@ def account_snapshot(
     orders_used_today: int | None = None,
     day_trades_used: int | None = None,
     live_gate_met: bool | None = None,
+    live_opens_today: int | None = None,
 ) -> AccountSnapshot:
     """Gate view of the account. The halt flag is stamped later by ``HaltSwitch.apply``.
 
@@ -159,6 +166,7 @@ def account_snapshot(
         orders_used_today=orders_used_today,
         day_trades_used=day_trades_used,
         live_gate_met=live_gate_met,
+        live_opens_today=live_opens_today,
         as_of=now,
     )
 
@@ -185,10 +193,57 @@ def live_gate_status(
 
 
 def live_size_cap(settings: ArcSettings, account: AccountSnapshot) -> int | None:
-    """D70: contracts a live open is clamped to, or ``None`` (paper / gate met)."""
-    if settings.env.value != "live" or account.live_gate_met is True:
+    """Contracts a live open is clamped to, or ``None`` (paper / no live cap).
+
+    D70: ``live_max_contracts_until_gate`` until the live gate is met. E29.5 (D142):
+    ``live.max_contracts`` always; the smaller of the two applies.
+    """
+    if settings.env.value != "live":
         return None
-    return settings.live_max_contracts_until_gate
+    caps: list[int] = []
+    if account.live_gate_met is not True:
+        caps.append(settings.live_max_contracts_until_gate)
+    if settings.live_limits is not None:
+        caps.append(settings.live_limits.max_contracts)
+    return min(caps) if caps else None
+
+
+def live_loss_cap(settings: ArcSettings) -> Decimal | None:
+    """E29.5 (D142): ``live.per_trade_max_loss`` in live, else ``None`` (no clamp)."""
+    if settings.env.value != "live" or settings.live_limits is None:
+        return None
+    return settings.live_limits.per_trade_max_loss
+
+
+def live_opens_today(
+    conn: sqlite3.Connection,
+    settings: ArcSettings,
+    *,
+    now: _dt.datetime,
+    exclude_proposal_hash: str | None = None,
+) -> int | None:
+    """E29.5 (D142): open executions Arc started this ET day (``None`` in paper).
+
+    Every started open counts (unfilled and cancelled ones too), so a retry loop
+    cannot pass the owner's ``live.max_opens_per_day``. A re-gate passes its own
+    order's hash as *exclude_proposal_hash* (it is not a new open). Any error →
+    ``None``, which the gate's ``live_max_opens_per_day`` rule refuses (fail closed).
+    """
+    if settings.env.value != "live":
+        return None
+    from arc.context.ttl import to_db
+
+    start = _dt.datetime.combine(now.astimezone(ET).date(), _dt.time.min, tzinfo=ET)
+    try:
+        row = conn.execute(
+            "SELECT COUNT(*) FROM executions WHERE kind = 'open' AND started_at >= ? "
+            "AND proposal_hash IS NOT ?",
+            (to_db(start), exclude_proposal_hash),
+        ).fetchone()
+    except sqlite3.Error:
+        log.exception("pipeline.live_opens_today_failed")
+        return None
+    return int(row[0])
 
 
 # ---------------------------------------------------------------------------

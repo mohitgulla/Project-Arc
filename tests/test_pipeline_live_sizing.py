@@ -65,10 +65,25 @@ def test_propose_clamps_to_live_cap() -> None:
 
 
 def test_live_cap_configurable() -> None:
-    conn, rep = _run("live", live_max_contracts_until_gate=2)
+    # E29.5: live.max_contracts (owner: 1) and the $500 per-trade cap also clamp; lift
+    # both to see the D70 knob alone (the fixture open risks ~$340 per contract).
+    from arc.live_limits import load_live_limits
+
+    lim = load_live_limits().model_copy(
+        update={"max_contracts": 5, "per_trade_max_loss": Decimal(1000)}
+    )
+    conn, rep = _run("live", live_max_contracts_until_gate=2, live_limits=lim)
     (prop,) = rep.proposals  # type: ignore[attr-defined]
     assert _n(prop) == 2
     assert _sizing(conn)[1]["live_cap"] == 2
+
+
+def test_live_max_contracts_caps_even_after_the_gate() -> None:
+    """E29.5 (D142): live.max_contracts applies with the D70 cap lifted (gate met)."""
+    conn, rep = _run("live", live_max_contracts_until_gate=3, live_gate_met=True)
+    (prop,) = rep.proposals  # type: ignore[attr-defined]
+    assert _n(prop) == 1
+    assert _sizing(conn)[1]["live_cap"] == 1
 
 
 def test_swap_open_clamps_to_live_cap() -> None:
@@ -78,5 +93,7 @@ def test_swap_open_clamps_to_live_cap() -> None:
     from arc.positions import steps
 
     src = inspect.getsource(steps)
-    assert "apply_live_cap(size, live_size_cap(settings, account), info.equity)" in src
+    assert (
+        "live_size_cap(settings, account), info.equity, max_loss_cap=live_loss_cap(settings)" in src
+    )
     assert "live_gate_met=live_gate_status(ctx.conn, settings, now=ctx.now)" in src

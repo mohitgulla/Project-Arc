@@ -142,7 +142,7 @@ def prev_close_of(
     """
     recorded = _dec(detail.get("prev_close"))
     source = detail.get("prev_close_source")
-    if recorded is not None and source in ("arc_close", "broker_last_equity"):
+    if recorded is not None and source in ("arc_close", "broker_last_equity", "venue_sod"):
         return recorded, source
     base = start_of_day_equity(conn, day, broker_last_equity=_dec(detail.get("last_equity")))
     return (base.value, base.source) if base is not None else (None, None)
