@@ -1,0 +1,295 @@
+"""JSON-RPC over MCP streamable HTTP for the Robinhood MCP (E29.1, D142).
+
+One :class:`McpClient` per process holds the MCP session (``Mcp-Session-Id``) and
+calls tools through :func:`arc.broker.robinhood.tools.prepare_call`, so the
+allow-list and the account pin are enforced before a token is fetched or a byte
+is sent.
+
+Transport rules:
+
+* every request carries ``Authorization: Bearer <token>`` from the
+  :class:`~arc.broker.robinhood.oauth.TokenProvider`; a 401 refreshes once (the
+  server did not process the request) and resends;
+* a 404 on a request that carried a session id means the session expired: the
+  client re-initializes once and resends (the server did not process it either);
+* answers may be ``application/json`` or a ``text/event-stream`` (SSE); both are
+  parsed and matched on the JSON-RPC ``id``;
+* transport failures (connection errors, timeouts, 5xx, 429) are retried with a
+  bounded backoff **for read tools only**; ``review_option_order`` (and any future
+  write) is never sent twice;
+* logs carry the tool name, outcome, attempt count and latency, never arguments,
+  answers, the session id or a token.
+"""
+
+from __future__ import annotations
+
+import itertools
+import json
+import time
+from typing import TYPE_CHECKING, Any
+
+import requests
+import structlog
+
+from arc.broker.robinhood import MCP_URL
+from arc.broker.robinhood.tools import ALLOWED_TOOLS, prepare_call
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from arc.broker.robinhood.account import AccountPin
+    from arc.broker.robinhood.oauth import TokenProvider
+
+__all__ = [
+    "PROTOCOL_VERSION",
+    "McpClient",
+    "McpError",
+    "McpTransportError",
+    "ToolCallError",
+]
+
+log = structlog.get_logger(__name__)
+
+PROTOCOL_VERSION = "2025-06-18"
+CLIENT_INFO = {"name": "project-arc", "version": "0.1.0"}
+_RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+_TRANSIENT = (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError)
+
+
+class McpError(RuntimeError):
+    """A JSON-RPC error answer (protocol level)."""
+
+    def __init__(self, code: int | None, message: str) -> None:
+        super().__init__(f"MCP error {code}: {message}")
+        self.code = code
+
+
+class McpTransportError(RuntimeError):
+    """The HTTP exchange failed (after any allowed retries)."""
+
+    def __init__(self, message: str, *, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+class ToolCallError(RuntimeError):
+    """The tool answered ``isError: true``."""
+
+
+def _short(text: str, limit: int = 300) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _parse_body(resp: requests.Response, want_id: int) -> dict[str, Any]:
+    ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+    if ctype == "text/event-stream":
+        data_lines: list[str] = []
+        for line in [*resp.text.splitlines(), ""]:
+            if line.startswith("data:"):
+                data_lines.append(line[5:].lstrip())
+            elif not line and data_lines:
+                msg = json.loads("\n".join(data_lines))
+                data_lines = []
+                if isinstance(msg, dict) and msg.get("id") == want_id:
+                    return msg
+        err = "event stream ended without the JSON-RPC response"
+        raise McpTransportError(err, status=resp.status_code)
+    try:
+        msg = resp.json()
+    except ValueError:
+        err = f"non-JSON answer (HTTP {resp.status_code}, {ctype or 'no content type'})"
+        raise McpTransportError(err, status=resp.status_code) from None
+    if isinstance(msg, list):
+        msg = next((m for m in msg if isinstance(m, dict) and m.get("id") == want_id), None)
+    if not isinstance(msg, dict) or msg.get("id") != want_id:
+        err = "answer does not carry the request id"
+        raise McpTransportError(err, status=resp.status_code)
+    return msg
+
+
+class McpClient:
+    """Allow-listed tool calls against the Robinhood MCP."""
+
+    def __init__(
+        self,
+        tokens: TokenProvider,
+        pin: AccountPin | None,
+        *,
+        url: str = MCP_URL,
+        http: requests.Session | None = None,
+        timeout: tuple[float, float] = (5.0, 30.0),
+        retries: int = 2,
+        backoff_s: float = 0.5,
+        sleep: Callable[[float], None] = time.sleep,
+        monotonic: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.tokens = tokens
+        self.pin = pin
+        self.url = url
+        self.http = http or requests.Session()
+        self.timeout = timeout
+        self.retries = retries
+        self.backoff_s = backoff_s
+        self.sleep = sleep
+        self.monotonic = monotonic
+        self.session_id: str | None = None
+        self.server_info: dict[str, Any] | None = None
+        self._ids = itertools.count(1)
+
+    # -- HTTP ---------------------------------------------------------------
+
+    def _post(self, payload: dict[str, Any], token: str) -> requests.Response:
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+            "MCP-Protocol-Version": PROTOCOL_VERSION,
+        }
+        if self.session_id:
+            headers["Mcp-Session-Id"] = self.session_id
+        return self.http.post(self.url, json=payload, headers=headers, timeout=self.timeout)
+
+    def _exchange(self, payload: dict[str, Any], *, retryable: bool) -> requests.Response:
+        """POST with auth refresh on 401, and transport retries when *retryable*."""
+        attempt = 0
+        token = self.tokens.access_token()
+        refreshed = False
+        while True:
+            attempt += 1
+            try:
+                resp = self._post(payload, token)
+            except _TRANSIENT as exc:
+                if retryable and attempt <= self.retries:
+                    self.sleep(self.backoff_s * 3 ** (attempt - 1))
+                    continue
+                err = f"transport failure: {type(exc).__name__}"
+                raise McpTransportError(err) from None
+            if resp.status_code == 401 and not refreshed:
+                refreshed = True
+                token = self.tokens.access_token(rejected=token)
+                continue
+            if resp.status_code in _RETRY_STATUSES and retryable and attempt <= self.retries:
+                self.sleep(self.backoff_s * 3 ** (attempt - 1))
+                continue
+            return resp
+
+    def _rpc(self, method: str, params: dict[str, Any] | None, *, retryable: bool) -> Any:
+        req_id = next(self._ids)
+        payload: dict[str, Any] = {"jsonrpc": "2.0", "id": req_id, "method": method}
+        if params is not None:
+            payload["params"] = params
+        resp = self._exchange(payload, retryable=retryable)
+        if resp.status_code == 404 and self.session_id and method != "initialize":
+            log.info("robinhood.mcp.session_expired")
+            self.session_id = None
+            self.initialize()
+            resp = self._exchange(payload, retryable=retryable)
+        if resp.status_code not in (200, 202):
+            err = f"{method}: HTTP {resp.status_code}"
+            raise McpTransportError(err, status=resp.status_code)
+        msg = _parse_body(resp, req_id)
+        if "error" in msg:
+            e = msg["error"] if isinstance(msg["error"], dict) else {}
+            raise McpError(e.get("code"), _short(str(e.get("message", ""))))
+        return msg.get("result")
+
+    def _notify(self, method: str) -> None:
+        resp = self._exchange({"jsonrpc": "2.0", "method": method}, retryable=True)
+        if resp.status_code not in (200, 202, 204):
+            err = f"{method}: HTTP {resp.status_code}"
+            raise McpTransportError(err, status=resp.status_code)
+
+    # -- MCP ----------------------------------------------------------------
+
+    def initialize(self) -> dict[str, Any]:
+        payload = {
+            "protocolVersion": PROTOCOL_VERSION,
+            "capabilities": {},
+            "clientInfo": CLIENT_INFO,
+        }
+        req_id = next(self._ids)
+        resp = self._exchange(
+            {"jsonrpc": "2.0", "id": req_id, "method": "initialize", "params": payload},
+            retryable=True,
+        )
+        if resp.status_code != 200:
+            err = f"initialize: HTTP {resp.status_code}"
+            raise McpTransportError(err, status=resp.status_code)
+        msg = _parse_body(resp, req_id)
+        if "error" in msg:
+            e = msg["error"] if isinstance(msg["error"], dict) else {}
+            raise McpError(e.get("code"), _short(str(e.get("message", ""))))
+        self.session_id = resp.headers.get("Mcp-Session-Id") or None
+        result = msg.get("result") or {}
+        self.server_info = result.get("serverInfo")
+        self._notify("notifications/initialized")
+        log.info(
+            "robinhood.mcp.initialized",
+            protocol=result.get("protocolVersion"),
+            server=(self.server_info or {}).get("name"),
+            session=self.session_id is not None,
+        )
+        return result
+
+    def _ensure(self) -> None:
+        if self.server_info is None:
+            self.initialize()
+
+    def list_tools(self) -> list[dict[str, Any]]:
+        """Every tool the server offers (all pages of ``tools/list``)."""
+        self._ensure()
+        tools: list[dict[str, Any]] = []
+        cursor: str | None = None
+        for _ in range(50):
+            result = self._rpc("tools/list", {"cursor": cursor} if cursor else {}, retryable=True)
+            tools.extend(t for t in (result or {}).get("tools", []) if isinstance(t, dict))
+            cursor = (result or {}).get("nextCursor")
+            if not cursor:
+                return tools
+        err = "tools/list did not finish within 50 pages"
+        raise McpTransportError(err)
+
+    def call(self, name: str, arguments: dict[str, Any] | None = None) -> Any:
+        """Call allow-listed tool *name*; returns its structured answer (or parsed text)."""
+        args = prepare_call(name, arguments, self.pin)  # refuses before any I/O
+        spec = ALLOWED_TOOLS[name]
+        self._ensure()
+        t0 = self.monotonic()
+        try:
+            result = self._rpc(
+                "tools/call", {"name": name, "arguments": args}, retryable=spec.retryable
+            )
+        except Exception as exc:
+            log.warning(
+                "robinhood.mcp.call_failed",
+                tool=name,
+                error=type(exc).__name__,
+                ms=round((self.monotonic() - t0) * 1000),
+            )
+            raise
+        result = result or {}
+        ms = round((self.monotonic() - t0) * 1000)
+        if result.get("isError"):
+            log.warning("robinhood.mcp.tool_error", tool=name, ms=ms)
+            text = _text_of(result)
+            if self.pin is not None:  # the server may echo the account number back
+                text = text.replace(self.pin.number.get_secret_value(), self.pin.masked)
+            raise ToolCallError(f"{name}: {_short(text)}")
+        log.info("robinhood.mcp.call", tool=name, ms=ms)
+        if "structuredContent" in result:
+            return result["structuredContent"]
+        text = _text_of(result)
+        try:
+            return json.loads(text)
+        except ValueError:
+            return text
+
+
+def _text_of(result: dict[str, Any]) -> str:
+    parts = [
+        str(b.get("text", ""))
+        for b in result.get("content") or []
+        if isinstance(b, dict) and b.get("type") == "text"
+    ]
+    return "\n".join(parts)

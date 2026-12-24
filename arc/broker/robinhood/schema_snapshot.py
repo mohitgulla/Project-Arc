@@ -1,0 +1,77 @@
+"""Schema-drift check for the allow-listed Robinhood MCP tools (E29.1, D142).
+
+:func:`schema_hash` is the sha256 of the canonical JSON (sorted keys, no
+whitespace) of ``{tool name: inputSchema}`` over the allow-listed tools a
+``tools/list`` answer offers. Descriptions and output schemas are left out: they
+change wording often and do not change what Arc sends.
+
+The expected value is committed in ``schema_lock.json`` beside this module,
+computed from ``tests/fixtures/robinhood/tools_list.json`` (a hand-built fixture now;
+E29.2 replaces both with the real snapshot via ``arc robinhood tools --snapshot``).
+A mismatch is schema drift; E29.5 turns it into a kill switch that blocks opens.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict
+
+from arc.broker.robinhood.tools import ALLOWED_TOOLS
+
+__all__ = ["LOCK_PATH", "SchemaCheck", "SchemaLock", "check_schema", "load_lock", "schema_hash"]
+
+LOCK_PATH = Path(__file__).with_name("schema_lock.json")
+
+
+def _allowed_schemas(tools: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        str(t["name"]): t.get("inputSchema") or {}
+        for t in tools
+        if isinstance(t, dict) and t.get("name") in ALLOWED_TOOLS
+    }
+
+
+def schema_hash(tools: list[dict[str, Any]]) -> str:
+    canon = json.dumps(_allowed_schemas(tools), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canon.encode("utf-8")).hexdigest()
+
+
+class SchemaLock(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    sha256: str
+    tools: list[str]
+    source: str
+
+
+def load_lock(path: Path = LOCK_PATH) -> SchemaLock:
+    return SchemaLock.model_validate(json.loads(path.read_text()))
+
+
+class SchemaCheck(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ok: bool
+    expected: str
+    actual: str
+    missing: list[str]  # allow-listed tools the server does not offer
+    changed: bool  # hash differs
+
+
+def check_schema(tools: list[dict[str, Any]], lock: SchemaLock | None = None) -> SchemaCheck:
+    lock = lock or load_lock()
+    actual = schema_hash(tools)
+    offered = set(_allowed_schemas(tools))
+    missing = sorted(set(ALLOWED_TOOLS) - offered)
+    changed = actual != lock.sha256
+    return SchemaCheck(
+        ok=not changed and not missing,
+        expected=lock.sha256,
+        actual=actual,
+        missing=missing,
+        changed=changed,
+    )
