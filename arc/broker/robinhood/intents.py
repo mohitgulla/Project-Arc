@@ -1,9 +1,11 @@
 """``robinhood_order_intents``: one row per Robinhood order attempt (E29.4, D142).
 
-The row is written **before** any review/place call (intent-before-place). A place
-whose answer was lost is ``ambiguous`` and is never sent again; it is resolved by
-listing orders/approvals (``adopted``) or left ``unknown`` (opens halted). The
-account number is never stored. Migration ``043_robinhood_order_intents.sql``.
+The row is written **before** any review/place call (intent-before-place) and moves
+to ``placing`` right before the place is sent. A place whose answer was lost is
+``ambiguous`` and is never sent again; it is resolved by listing orders/approvals
+(``adopted``) or left ``unknown`` (opens halted). An order may exist for any row in
+:data:`UNRESOLVED_STATES`. The account number is never stored. Migrations
+``043_robinhood_order_intents.sql`` and ``044_robinhood_intent_placing.sql``.
 """
 
 from __future__ import annotations
@@ -14,12 +16,22 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-__all__ = ["IntentMode", "IntentRepo", "IntentRow", "IntentState"]
+__all__ = ["UNRESOLVED_STATES", "IntentMode", "IntentRepo", "IntentRow", "IntentState"]
 
 IntentMode = Literal["shadow", "live"]
 IntentState = Literal[
-    "intent", "reviewed", "shadow", "refused", "placed", "ambiguous", "adopted", "unknown"
+    "intent",
+    "reviewed",
+    "placing",
+    "shadow",
+    "refused",
+    "placed",
+    "ambiguous",
+    "adopted",
+    "unknown",
 ]
+#: A place was (or may have been) sent and its result is not known (E29.4a).
+UNRESOLVED_STATES: tuple[IntentState, ...] = ("placing", "ambiguous", "unknown")
 
 _COLS = (
     "ref_id, mode, state, request_json, review_json, order_id, approval_id, detail, "
@@ -88,7 +100,13 @@ class IntentRepo:
         order_id: str | None = None,
         approval_id: str | None = None,
         detail: str | None = None,
-    ) -> None:
+        only_unresolved: bool = False,
+    ) -> bool:
+        """Write the given fields; ``False`` when no row was changed.
+
+        *only_unresolved*: leave the row alone unless it is still in
+        :data:`UNRESOLVED_STATES` (a late lookup never overwrites a stored answer).
+        """
         sets = ["state = ?", "updated_at = ?"]
         vals: list[Any] = [state, now.isoformat()]
         if review is not None:
@@ -103,11 +121,17 @@ class IntentRepo:
         if detail is not None:
             sets.append("detail = ?")
             vals.append(detail[:1000])
+        where = "ref_id = ?"
+        vals.append(ref_id)
+        if only_unresolved:
+            where += f" AND state IN ({', '.join('?' for _ in UNRESOLVED_STATES)})"
+            vals.extend(UNRESOLVED_STATES)
         with self.conn:
-            self.conn.execute(
-                f"UPDATE robinhood_order_intents SET {', '.join(sets)} WHERE ref_id = ?",  # noqa: S608
-                (*vals, ref_id),
+            cur = self.conn.execute(
+                f"UPDATE robinhood_order_intents SET {', '.join(sets)} WHERE {where}",  # noqa: S608
+                vals,
             )
+        return bool(cur.rowcount > 0)
 
     def get(self, ref_id: str) -> IntentRow | None:
         r = self.conn.execute(

@@ -3923,11 +3923,21 @@ reach it only through `arc.execution.submit()` (gate token + approval), and
   with detail `shadow: …`. `McpClient.call_write` re-checks both before the place.
 - **Idempotency.** `robinhood_order_intents` (migration 043) gets a row keyed by
   the attempt's client order id (sent as `ref_id`) before the review. An id already
-  there is never sent again. A place whose answer was lost is never retried: the
-  adapter lists orders (by `ref_id`) and Arc-matching pending approvals once and
-  adopts the single match; otherwise the intent is `unknown`, the ladder journals
-  `order:ambiguous`, stops as `unconfirmed` and halts opens (scope `opens`).
-  The account number is never stored.
+  there is never sent again. The row is committed as `placing` (migration 044) right
+  before the place is sent. Only an explicit tool / JSON-RPC error, or a refusal
+  raised before any I/O, is `refused`; after a lost, truncated or unreadable answer
+  the place is never retried: the adapter lists orders (by `ref_id`) and
+  Arc-matching pending approvals once and adopts the single match; otherwise the
+  intent is `unknown`, the ladder journals `order:ambiguous`, stops as
+  `unconfirmed` and halts opens (scope `opens`). The account number is never stored.
+- **Unresolved place (E29.4a).** A row in `placing` (the process died mid-place),
+  `ambiguous` or `unknown` may have a real order. Re-attach and reconcile look it
+  up at Robinhood again: one match is adopted; otherwise opens are halted
+  (`arc:robinhood`, once per session per order) and the local order stays open as a
+  reconcile mismatch (`arc:reconcile` halt). It is never cancelled locally on "not
+  found". Check the order and pending approvals in the Robinhood app before
+  `!resume`; there is no command yet to settle an `unknown` row by hand, so it is
+  reported again at every reconcile.
 - **Trade approvals.** A place answered with an `approval_id` gets the broker id
   `approval:<id>` and status `pending_approval`, which counts as open in the order
   budget, the ladder and reconcile. Approved resolves to the order whose

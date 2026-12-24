@@ -28,10 +28,13 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlencode, urlparse
 
 from arc.broker.robinhood.oauth import OAuthEndpoints
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 FIXTURE = Path(__file__).parent / "fixtures" / "robinhood" / "tools_list.json"
 AGENTIC = "5RH00012345678"  # fake numbers: not real accounts
@@ -58,6 +61,8 @@ class FakeRobinhood:
         self.mcp_status_script: list[int] = []  # statuses to answer before normal handling
         self.tool_answers: dict[str, Any] = {}
         self.drop_reply_for: set[str] = set()  # tools whose reply is dropped after processing
+        #: tool -> (content type, body from the JSON-RPC id): processed, garbled answer (E29.4a)
+        self.raw_reply_for: dict[str, tuple[str, Callable[[int], str]]] = {}
         self.token_delay_s = 0.0
         self.require_session = True
         self.sse = False
@@ -312,6 +317,10 @@ class FakeRobinhood:
                     if p["name"] in fake.drop_reply_for:  # processed, answer lost (E29.4)
                         self.close_connection = True
                         return
+                    if p["name"] in fake.raw_reply_for:
+                        ctype, body = fake.raw_reply_for[p["name"]]
+                        self._raw(ctype, body(msg["id"]).encode())
+                        return
                     self._reply(msg, answer)
                 else:
                     self._json(
@@ -322,6 +331,13 @@ class FakeRobinhood:
                             "error": {"code": -32601, "message": "no method"},
                         },
                     )
+
+            def _raw(self, ctype: str, raw: bytes) -> None:
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
 
             def _reply(self, msg: dict, result: Any, headers: dict[str, str] | None = None) -> None:
                 body = {"jsonrpc": "2.0", "id": msg["id"], "result": result}
