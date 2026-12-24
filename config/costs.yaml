@@ -33,3 +33,23 @@ costs:
   sec_rate_sell: 0.0000206
   spread_pct: 0.04
   spread_min: 0.03
+
+# Per-venue fee overlays (E29.4, D142): load_cost_model(venue="robinhood") replaces
+# the matching `costs` keys. Robinhood fees from E29.7's table
+# (docs/RESEARCH/d142-5k-fit.md §4, read 2026-12-23 from the RHF fee schedule):
+#   - contract fee (stock + ETF options)         $0
+#   - options regulatory + OCC clearing           $0.04 / contract, buys and sells
+#                                                 (Robinhood's blended rate; booked as ORF)
+#   - FINRA CAT                                   $0.0003 / contract = $0.000003 / share
+#   - FINRA TAF, sells only                       $0.00329 / contract (back on 2027-01-04)
+#   - SEC fee, sells only                         $20.60 per $1M = 0.0000206 x value
+# Round-trip it matches Alpaca to the cent; E29.2's review answers showed ORF only
+# ($0.02/contract-leg on Gold), so this table is the conservative side.
+venues:
+  robinhood:
+    commission_per_contract: 0.0
+    orf_per_contract: 0.04
+    occ_per_contract: 0.0
+    cat_per_share: 0.000003
+    taf_per_contract_sell: 0.00329
+    sec_rate_sell: 0.0000206

@@ -15,8 +15,10 @@ Transport rules:
 * answers may be ``application/json`` or a ``text/event-stream`` (SSE); both are
   parsed and matched on the JSON-RPC ``id``;
 * transport failures (connection errors, timeouts, 5xx, 429) are retried with a
-  bounded backoff **for read tools only**; ``review_option_order`` (and any future
-  write) is never sent twice;
+  bounded backoff **for read tools only**; ``review_option_order`` and the gated
+  writes are never sent twice (an unanswered place is *ambiguous*, E29.4);
+* gated writes go only through :meth:`McpClient.call_write`, which re-checks the
+  D142 date lock and the owner switch for ``place_option_order`` before any I/O;
 * logs carry the tool name, outcome, attempt count and latency, never arguments,
   answers, the session id or a token.
 """
@@ -31,10 +33,11 @@ from typing import TYPE_CHECKING, Any
 import requests
 import structlog
 
-from arc.broker.robinhood import MCP_URL
-from arc.broker.robinhood.tools import ALLOWED_TOOLS, prepare_call
+from arc.broker.robinhood import MCP_URL, require_live_orders
+from arc.broker.robinhood.tools import ALLOWED_TOOLS, GATED_WRITES, ToolNotAllowed, prepare_call
 
 if TYPE_CHECKING:
+    import datetime as dt
     from collections.abc import Callable
 
     from arc.broker.robinhood.account import AccountPin
@@ -264,7 +267,37 @@ class McpClient:
         raise McpTransportError(err)
 
     def call(self, name: str, arguments: dict[str, Any] | None = None) -> Any:
-        """Call allow-listed tool *name*; returns its structured answer (or parsed text)."""
+        """Call allow-listed read/simulate tool *name*; returns its structured answer.
+
+        A ``gated_write`` tool is refused here: it goes through :meth:`call_write`.
+        """
+        if name in GATED_WRITES:
+            msg = f"Robinhood tool {name!r} is a gated write: use call_write (D142)"
+            raise ToolNotAllowed(msg)
+        return self._call(name, arguments)
+
+    def call_write(
+        self,
+        name: str,
+        arguments: dict[str, Any] | None,
+        *,
+        now: dt.datetime,
+        orders_enabled: bool,
+    ) -> Any:
+        """Call gated write *name* once (never retried on a transport failure).
+
+        ``place_option_order`` is refused before any I/O unless the D142 date lock
+        has passed at *now* (injected) **and** the owner's switch is on. Cancels and
+        approval declines only ever remove risk, so they are not date-locked.
+        """
+        if name not in GATED_WRITES:
+            msg = f"Robinhood tool {name!r} is not a gated write"
+            raise ToolNotAllowed(msg)
+        if name == "place_option_order":
+            require_live_orders(now, orders_enabled=orders_enabled)
+        return self._call(name, arguments)
+
+    def _call(self, name: str, arguments: dict[str, Any] | None) -> Any:
         args = prepare_call(name, arguments, self.pin)  # refuses before any I/O
         spec = ALLOWED_TOOLS[name]
         self._ensure()

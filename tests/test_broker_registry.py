@@ -83,8 +83,9 @@ STUB_SPECS = [
     (BrokerSpec(venue="alpaca", env="paper", transport="mcp"), McpStub),
     (BrokerSpec(venue="alpaca", env="live", transport="mcp"), McpStub),
     (BrokerSpec(venue="robinhood", env="live"), RobinhoodStub),
-    (BrokerSpec(venue="robinhood", env="live", transport="mcp"), RobinhoodStub),
 ]
+#: E29.4 (D142): the one real live adapter (``ARC_ENV=live`` + live store only).
+ROBINHOOD_MCP = BrokerSpec(venue="robinhood", env="live", transport="mcp")
 
 
 # ---------------------------------------------------------------------------
@@ -101,7 +102,21 @@ def test_registry_keys_and_only_paper_is_real() -> None:
         ("robinhood", "live", "rest"),
         ("robinhood", "live", "mcp"),
     }
-    assert {s.key for s, _ in STUB_SPECS} == set(REGISTRY) - {("alpaca", "paper", "rest")}
+    assert {s.key for s, _ in STUB_SPECS} == set(REGISTRY) - {
+        ("alpaca", "paper", "rest"),
+        ROBINHOOD_MCP.key,
+    }
+
+
+def test_robinhood_mcp_is_the_real_adapter_and_refuses_outside_live(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """E29.4: ``robinhood/live/mcp`` builds ``RobinhoodBroker`` only under ARC_ENV=live."""
+    import arc.config as C
+
+    monkeypatch.setattr(C, "get_settings", lambda **kw: settings())
+    with pytest.raises(BrokerNotAvailable, match="only with ARC_ENV=live"):
+        build_broker(ROBINHOOD_MCP)
 
 
 def test_spec_is_frozen_and_strict() -> None:

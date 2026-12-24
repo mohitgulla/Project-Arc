@@ -1,7 +1,9 @@
 {
- "sha256": "7d64ebf73fb3fc1ac83abe4c873cc618377f162e0cc6cca7587d39930e9462c4",
- "source": "live tools/list 2026-12-24",
+ "sha256": "9aa388f18b0e307e590a5030c29e5b06e4cb183935194992b4c52a141e486c9a",
+ "source": "live tools/list 2026-12-24 (E29.4: + gated writes)",
  "tools": [
+  "cancel_option_order",
+  "decline_trade_approval",
   "get_accounts",
   "get_equity_historicals",
   "get_equity_orders",
@@ -16,6 +18,7 @@
   "get_portfolio",
   "get_trade_approval_setting",
   "get_trade_approvals",
+  "place_option_order",
   "review_option_order"
  ]
 }

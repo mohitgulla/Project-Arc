@@ -6,9 +6,12 @@ here (via :func:`arc.experiments.broker.trading_broker` or
 
 ======================  ===============================================
 ``alpaca/paper/rest``   :class:`~arc.broker.alpaca_paper.AlpacaPaperBroker`
-                        (default, and the only one that constructs)
+                        (default)
+``robinhood/live/mcp``  :class:`~arc.broker.robinhood.broker.RobinhoodBroker`
+                        (E29.4, D142: ``ARC_ENV=live`` + live store; orders
+                        date-locked and owner-switched, shadow reviews until then)
 ``alpaca/live/rest``    :class:`~arc.broker.stubs.AlpacaLiveStub`
-``robinhood/live/*``    :class:`~arc.broker.stubs.RobinhoodStub`
+``robinhood/live/rest`` :class:`~arc.broker.stubs.RobinhoodStub`
 ``alpaca/*/mcp``        :class:`~arc.broker.stubs.McpStub`
 anything else           not registered (e.g. ``robinhood/paper``: no paper mode)
 ======================  ===============================================
@@ -17,9 +20,9 @@ A stub or an unregistered spec raises :class:`BrokerNotAvailable` from
 :func:`build_broker` **before any credential read** (stub factories never touch
 ``os.environ``, files or the network), so no trading code ever holds one.
 The registry never widens live access: ``ARC_ENV=live`` keeps the
-``~/.arc/live.env`` existence check in :class:`~arc.config.ArcSettings` and
-nothing here reads that file. ``arc.execution.submit()`` stays the only path to
-``submit_mleg``.
+``~/.arc/live.env`` existence check in :class:`~arc.config.ArcSettings`; only the
+Robinhood factory reads that file (its account pin), under D142.
+``arc.execution.submit()`` stays the only path to ``submit_mleg``.
 """
 
 from __future__ import annotations
@@ -122,13 +125,28 @@ def _stub(cls_name: str) -> BrokerFactory:
     return make
 
 
+def _robinhood_live(
+    spec: BrokerSpec,
+    environ: Mapping[str, str] | None,  # noqa: ARG001 - the pin comes from ~/.arc/live.env
+    account_label: str,
+) -> BrokerAdapter:
+    """E29.4 (D142): the real Robinhood adapter, ``ARC_ENV=live`` + the live store only.
+
+    Placing stays locked by :data:`arc.broker.robinhood.LIVE_ORDERS_NOT_BEFORE` and
+    the owner's ``live.orders_enabled``; until both pass every order is a shadow review.
+    """
+    from arc.broker.robinhood.broker import live_broker
+
+    return live_broker(spec, account_label=account_label)
+
+
 REGISTRY: dict[tuple[str, str, str], BrokerFactory] = {
     ("alpaca", "paper", "rest"): _alpaca_paper,
     ("alpaca", "live", "rest"): _stub("AlpacaLiveStub"),
     ("alpaca", "paper", "mcp"): _stub("McpStub"),
     ("alpaca", "live", "mcp"): _stub("McpStub"),
-    ("robinhood", "live", "rest"): _stub("RobinhoodStub"),
-    ("robinhood", "live", "mcp"): _stub("RobinhoodStub"),
+    ("robinhood", "live", "rest"): _stub("RobinhoodStub"),  # Robinhood has no REST venue
+    ("robinhood", "live", "mcp"): _robinhood_live,
 }
 
 
