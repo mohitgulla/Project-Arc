@@ -306,6 +306,7 @@ class TestParallel:
             assert outs[step].reason.startswith("timeout")
         assert not set(fake.calls) & {*EXIT, *OPEN}
 
+    @pytest.mark.serial  # real 3 s budget: flakes under xdist CPU contention
     def test_min_remaining_uses_the_shared_deadline(self, tmp_path: Path) -> None:
         conn = _db(tmp_path)
         fake = Fake()
