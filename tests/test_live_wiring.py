@@ -103,10 +103,14 @@ def test_live_forces_robinhood_mcp_and_loads_caps() -> None:
     assert s.live_limits == load_live_limits()
 
 
-def test_live_registry_override_reaches_effective_settings(tmp_path: Path) -> None:
+def test_live_registry_override_reaches_effective_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from arc.control.effective import effective_settings
     from arc.control.service import ControlService
 
+    # every config read re-validates ArcSettings, and CI has no ~/.arc/live.env
+    monkeypatch.setattr("arc.config._LIVE_ENV_PATH", _FAKE_LIVE)
     owner = "U0OWNER0001"
     conn = _mem()
     s = live_cfg(approver_slack_user_ids=[owner])
