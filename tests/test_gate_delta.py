@@ -122,7 +122,7 @@ def test_credit_vertical_with_the_same_delta_keeps_delta_times_spot() -> None:
     """A credit vertical carrying UNH's Δ is still measured Δ × spot: −$12,323.80."""
     cv = credit_vertical(
         "call", "UNH", dt.date(2026, 11, 20), short_strike=400, short_premium="6.00",
-        long_strike=420, long_premium="2.00",
+        long_strike=420, long_premium="2.00", as_of=NOW.date(),
     ).model_copy(update={"greeks": Greeks(delta=UNH.greeks.delta, vega=1.0)})  # fmt: skip
     assert kind_of(cv.legs) == K.VERTICAL_CREDIT
     term = delta_exposure(kind_of(cv.legs), cv.greeks.delta, D("384.9"), cv.max_loss)
@@ -149,7 +149,7 @@ def test_beta_cap_weights_the_max_loss_term() -> None:
 
 
 def test_long_put_negative_and_zero_delta() -> None:
-    lp = long_put("SPY", dt.date(2026, 11, 20), strike=500, premium="2.50")
+    lp = long_put("SPY", dt.date(2026, 11, 20), strike=500, premium="2.50", as_of=NOW.date())
     assert kind_of(lp.legs) == K.LONG_PUT
     assert delta_exposure(K.LONG_PUT, -40.0, None, D("250")) == D("-250")
     assert delta_exposure(K.LONG_PUT, 0.0, None, D("250")) == D(0)
