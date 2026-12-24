@@ -2752,7 +2752,7 @@ skipped one):
 - `gate`: `make test-gate` (100% branch coverage of `arc.gate`)
 - `slow`: `make test-slow` (the seeded Monte Carlo tests marked `slow`)
 - `audit`: `make audit` (pip-audit)
-- `heavy (1/2)`, `heavy (2/2)`: `make test-heavy` (full-menu backtest runs marked
+- `heavy (1/4)` … `heavy (4/4)`: `make test-heavy` (full-menu backtest runs marked
   `heavy`, D144). The `changes` job runs them only when the diff touches a path in
   `scripts/ci_heavy_paths.py`; an unknown diff counts as yes. `check` accepts a skipped
   `heavy` only when `changes` succeeded and said it isn't needed.

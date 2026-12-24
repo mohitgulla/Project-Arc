@@ -131,16 +131,16 @@ jobs:
         run: python3 scripts/ci_heavy_paths.py --base "$BASE" --head "$HEAD" >> "$GITHUB_OUTPUT"
 
   heavy:
-    name: heavy (${{ matrix.shard }}/2)
+    name: heavy (${{ matrix.shard }}/4)
     needs: [changes]
     if: needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     env:
-      ARC_TEST_SHARD: ${{ matrix.shard }}/2
+      ARC_TEST_SHARD: ${{ matrix.shard }}/4
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
