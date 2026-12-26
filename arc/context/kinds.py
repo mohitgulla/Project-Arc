@@ -9,6 +9,7 @@ All payload models use ``extra="forbid"`` at the top level (D16).
 
 from __future__ import annotations
 
+import datetime as _dt  # noqa: TC003 - pydantic field types
 import enum
 import json
 from dataclasses import dataclass
@@ -832,6 +833,36 @@ class ExDividendPayload(BaseModel):
     source: str = "alpaca"
 
 
+class EarningsDateRow(BaseModel):
+    """One ticker's next report as each source had it (E29.11, D143)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    ticker: str
+    status: Literal["agree", "differ", "robinhood_only", "finnhub_only"]
+    robinhood: _dt.date | None = None
+    timing: Literal["bmo", "amc"] | None = Field(None, description="Robinhood's report time")
+    verified: bool | None = Field(None, description="Robinhood marks the date as verified")
+    finnhub: _dt.date | None = Field(None, description="What next_earnings() returned that day")
+
+
+class EarningsDatesPayload(BaseModel):
+    """E29.11 (D143): Robinhood's earnings calendar next to Finnhub's, one entry per day.
+
+    ``rows`` holds every asked ticker with a date from either source inside
+    ``[as_of, window_end]``; an asked ticker without a row had none. The gate reads the
+    Robinhood dates only while ``earnings_robinhood_gate`` is on.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    as_of: _dt.date
+    window_end: _dt.date
+    fetched_at: _dt.datetime
+    asked: list[str]
+    rows: list[EarningsDateRow]
+
+
 # ---------------------------------------------------------------------------
 # E4.8 (D46): Finnhub per-ticker context. Data only: never a gate input, and the
 # gate never imports these (import-linter contract in pyproject.toml).
@@ -1045,6 +1076,8 @@ KINDS: Mapping[str, KindSpec] = _registry(
     KindSpec("retail_sentiment", RetailSentimentPayload),
     KindSpec("macro_calendar", MacroCalendarPayload),
     KindSpec("ex_dividend", ExDividendPayload),
+    # E29.11 (D143): Robinhood vs Finnhub report dates; subject = "market"
+    KindSpec("earnings_dates", EarningsDatesPayload),
     # E16.4 (D76): market-health inputs (Cboe VIX/VVIX closes, subject = index; the
     # put/call history, subject market) and the daily read itself (subject market).
     KindSpec("index_history", IndexHistoryPayload),

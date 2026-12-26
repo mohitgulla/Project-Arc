@@ -39,9 +39,11 @@ if TYPE_CHECKING:
     from arc.context.kinds import ScoutReadPayload
     from arc.context.ttl import Ttl
     from arc.data.base import MarketDataProvider
+    from arc.ingest.earnings_check import DataReader
     from arc.ingest.llm import PersonaLLM
     from arc.ingest.scalp import ScalpRunResult
     from arc.models import RawDoc
+    from arc.monitoring.alerts import OpsNotifier
     from arc.routines.config import JobKind, RoutinesConfig, StepSpec
     from arc.routines.manifest import ExternalInput
     from arc.routines.runs import RoutineEvent
@@ -1549,6 +1551,59 @@ def ex_dividend_source(ctx: JobContext) -> JobResult:
     return JobResult(
         summary=f"{len(found)} ex-dividend dates within {horizon}d of {len(tickers)} tickers",
         metrics={"ex_dividends": len(found), "tickers": len(tickers)},
+    )
+
+
+def earnings_robinhood_source(
+    ctx: JobContext, client: DataReader | None = None, notifier: OpsNotifier | None = None
+) -> JobResult:
+    """E29.11 (D143): Robinhood's report dates next to Finnhub's -> ``earnings_dates``.
+
+    Schema drift, a lapsed login or an unreadable answer fails the run and writes
+    nothing (the monitor's ``feed:earnings_robinhood`` alert). Posts per
+    :func:`arc.ingest.earnings_check.post_updates`.
+    """
+    import datetime as dt
+    from collections import Counter
+
+    from arc.context.kinds import EarningsDatesPayload
+    from arc.ingest import earnings_check as ec
+    from arc.monitoring.alerts import LogOpsNotifier, SlackOpsNotifier
+    from arc.pipeline.market import ETF_UNDERLYINGS, next_earnings
+    from arc.routines.config import horizon_days_option
+    from arc.universe.tiers import core_tickers
+
+    today = ctx.now.astimezone(ET).date()
+    end = today + dt.timedelta(days=horizon_days_option(ctx.job, ctx.options))
+    asked = sorted({*_data_tickers(ctx), *core_tickers(ctx.settings)} - ETF_UNDERLYINGS)
+    if not asked:
+        msg = "no stocks to check"
+        raise JobSkippedError(msg)
+    if client is None:  # pragma: no cover - live OAuth token store + network
+        from arc.broker.robinhood.data import market_data_client
+
+        client = market_data_client(now=ctx.clock)
+    found = ec.fetch_calendar(client, asked, today, end)
+    rows = ec.compare(asked, found, next_earnings(ctx.conn, asked, today), end)
+    payload = EarningsDatesPayload(
+        as_of=today, window_end=end, fetched_at=ctx.clock(), asked=asked, rows=rows
+    )
+    _data_result(ctx, ec.TOOL, "robinhood", payload.model_dump(mode="json"), len(found))
+    ctx.write(ec.KIND, ec.SUBJECT, payload)
+    if notifier is None:
+        slack = ctx.run_env.slack
+        channel = ctx.routines.monitoring.alert_channel
+        notifier = SlackOpsNotifier(channel) if slack else LogOpsNotifier()
+    gate_on = ctx.settings.earnings_robinhood_gate
+    ec.post_updates(ctx.conn, payload, notifier, gate_on=gate_on, now=ctx.now)
+    n = Counter(r.status for r in rows)
+    one = n["robinhood_only"] + n["finnhub_only"]
+    return JobResult(
+        summary=(
+            f"{len(rows)} of {len(asked)} stocks report by {end}: {n['agree']} agree, "
+            f"{n['differ']} differ, {one} in one source only"
+        ),
+        metrics={"asked": len(asked), "reports": len(rows), **n},
     )
 
 
@@ -3603,6 +3658,7 @@ BUILTIN_HANDLERS: Mapping[str, str] = {
     "market_movers": "arc.routines.handlers:market_movers_source",  # E14.3 (D60)
     "macro_calendar": "arc.routines.handlers:macro_calendar_source",
     "ex_dividend": "arc.routines.handlers:ex_dividend_source",
+    "earnings.robinhood": "arc.routines.handlers:earnings_robinhood_source",
     "iv.record": "arc.routines.handlers:iv_record_source",  # E4.12 (D55) daily 30-DTE IV
     "iv.backfill": "arc.routines.handlers:iv_backfill_source",  # E16.1 (D76) / D81 pre-market
     "history.topup": "arc.routines.handlers:history_topup_source",  # E7.13 (D84) nightly Theta

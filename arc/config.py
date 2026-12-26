@@ -389,6 +389,15 @@ class ArcSettings(BaseSettings):
         default=True,
         description="Block short premium through earnings unless overridden.",
     )
+    # D143 (E29.11): Robinhood's report dates as a second input of earnings_blackout.
+    earnings_robinhood_gate: bool = Field(
+        default=False,
+        description=(
+            "earnings_blackout also blocks on Robinhood's report date (the earlier of the "
+            "two). It never clears a Finnhub block, and a stock Finnhub has no date for "
+            "stays unknown. Missing or expired Robinhood dates = Finnhub alone."
+        ),
+    )
     # D131 (E28.2): gate rule short_premium_regime (market reference SPY vs its SMA).
     regime_gate_enabled: bool = Field(
         default=True,

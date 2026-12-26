@@ -88,6 +88,7 @@ _RESOLVED_BY = (
     ("feed:oi:", "oi_coverage"),
     ("feed:tier:", "tier_admissions"),
     ("feed:symbol_master", "symbol_master"),
+    ("feed:earnings_robinhood", "earnings_robinhood"),  # E29.11
 )
 # A slot whose window closed this long before an incident opened is still blamed on it
 # (``tick_stale`` opens ``tick_stale_after`` after the last tick; its ``since`` is exact).

@@ -136,6 +136,7 @@ def run_checks(
         checks.approvals_unposted(conn, routines, now),
         checks.iv_crosscheck(conn, routines, now),
         checks.source_parts(conn, routines, now),  # E2.5c, with the three below
+        checks.earnings_robinhood(conn, routines, now),  # E29.11
         checks.oi_coverage(conn, now),
         checks.tier_admissions(conn, routines, now),
         checks.symbol_master(_symbol_master(now)),

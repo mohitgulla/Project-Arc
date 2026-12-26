@@ -226,12 +226,12 @@ def _run(
         build_portfolio,
         cluster_correlations,
         cluster_matrix,
+        gate_earnings,
         limit_price,
         live_gate_status,
         live_opens_today,
         market_snapshot,
         market_trend,
-        next_earnings,
         portfolio_names,
         proposal_betas,
     )
@@ -268,7 +268,7 @@ def _run(
 
     snap = market_snapshot(
         priced.contracts,
-        {} if closing else next_earnings(conn, [root], day),
+        {} if closing else gate_earnings(conn, gs, [root], day, now=now),
         {root: priced.spot},
         proposal_betas(conn, [root], day),
         quote_ref_time=priced.quote_ref_times(now),

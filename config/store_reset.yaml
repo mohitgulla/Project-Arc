@@ -43,6 +43,7 @@ context_kinds:
   - market_movers
   - earnings_history
   - ex_dividend
+  - earnings_dates
   - fundamentals
   - analyst_recs
   - insider_activity
