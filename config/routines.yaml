@@ -454,7 +454,9 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
     symbol_data_markets: [opt]  # opt | cone | ctwo | exo (one CSV each)
   # E14.3 (D60): Alpaca movers + most-actives, Scalp context only (personas.scalp_movers_
   # context); never a candidate or tier input. Penny names, warrants and levered funds dropped.
+  # PAUSED (E29.12, D143): its only reader is off. Re-enable: OPS §5.34.
   market_movers:
+    enabled: false
     label: Tape movers
     about: "Alpaca top gainers / losers and most-active stocks (context for the Scalp; never a discovery input)"
     every: 30m
@@ -696,7 +698,9 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
   # E14.6 (D60): Stocktwits per-ticker sentiment (latest 30 messages, user-tagged
   # Bullish/Bearish counted). Context only, behind personas.retail_sentiment_context; a 429
   # stops the run and keeps what was fetched. OPS "Stocktwits per-ticker sentiment".
+  # PAUSED (E29.12, D143): its only prompt readers are off. Re-enable: that OPS section.
   retail_sentiment:
+    enabled: false
     label: Retail sentiment
     about: "Stocktwits bull/bear ratio per active ticker (user-tagged messages, latest 30): Scout + Research context"
     schedule: ["05:45", "12:30"]  # pre-Scout (06:00), plus a midday refresh Research reads via max_age

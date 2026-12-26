@@ -71,6 +71,7 @@ def change_card(r: Result, *, actor: str | None = None) -> CardView:
         lines.append(f"Applies at the next tick (config version {r.config_version}).")
     else:
         lines.append(r.message)
+    lines += [f"⚠ {w}" for w in r.extra.get("warnings", ())]
     if r.halted:
         lines.append("⚠ Trading is halted (`!halt` active); the change is recorded and flagged.")
     if actor:

@@ -69,7 +69,7 @@
     {
      "active": 0,
      "key": "sources",
-     "kinds": 20,
+     "kinds": 18,
      "label": "Sources"
     },
     {
@@ -111,7 +111,7 @@
     {
      "active": 0,
      "key": "other",
-     "kinds": 1,
+     "kinds": 3,
      "label": "Other"
     }
    ],
@@ -511,7 +511,7 @@
     {
      "active": 0,
      "expired_24h": 0,
-     "group": "sources",
+     "group": "other",
      "kind": "market_movers",
      "latest_at": null,
      "latest_by": null,
@@ -523,9 +523,7 @@
      ],
      "remaining_fraction": null,
      "ttl": "1h",
-     "writers": [
-      "Tape movers"
-     ]
+     "writers": []
     },
     {
      "active": 0,
@@ -550,7 +548,7 @@
     {
      "active": 0,
      "expired_24h": 0,
-     "group": "sources",
+     "group": "other",
      "kind": "retail_sentiment",
      "latest_at": null,
      "latest_by": null,
@@ -563,9 +561,7 @@
      ],
      "remaining_fraction": null,
      "ttl": null,
-     "writers": [
-      "Retail sentiment"
-     ]
+     "writers": []
     },
     {
      "active": 0,

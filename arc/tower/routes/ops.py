@@ -278,6 +278,7 @@ def universe(control: ControlTower, scope: Scope) -> UniverseResponse:
         for c in ((yjob[1].options.get("channels") if yjob else None) or [])
         if isinstance(c, dict) and c.get("slug")
     }
+    sentiment = routines.sources.get("retail_sentiment")  # E29.12: paused = no value shown
     with open_ro(cfg) as conn:
         resolve = routines.job(RESOLVE_JOB)  # E14.11: the Scalp's effective cadence
         out = load_universe(
@@ -288,6 +289,7 @@ def universe(control: ControlTower, scope: Scope) -> UniverseResponse:
             velocity=universe_config(settings).trending.velocity,  # E20.4: universe.yaml
             channel_labels=labels,
             resolve_job=resolve[1] if resolve else None,
+            show_sentiment=sentiment is not None and sentiment.enabled,
         )
     return wrap(UniverseOut, out, scope, shared=shared)
 
