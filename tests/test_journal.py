@@ -592,9 +592,14 @@ def test_plugin_reason_modal_round_trip() -> None:
     view = plugin.build_reason_modal(H)
     assert view["private_metadata"] == H and view["blocks"][1]["optional"] is True
     view["state"] = {"values": {"arc_reason": {"reason": {"value": "too close to FOMC"}}}}
-    assert plugin.parse_submission({"user": {"id": OWNER}}, view) == (H, OWNER, "too close to FOMC")
+    assert plugin.parse_submission({"user": {"id": OWNER}}, view) == (
+        H,
+        OWNER,
+        "too close to FOMC",
+        "paper",
+    )
     view["state"] = {"values": {}}
-    assert plugin.parse_submission({"user": {"id": OWNER}}, view) == (H, OWNER, "")
+    assert plugin.parse_submission({"user": {"id": OWNER}}, view) == (H, OWNER, "", "paper")
     assert plugin.parse_submission({"user": {"id": OWNER}}, {"callback_id": "other"}) is None
     bad = plugin.build_reason_modal("nothex")
     assert plugin.parse_submission({"user": {"id": OWNER}}, bad) is None
@@ -630,9 +635,9 @@ def test_plugin_reject_opens_modal_then_decides(monkeypatch: pytest.MonkeyPatch)
     assert calls == [
         ("view", "arc_reject_reason"),
         ("open", "T1", H),
-        ("decide", H, False, OWNER, "1.1"),
-        ("decide", H, True, OWNER, "1.1"),
-        ("reason", H, OWNER, ""),
+        ("decide", H, False, OWNER, "1.1", "paper"),
+        ("decide", H, True, OWNER, "1.1", "paper"),
+        ("reason", H, OWNER, "", "paper"),
     ]
 
 
@@ -652,7 +657,7 @@ def test_plugin_modal_failure_does_not_block_reject(monkeypatch: pytest.MonkeyPa
 
     body = {"user": {"id": OWNER}, "trigger_id": "T"}
     asyncio.run(plugin.on_action(ack, body, {"action_id": "arc_reject", "value": H}))
-    assert seen == [(H, False, OWNER, "")]
+    assert seen == [(H, False, OWNER, "", "paper")]
 
 
 def test_plugin_registers_view_handler_factory() -> None:
@@ -667,4 +672,10 @@ def test_plugin_registers_view_handler_factory() -> None:
             got.append((platform, factory.__name__))
 
     plugin.register(Ctx())
-    assert got == ["arc_approve", "arc_reject", ("slack", "slack_handlers")]
+    assert got == [
+        "arc_approve",
+        "arc_reject",
+        "arc_approve_live",
+        "arc_reject_live",
+        ("slack", "slack_handlers"),
+    ]
