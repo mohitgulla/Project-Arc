@@ -4107,6 +4107,25 @@ Commands:
 **Start.** `arc robinhood status` must exit 0 (token, pin, approvals, schema), then run
 the live routines (E29.6 soak) with `ARC_ENV=live`; `auto_approve.live` stays off.
 
+**Approve / Reject on live cards (E29.6a).** The owner clicks every live card. Its buttons
+carry their own action ids (`arc_approve_live`, `arc_reject_live`), and the
+`arc-approvals` gateway plugin runs `arc approve decide|reason` for them with
+`ARC_ENV=live` and no `ARC_DB_PATH`, so the click lands in `data/arc-live.db`. Paper
+buttons keep the gateway's env. A click that fails in one store is never tried in the
+other. The reject-reason modal remembers its store the same way. Until go-live an
+approved live card still ends as a shadow review.
+
+> **Owner-session step, once, after the E29.6a merge and before the soak starts** (never
+> done by a worker). The new buttons do nothing until the gateway has registered them:
+>
+>       cp -r hermes/plugins/arc-approvals ~/.hermes/plugins/
+>       # then restart the gateway, when no kanban worker is running
+>
+> Check with the first live card: the click rewrites the card with its outcome, and
+> `ARC_ENV=live .venv/bin/arc approve list --day <YYYY-MM-DD>` shows it decided. If
+> nothing happens, look for `arc-approvals: [live]` lines in the gateway log. An
+> undecided card expires at its TTL and counts as rejected.
+
 **Revoke in the Robinhood app** (any doubt): MCP account tab → Agent Settings →
 Safety Controls → turn **Trade approvals** ON (every order then waits for the owner),
 or disconnect the agent there to revoke its tokens. Decline any pending approval in

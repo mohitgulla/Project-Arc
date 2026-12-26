@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from arc.slack.blocks import decision_action_ids
 from arc.slack.personas import Persona, persona_label
 
 if TYPE_CHECKING:
@@ -79,6 +80,7 @@ def proposal_card(
     sizing: str,
     persona: Persona = Persona.QUANT,
     proposal_id: str = "",
+    live: bool = False,
 ) -> list[dict]:
     """Build a Block Kit payload for a proposal card.
 
@@ -87,7 +89,9 @@ def proposal_card(
 
     The Approve / Reject action buttons carry ``proposal_id`` in the
     ``value`` field so the interaction handler can look up the proposal.
+    ``live`` (E29.6a) selects the action ids that route to the live store.
     """
+    approve_id, reject_id = decision_action_ids(live=live)
     label = persona_label(persona)
     blocks: list[dict] = [
         {
@@ -121,14 +125,14 @@ def proposal_card(
                     "type": "button",
                     "text": {"type": "plain_text", "text": "✅ Approve", "emoji": True},
                     "style": "primary",
-                    "action_id": "arc_approve",
+                    "action_id": approve_id,
                     "value": proposal_id,
                 },
                 {
                     "type": "button",
                     "text": {"type": "plain_text", "text": "❌ Reject", "emoji": True},
                     "style": "danger",
-                    "action_id": "arc_reject",
+                    "action_id": reject_id,
                     "value": proposal_id,
                 },
             ],
