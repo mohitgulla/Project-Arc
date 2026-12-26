@@ -38,6 +38,7 @@ import structlog
 
 from arc.exits.position import OpenPosition, PositionMarks
 from arc.journal.reasons import Choice, JournalPersona, ReasonCode, Stage
+from arc.live_inputs import missing_betas
 from arc.models import LegIntent, Structure
 from arc.positions.evaluate import ExitSignal, PositionReview, SignalKind, review_position
 from arc.positions.reallocate import CapacityCandidate
@@ -616,6 +617,11 @@ def _open_leg(
     info, account, portfolio, switch = book
     src = json.loads(sw["suggestion_json"])["source"]
     t = sw["open_ticker"]
+    # E29.6b: live never sizes a cap on the default beta 1.0
+    if no_beta := missing_betas(ctx.conn, [t, *portfolio_names(portfolio)], _today(ctx)):
+        why = f"no current beta for {', '.join(no_beta)}"
+        _cancel(ctx, sw, why)
+        return f"swap {sw['id']} cancelled: {why}"
     try:
         priced = price_structure(
             env.market,

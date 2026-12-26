@@ -98,6 +98,7 @@ from arc.iv.store import safe_store as safe_iv_store
 from arc.journal.models import LegQuote, MarketContext, PersonaCallMeta
 from arc.journal.reasons import Choice, JournalPersona, ReasonCode, Stage, gate_reason
 from arc.journal.store import JournalStore, Recorder
+from arc.live_inputs import missing_betas
 from arc.models import (
     LegIntent,
     Proposal,
@@ -5263,8 +5264,15 @@ def _propose_opens(ctx: JobContext, env: PipelineEnv) -> JobResult:
     ctx.record_input("recent_ideas", "db", [r.dump() for r in priors], count=len(priors))
 
     # Over-budget names were journalled OVER_BUDGET by the Quant step (E5.7).
+    held_names = portfolio_names(portfolio)
     for item in shortlist.budgeted():
         t = item.ticker
+        no_beta = missing_betas(ctx.conn, [t, *held_names], _today(ctx))
+        if no_beta:  # E29.6b: live never sizes a cap on the default beta 1.0
+            why = f"no current beta for {', '.join(no_beta)}"
+            skip(t, "no_beta", ReasonCode.NO_BETA_LIVE, why, missing=no_beta)
+            lines.append(f"{t}: dropped ({why})")
+            continue
         qs = by_ticker.get(t)
         if qs is None:
             skip(t, "no_structure", ReasonCode.NO_STRUCTURE, "Quant chose no structure")

@@ -21,7 +21,7 @@ from arc.features.correlation import MIN_OBS, WINDOW, return_corr
 from arc.utils.calendar import sessions_between
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Collection, Iterable, Mapping
 
 #: Same freshness rule as the betas (D62): older stored days are not used.
 MAX_AGE_SESSIONS = 5
@@ -64,13 +64,25 @@ def compute_rows(
 
 
 def replace_day(
-    conn: sqlite3.Connection, day: _dt.date, rows: Iterable[CorrRow], *, now: _dt.datetime
+    conn: sqlite3.Connection,
+    day: _dt.date,
+    rows: Iterable[CorrRow],
+    *,
+    now: _dt.datetime,
+    only: Collection[str] | None = None,
 ) -> int:
-    """Replace *day*'s rows with *rows* in one transaction. Returns rows written."""
+    """Replace *day*'s rows (*only*: just the pairs with one of these names) with *rows*
+    in one transaction. Returns rows written."""
     stamp = now.astimezone(_dt.UTC).isoformat()
     n = 0
     with conn:
-        conn.execute("DELETE FROM correlations WHERE day = ?", (day.isoformat(),))
+        if only is None:
+            conn.execute("DELETE FROM correlations WHERE day = ?", (day.isoformat(),))
+        for t in only or ():
+            conn.execute(
+                "DELETE FROM correlations WHERE day = ? AND (a = ? OR b = ?)",
+                (day.isoformat(), t, t),
+            )
         for r in rows:
             a, b = pair_key(r.a, r.b)
             conn.execute(

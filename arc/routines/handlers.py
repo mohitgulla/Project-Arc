@@ -888,6 +888,18 @@ def _data_tickers(ctx: JobContext) -> list[str]:
     return list(dict.fromkeys([*tickers, *open_underlyings(ctx.conn), *(str(r[0]) for r in rows)]))
 
 
+def _paper_covered(ctx: JobContext) -> bool:
+    """E29.6b: *ctx.job* runs on the live store only for names paper's copy lacks."""
+    from arc.live_plan import load_live_inputs
+    from arc.store.identity import is_live_store
+
+    return is_live_store(ctx.conn) and ctx.job in load_live_inputs().jobs.fill
+
+
+def _covered_result() -> JobResult:
+    return JobResult(summary="every name is covered by the paper copy", metrics={"tickers": 0})
+
+
 def iv_record_source(
     ctx: JobContext,
     market: MarketDataProvider | None = None,
@@ -1433,8 +1445,17 @@ def betas_source(
     E28.4 (D131): the same closes give every pair's 60-session return correlation ->
     ``correlations`` (read through ``arc.betas.corr_store.corr_matrix``).
     """
-    from arc.betas.refresh import BARS_ADJUSTMENT, refresh_betas
+    from arc.betas.refresh import BARS_ADJUSTMENT, refresh_betas, refresh_tickers
 
+    day = ctx.now.astimezone(ET).date()
+    names = _data_tickers(ctx)
+    only: list[str] | None = None
+    if _paper_covered(ctx):
+        from arc.live_inputs import uncovered_betas
+
+        only = uncovered_betas(ctx.conn, refresh_tickers(names), day)
+        if not only:
+            return _covered_result()
     if market is None:  # pragma: no cover - live Alpaca (integration)
         from arc.data.alpaca import AlpacaMarketData
 
@@ -1448,8 +1469,7 @@ def betas_source(
             calls_per_minute=ctx.settings.alpaca_data_calls_per_minute,
             key=RATE_STATE_KEY,
         ).acquire
-    day = ctx.now.astimezone(ET).date()
-    res = refresh_betas(ctx.conn, market, _data_tickers(ctx), day, now=ctx.now, take=take)
+    res = refresh_betas(ctx.conn, market, names, day, now=ctx.now, take=take, only=only)
     _data_result(
         ctx,
         "betas",
@@ -1495,6 +1515,13 @@ def levels_source(
     if not (r.volume_profile.enabled or r.oi_walls.enabled):
         msg = "volume_profile and oi_walls are off (strategy.yaml)"
         raise JobSkippedError(msg)
+    names = _data_tickers(ctx)
+    if _paper_covered(ctx):
+        from arc.live_inputs import uncovered_subjects
+
+        names = uncovered_subjects(ctx.conn, "levels", names, ctx.now)
+        if not names:
+            return _covered_result()
     if market is None:  # pragma: no cover - live Alpaca (integration)
         from arc.data.alpaca import AlpacaMarketData
 
@@ -1511,7 +1538,7 @@ def levels_source(
     day = ctx.now.astimezone(ET).date()
     res = refresh_levels(
         market,
-        _data_tickers(ctx),
+        names,
         day,
         vp_cfg=r.volume_profile,
         oi_cfg=r.oi_walls,
@@ -1538,6 +1565,12 @@ def ex_dividend_source(ctx: JobContext) -> JobResult:
 
     horizon = horizon_days_option(ctx.job, ctx.options)
     tickers = _data_tickers(ctx)
+    if _paper_covered(ctx):
+        from arc.live_inputs import uncovered_subjects
+
+        tickers = uncovered_subjects(ctx.conn, "ex_dividend", tickers, ctx.now)
+        if not tickers:
+            return _covered_result()
     found = fetch_ex_dividends(tickers, ctx.now.astimezone(ET).date(), horizon)
     _data_result(
         ctx,
@@ -1853,6 +1886,12 @@ def _finnhub_run(ctx: JobContext, kind: str, *, recent_only: bool = False) -> Jo
     if recent_only:
         lo, hi = (int(x) for x in ctx.options.get("recent_report_days", [1, 3]))
         tickers = recent_reporters(ctx.conn, tickers, today, lo, hi)
+    if _paper_covered(ctx):
+        from arc.live_inputs import uncovered_subjects
+
+        tickers = uncovered_subjects(ctx.conn, kind, tickers, ctx.now)
+        if not tickers:
+            return _covered_result()
     rules = InsiderRules(
         window_days=s.finnhub_insider_window_days,
         cluster_buyers=s.finnhub_cluster_buyers,

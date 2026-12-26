@@ -40,6 +40,7 @@ __all__ = [
     "bind_store_env",
     "check_store_env",
     "default_db_path",
+    "is_live_store",
     "open_store",
     "read_store_env",
     "store_path",
@@ -99,6 +100,12 @@ def read_store_env(conn: sqlite3.Connection) -> StoreIdentity | None:
     if r is None:
         return None
     return StoreIdentity(env=r[0], created_at=from_db(r[1]))
+
+
+def is_live_store(conn: sqlite3.Connection) -> bool:
+    """True for a store stamped ``live``."""
+    ident = read_store_env(conn)
+    return ident is not None and ident.env == "live"
 
 
 def write_store_env(conn: sqlite3.Connection, env: object, now: _dt.datetime) -> None:

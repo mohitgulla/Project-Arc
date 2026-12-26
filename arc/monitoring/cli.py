@@ -77,9 +77,10 @@ def _conn(args: argparse.Namespace) -> sqlite3.Connection:
 
 
 def _settings(args: argparse.Namespace) -> MonitoringSettings:
-    from arc.routines.config import load_routines
+    from arc.config import get_settings
+    from arc.control.effective import routines_for_env
 
-    return load_routines(args.config).monitoring
+    return routines_for_env(args.config, get_settings()).monitoring
 
 
 def _universe(conn: sqlite3.Connection, now: _dt.datetime) -> list[str]:

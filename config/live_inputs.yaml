@@ -1,0 +1,125 @@
+# E29.6b (D142): where the LIVE store (ARC_ENV=live, data/arc-live.db) gets each input.
+# Read only when the running store is a live store; the paper plan never reads this file.
+# Every job in routines.yaml and every context kind must be listed exactly once
+# (tests/test_live_inputs.py fails otherwise; an unlisted job does not run on live).
+
+paper_db: null                  # null = data/arc.db; opened read-only
+
+jobs:
+  # Not run on live: the paper store runs them and live copies what they wrote.
+  copy:
+    - youtube.briefs
+    - rss
+    - edgar
+    - ticker_news
+    - earnings
+    - earnings.robinhood  # E29.11: one Robinhood call a day, made by paper
+    - vol_term
+    - options_daily
+    - market_health
+    - vix_futures
+    - options_fast
+    - market_movers
+    - macro_calendar
+    - iv.record
+    - universe.momentum
+    - universe.trending
+    - retail_buzz
+    - retail_sentiment
+  # Copied, and also run on live a little after paper, only for the names paper does not
+  # cover (live's Scout can find others). The extra slot after 10:00 follows scout.rescreen.
+  # The value patches that job's routines.yaml block.
+  fill:
+    ex_dividend: {schedule: ["07:05", "10:10"]}
+    finnhub.insider: {schedule: ["07:10", "10:10"]}
+    finnhub.recs: {schedule: ["07:10", "10:10"], days: trading}
+    finnhub.fundamentals: {schedule: ["07:10", "10:10"], days: trading}
+    finnhub.earnings_history: {schedule: ["07:20", "10:10"]}
+    betas: {schedule: ["07:30", "10:10"]}
+    levels: {schedule: ["07:40", "10:10"]}
+    iv.backfill: {schedule: ["07:50", "10:10"]}
+  # Live's own personas, trading loop and book.
+  run:
+    symbols: {schedule: ["05:55"], refresh_days: []}  # after paper's trending 05:50; the symbol master file is shared, paper refetches it
+    scout: {}
+    scout.rescreen: {}
+    scalp: {}
+    research: {}
+    monitor: {}
+    positions.evaluate: {}
+    broker: {}
+    broker.reattach: {}
+    broker.reconcile: {}
+    reconcile.intraday: {}
+    scorecard: {}
+  # Research work on the paper store only.
+  never:
+    - backtest.studies
+    - backtest.recon
+    - experiments.evaluate
+    - history.topup
+    - ml.refresh
+    - ml.retrain
+
+kinds:
+  # Copied from paper, and only when a copy/fill job above wrote the row (a paper
+  # persona's universe_tier, for example, is never copied).
+  copy:
+    - analyst_recs
+    - chain_snapshot
+    - channel_brief
+    - earnings_dates
+    - earnings_history
+    - ex_dividend
+    - exchange_volume
+    - fundamentals
+    - index_history
+    - index_vols
+    - insider_activity
+    - levels
+    - macro_calendar
+    - market_health
+    - market_movers
+    - options_daily
+    - pc_history
+    - raw_doc_ref
+    - retail_buzz
+    - retail_sentiment
+    - universe_tier
+    - vol_term
+    - vx_curve
+  # Written by live itself; paper's rows never cross.
+  own:
+    - active_universe
+    - candidate
+    - exit_case
+    - exit_watchlist
+    - journal
+    - ml_scores
+    - note
+    - portfolio_context
+    - position_review
+    - proposal
+    - pullback_watch
+    - regime
+    - risk_exit_review
+    - risk_review
+    - scout_read
+    - shortlist
+    - story
+    - structures
+
+# New opens stop (exits keep running) while any of these is missing or old. Judged on
+# trading days from judge_from to the session close, on the copied rows' own timestamps.
+freshness:
+  judge_from: "09:20"           # ET; after every pre-market paper job's slot
+  raw_docs_max_age_minutes: 180 # newest document of any source
+  today: [betas, correlations]  # a row dated today
+  last_session: [iv_daily]      # a row dated the previous session or later
+  kinds: [macro_calendar, market_health, options_daily, vol_term]  # one unexpired entry
+
+# Paper and live share one Alpaca data key and one Finnhub key, and each store counts only
+# its own calls, so live's share plus paper's (150 / 55) stays under the vendor caps (200 / 60).
+rate_limits:
+  alpaca_data_calls_per_minute: 40
+  finnhub_calls_per_minute: 5

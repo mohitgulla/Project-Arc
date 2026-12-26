@@ -4107,6 +4107,43 @@ Commands:
 **Start.** `arc robinhood status` must exit 0 (token, pin, approvals, schema), then run
 the live routines (E29.6 soak) with `ARC_ENV=live`; `auto_approve.live` stays off.
 
+**Live inputs and scheduler (E29.6b).** Each live tick first copies market data from
+`data/arc.db` (read-only) into the live store, then runs live's own personas and loop.
+`config/live_inputs.yaml` lists every job (`copy`, `fill`, `run`, `never`) and context
+kind; a new job or kind must be added there or the test fails.
+
+- **Fill jobs** run twice on live (after paper's pre-market slots, and 10:10 after the
+  Scout rescreen) and fetch only names the copy lacks. If any name lacks a beta, the
+  betas job re-reads closes for every name (one Alpaca call each), because the new name's
+  correlations need them. A name still without a current beta is dropped (`no_beta_live`).
+- **Stale paper data** (checked on trading days from 09:20 to the close): one opens-only
+  halt by `arc:live-inputs` and one `[Ops]` notice per day. It clears itself on the next
+  healthy tick; do not `!resume` it, fix the paper job it names. Exits, monitor and
+  reconcile keep running.
+- **Side by side with paper:** job locks are in `data/locks/live/` (only the local-LLM
+  lock is shared); logs are `data/logs/arc-live.jsonl` and `routines-tick-live.log`;
+  live has its own `#arc-investor` day thread, labelled `🔴 LIVE`. Live's vendor budgets
+  (`rate_limits`) are small so that paper plus live stay under the key's limits.
+- `arc health check` watches the paper store only, so a paused or missing live cron job
+  raises no alert.
+
+      # by hand, on a scratch store
+      ARC_ENV=live .venv/bin/arc live-inputs sync --db <scratch>/live.db
+      ARC_ENV=live .venv/bin/arc routines tick --dry-run --db <scratch>/live.db
+
+**Owner session only** (never a worker). `ARC_ENV=live` creates `data/arc-live.db` on the
+first tick; from then on `!halt` / `!resume` act on both books. Orders stay off:
+`live.orders_enabled` is not touched.
+
+      hermes/routines/install_live.sh          # install (also refreshes both tick scripts)
+      hermes cron list                         # id of arc-routines-tick-live
+      hermes cron pause <id>                   # pause; `resume <id>` to continue
+      hermes cron remove <id>                  # remove; the store and logs stay
+
+No gateway restart is needed: the scheduler re-reads its job list on every scan and runs
+the script as a new process. Pausing stops live exits, monitor and reconcile too, so
+check the book is flat first.
+
 **Approve / Reject on live cards (E29.6a).** The owner clicks every live card. Its buttons
 carry their own action ids (`arc_approve_live`, `arc_reject_live`), and the
 `arc-approvals` gateway plugin runs `arc approve decide|reason` for them with

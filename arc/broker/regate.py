@@ -220,6 +220,7 @@ def _run(
     from arc.gate.rules import grid_for, price_band
     from arc.gate.rules import proposal_hash as hash_proposal
     from arc.gate.token import gate_secret, issue_token
+    from arc.live_inputs import missing_betas
     from arc.pipeline.market import (
         account_baseline,
         account_snapshot,
@@ -315,6 +316,10 @@ def _run(
         spot_max_spread_pct=gs.spot_max_spread_pct,
         exclude_reserved=own,  # D116: the order being re-gated is not its own deployed
     )
+    if not closing:  # E29.6b: live never re-checks a cap on the default beta 1.0
+        no_beta = missing_betas(conn, [root, *portfolio_names(portfolio)], day)
+        if no_beta:
+            return _result("gate_failed", f"no current beta for {', '.join(no_beta)}", **move)
     if not closing and gs.cluster_cap_enabled:  # D131 (E28.5): vs the re-read book
         snap = snap.model_copy(
             update={
