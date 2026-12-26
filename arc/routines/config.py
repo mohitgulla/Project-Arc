@@ -67,6 +67,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PrivateAttr,
     ValidationInfo,
     field_validator,
     model_validator,
@@ -1429,6 +1430,9 @@ class RoutinesConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    # E29.6b (D142): the jobs a live store runs (config/live_inputs.yaml); None = all.
+    _only: frozenset[str] | None = PrivateAttr(default=None)
+
     timezone: Literal["America/New_York"] = "America/New_York"
     tick: TickSettings = Field(default_factory=TickSettings)
     heartbeat: HeartbeatSettings = Field(default_factory=HeartbeatSettings)
@@ -1870,14 +1874,25 @@ class RoutinesConfig(BaseModel):
 
     # -- lookups -------------------------------------------------------------
 
+    def limited_to(self, jobs: frozenset[str]) -> RoutinesConfig:
+        """This config planning only *jobs* (E29.6b). The other specs stay readable:
+        the Scalp's source registry and the context policies still need them."""
+        out = self.model_copy()
+        out._only = jobs
+        return out
+
+    def runs(self, name: str) -> bool:
+        """False for a job this store takes from the paper store instead (E29.6b)."""
+        return self._only is None or name in self._only
+
     def jobs(self) -> dict[str, tuple[JobKind, JobSpec]]:
-        """All enabled jobs (sources first), by name."""
+        """All enabled jobs this store runs (sources first), by name."""
         out: dict[str, tuple[JobKind, JobSpec]] = {}
         for name, spec in self.sources.items():
-            if spec.enabled:
+            if spec.enabled and self.runs(name):
                 out[name] = (JobKind.SOURCE, spec)
         for name, spec in self.personas.items():
-            if spec.enabled:
+            if spec.enabled and self.runs(name):
                 out[name] = (JobKind.PERSONA, spec)
         return out
 
@@ -1901,7 +1916,7 @@ class RoutinesConfig(BaseModel):
         for name, spec in self.personas.items():
             if spec.trigger and spec.enabled:
                 rules.append(TriggerRule.model_validate({"on": spec.trigger, "run": name}))
-        return rules
+        return [r for r in rules if self.runs(r.run)]
 
     def triggers_for(self, event: str) -> list[TriggerRule]:
         return [r for r in self.all_triggers() if r.on == event]

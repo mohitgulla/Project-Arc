@@ -35,10 +35,24 @@ def arm_lock_dir(lock_dir: Path | str, experiment_id: str, arm: str) -> Path:
     return Path(lock_dir) / f"{ARM_LOCK_PREFIX}{experiment_id}-{arm}"
 
 
-def llm_lock_dir(lock_dir: Path | str) -> Path:
-    """Where *lock_dir*'s :data:`LLM_LOCK` lives: control's dir for an arm's dir."""
+#: E29.6b (D142): the live process's job locks live in ``<lock dir>/live``.
+LIVE_LOCK_DIR = "live"
+
+
+def env_lock_dir(lock_dir: Path | str, *, live: bool) -> Path:
+    """*lock_dir* for paper, its ``live`` subdir for the live process, so a paper job
+    never holds up the live job of the same name (idempotent: a detached child is
+    handed the resolved dir)."""
     p = Path(lock_dir)
-    return p.parent if p.name.startswith(ARM_LOCK_PREFIX) else p
+    return p / LIVE_LOCK_DIR if live and p.name != LIVE_LOCK_DIR else p
+
+
+def llm_lock_dir(lock_dir: Path | str) -> Path:
+    """Where *lock_dir*'s :data:`LLM_LOCK` lives: control's dir for an arm's dir and
+    for the live process's dir."""
+    p = Path(lock_dir)
+    shared = p.name.startswith(ARM_LOCK_PREFIX) or p.name == LIVE_LOCK_DIR
+    return p.parent if shared else p
 
 
 class LockBusyError(RuntimeError):

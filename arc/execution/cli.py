@@ -172,8 +172,8 @@ def run_reattach(args: argparse.Namespace, *, broker: BrokerAdapter | None = Non
 
     from arc.config import get_settings
     from arc.execution.reattach import reattach
-    from arc.routines.locks import LockManager, NullLocks
-    from arc.store.identity import open_store
+    from arc.routines.locks import LockManager, NullLocks, env_lock_dir
+    from arc.store.identity import is_live_store, open_store
     from arc.utils.calendar import now_et
 
     settings = get_settings()
@@ -190,7 +190,8 @@ def run_reattach(args: argparse.Namespace, *, broker: BrokerAdapter | None = Non
         except BrokerNotAvailable as exc:
             _out({"status": "refused", "detail": str(exc)})
             return 2
-    locks = NullLocks() if args.dry_run else LockManager(args.lock_dir)
+    lock_dir = env_lock_dir(args.lock_dir, live=is_live_store(conn))
+    locks = NullLocks() if args.dry_run else LockManager(lock_dir)
     report = reattach(
         conn,
         broker,
