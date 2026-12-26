@@ -34,6 +34,7 @@ from arc.live_limits import DEFAULT_LIVE_LIMITS_PATH, load_live_limits
 from arc.routines.config import DEFAULT_ROUTINES_PATH, load_routines
 from arc.routines.strategy import DEFAULT_STRATEGY_PATH, strategy_path_for
 from arc.scanner.rank import DEFAULT_RANKING_PATH, load_ranking_config
+from arc.store.identity import is_live_store
 from arc.universe.config import DEFAULT_UNIVERSE_CONFIG
 from arc.utils.yamlload import safe_load
 
@@ -260,10 +261,15 @@ def effective_settings(
     try:
         changes, version, overlay = _arm_source(c)
         arms = _shared_arms(c)
+        live = is_live_store(c)
     finally:
         if own:
             c.close()
     settings = apply_changes(base, changes, version=version, overlay=overlay)
+    if live:  # E29.6b: live's share of the vendor budgets it shares with paper
+        from arc.live_plan import live_rate_limits
+
+        settings = live_rate_limits(settings)
     return shared_arm_settings(settings, arms=arms) if arms else settings
 
 
@@ -417,24 +423,41 @@ def effective_routines(
     On an experiment arm store: control's overrides plus the arm's routines / strategy
     overlay (a pre-E20.3 ``routines: personas: …`` overlay path is mapped by
     :func:`arc.routines.strategy.legacy_path`).
+
+    On a live store (E29.6b): the ``config/live_inputs.yaml`` plan, with the owner's
+    overrides on top.
     """
     if conn is None:
         return load_routines(path)
     changes, _, overlay = _arm_source(conn)
-    return _load_with(changes, overlay, path)
+    return _load_with(changes, overlay, path, live=is_live_store(conn))
 
 
 def _load_with(
     changes: dict[str, ConfigChange],
     overlay: dict[str, dict[str, Any]] | None,
     path: Path | str | None,
+    *,
+    live: bool = False,
 ) -> RoutinesConfig:
     """Routines + strategy with *changes* (D26) and an arm *overlay* on top (E20.3)."""
     yov = yaml_overrides(changes, routines_path=path)
     oov = overlay_overrides(overlay)
     ov = {**(yov.get(Target.ROUTINES.value) or {}), **oov.get(Target.ROUTINES.value, {})}
     sov = {**(yov.get(Target.STRATEGY.value) or {}), **oov.get(Target.STRATEGY.value, {})}
-    return load_routines(path, overrides=ov or None, strategy_overrides=sov or None)
+    if not live:
+        return load_routines(path, overrides=ov or None, strategy_overrides=sov or None)
+    from arc.live_plan import load_live_inputs
+
+    cfg = load_live_inputs()
+    ov = {**cfg.routine_overrides(path), **ov}
+    out = load_routines(path, overrides=ov, strategy_overrides=sov or None)
+    return out.limited_to(cfg.jobs.planned)
+
+
+def routines_for_env(path: Path | str | None, settings: ArcSettings) -> RoutinesConfig:
+    """The YAML plan of the running ``ARC_ENV``, before any store is open."""
+    return _load_with({}, None, path, live=settings.env.value == "live")
 
 
 def routines_for_overlay(

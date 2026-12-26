@@ -144,9 +144,10 @@ def add_context_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser])
 
 
 def _load(args: argparse.Namespace) -> RoutinesConfig:
-    from arc.routines.config import load_routines
+    from arc.config import get_settings
+    from arc.control.effective import routines_for_env
 
-    return load_routines(args.config)
+    return routines_for_env(args.config, get_settings())
 
 
 def _conn(args: argparse.Namespace, *, memory: bool = False) -> sqlite3.Connection:
@@ -166,7 +167,8 @@ def _dispatcher(
     from arc.routines.dispatcher import Dispatcher as _Dispatcher
     from arc.routines.handlers import RunEnv
     from arc.routines.heartbeat import LogNotifier, Notifier, SlackDayThreadNotifier
-    from arc.routines.locks import LockManager, NullLocks
+    from arc.routines.locks import LockManager, NullLocks, env_lock_dir
+    from arc.store.identity import is_live_store
     from arc.utils.calendar import now_et
 
     notifier: Notifier
@@ -174,7 +176,8 @@ def _dispatcher(
         notifier = LogNotifier()
     else:
         notifier = SlackDayThreadNotifier(conn)
-    locks = NullLocks() if dry else LockManager(args.lock_dir)
+    lock_dir = env_lock_dir(args.lock_dir, live=is_live_store(conn))
+    locks = NullLocks() if dry else LockManager(lock_dir)
     # E5.2b: a real (un-pinned) run hands steps the wall clock, so data age and
     # proposal expiry are judged when the step runs, not when the tick started.
     # ``--now`` replays keep the frozen time for every step.
@@ -183,7 +186,7 @@ def _dispatcher(
     run_env = RunEnv(
         db_path=getattr(args, "db", None),
         config_path=getattr(args, "config", None),
-        lock_dir=None if dry else str(getattr(args, "lock_dir", "") or "") or None,
+        lock_dir=None if dry else str(lock_dir),
         slack=not (dry or getattr(args, "no_slack", False)),
     )
     # D39: only a live tick hands `lane: background` slots to detached children.
@@ -288,6 +291,8 @@ def _tick(
     if conn is None:
         conn = _conn(args, memory=args.dry_run and args.db is None)
     disp = _dispatcher(args, conn, dry=args.dry_run, background=correlation is not None)
+    if not args.dry_run:
+        _live_inputs(args, conn, disp, now)
     report = disp.tick(now, dry_run=args.dry_run, since=since)
     approvals = None if args.dry_run else _approval_sweep(args, conn, report.now)
     if correlation is not None:
@@ -326,13 +331,40 @@ def _tick(
     return 1 if any(o.status == "failed" for o in report.outcomes) else 0
 
 
+def _live_inputs(
+    args: argparse.Namespace, conn: sqlite3.Connection, disp: Dispatcher, now: _dt.datetime
+) -> None:
+    """E29.6b (D142): a live tick first copies paper's market data (never fails the tick).
+
+    Missing or stale data stops new opens (:func:`arc.live_inputs.refresh_live_inputs`)
+    and posts one ``[Ops]`` notice per ET day. No-op on a paper store."""
+    from arc.store.identity import is_live_store
+
+    if not is_live_store(conn):
+        return
+    from arc.live_inputs import notice_due, refresh_live_inputs
+
+    try:
+        rep = refresh_live_inputs(conn, disp.routines, now=now)
+        if rep.problems and notice_due(conn, now):
+            disp.heartbeats.card(
+                now,
+                ":warning: `[Ops] Live market data missing or stale: new opens stopped, "
+                f"exits keep running. {'; '.join(rep.problems)}`",
+            )
+    except Exception:  # noqa: BLE001 - exits must still run
+        structlog.get_logger(__name__).exception("live_inputs.tick_failed")
+
+
 def _spawn_arms(args: argparse.Namespace, conn: sqlite3.Connection) -> None:
     """E10.2 (D44): after control's live tick, the experiment arms run detached.
 
     ``arc experiment arms-tick`` holds its own lock and the arms' own lock dirs, so
     it never lengthens this tick nor holds control's ``llm`` lock. Never fails the tick.
     """
-    if args.dry_run:
+    from arc.store.identity import is_live_store
+
+    if args.dry_run or is_live_store(conn):  # experiments run on paper only (D142)
         return
     from arc.routines.handlers import RunEnv
 

@@ -371,6 +371,9 @@ def _make_parser() -> argparse.ArgumentParser:
     from arc.betas.cli import add_betas_parser
 
     add_betas_parser(sub)
+    from arc.live_inputs_cli import add_live_inputs_parser
+
+    add_live_inputs_parser(sub)
 
     from arc.betas.corr_cli import add_correlations_parser
 
@@ -1237,6 +1240,11 @@ def main(argv: list[str] | None = None) -> int:
         from arc.iv.cli import run_iv
 
         return run_iv(args)
+    if args.command == "live-inputs":
+        from arc.live_inputs_cli import run_live_inputs
+
+        _log_to_stderr()
+        return run_live_inputs(args)
     if args.command == "betas":
         from arc.betas.cli import run_betas
 

@@ -2125,6 +2125,9 @@ class Dispatcher:
         if found is None:
             msg = f"unknown job {job!r}"
             raise KeyError(msg)
+        if not self.routines.runs(job):
+            msg = f"{job} does not run on the live store (config/live_inputs.yaml)"
+            raise KeyError(msg)
         if chain and not fresh:
             failed = self.runs.latest_failed_chain(job, now.date())
             if failed:
@@ -2132,7 +2135,7 @@ class Dispatcher:
         outcomes: list[Outcome] = []
         if found[0] is JobKind.PERSONA and found[1].after_sources:
             for source in self.routines.sources:
-                if self.routines.sources[source].enabled:
+                if self.routines.sources[source].enabled and self.routines.runs(source):
                     outcomes.extend(self.run_job(source, now, reason="manual", now=now))
         return outcomes + self.run_job(job, now, reason="manual", now=now, chain=chain)
 
