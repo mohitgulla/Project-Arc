@@ -12,9 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import yaml
-
 from arc.experiments.models import OVERLAY_TARGETS, ExperimentSpec
+from arc.utils.yamlload import safe_load
 from arc.utils.yamlpatch import deep_merge
 
 if TYPE_CHECKING:
@@ -86,7 +85,7 @@ def _validator(target: str) -> Callable[[dict[str, Any]], object]:
 
         d, universe_ov = extract_legacy_universe(d)
         if universe_ov:
-            base = yaml.safe_load(DEFAULT_UNIVERSE_CONFIG.read_text()) or {}
+            base = safe_load(DEFAULT_UNIVERSE_CONFIG.read_text()) or {}
             UniverseConfig.model_validate(apply_overrides(base, universe_ov))
         rest, strategy_ov = extract_legacy(d)
         return routines_with_strategy(rest, load_strategy_data(None), strategy_ov)
@@ -120,7 +119,7 @@ def arm_config_data(
     """
     a = spec.arms.arm(arm)  # control, t1..tK (or v1 `treatment` = t1)
     if base is None:
-        base = yaml.safe_load(target_path(target).read_text()) or {}
+        base = safe_load(target_path(target).read_text()) or {}
     merged = deep_merge(base, a.overlay.get(target, {}))
     _validator(target)(merged)
     return merged
@@ -163,7 +162,7 @@ def fill_defaults(spec: ExperimentSpec, d: ExperimentDefaults) -> ExperimentSpec
 
 def load_spec(path: Path | str) -> ExperimentSpec:
     """Parse and validate one spec file (``config/experiments/live/*.yaml``)."""
-    data = yaml.safe_load(Path(path).read_text()) or {}
+    data = safe_load(Path(path).read_text()) or {}
     if not isinstance(data, dict):
         msg = f"{path}: top level must be a mapping"
         raise ValueError(msg)

@@ -27,8 +27,9 @@ from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field
+
+from arc.utils.yamlload import safe_load
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -87,7 +88,7 @@ def load_live_limits(
 ) -> LiveLimits:
     """Load and validate ``config/live.yaml`` (or *path*), with D26 *overrides*."""
     p = Path(path) if path is not None else DEFAULT_LIVE_LIMITS_PATH
-    raw = yaml.safe_load(p.read_text()) or {}
+    raw = safe_load(p.read_text()) or {}
     data = dict(raw) if isinstance(raw, dict) else {}
     for key, value in (overrides or {}).items():
         _set(data, key, value)

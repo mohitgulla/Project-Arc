@@ -1,4 +1,4 @@
-.PHONY: check test test-rest test-gate test-slow lint fmt audit lock-check web web-check web-api web-e2e
+.PHONY: check test test-rest test-gate test-slow test-heavy lint fmt audit lock-check web web-check web-api web-e2e
 
 check: lock-check lint fmt audit test
 
@@ -36,19 +36,24 @@ GATE_TESTS := tests/test_gate.py tests/test_halt.py tests/test_gate_token.py \
 	tests/test_halt_session_rollover.py tests/test_gate_live_limits.py
 
 # Full suite: every test runs exactly once.
-test: test-rest test-gate test-slow
+test: test-rest test-gate test-slow test-heavy
 
 # Tests marked `serial` assert a wall-clock budget, which CPU contention from parallel
 # workers can break, so they run alone after the parallel pass.
 # CI (D134) runs test-rest split over parallel jobs via ARC_TEST_SHARD=<i>/<n>
 # (tests/ci_shard.py); unset, it runs everything.
 test-rest:
-	uv run pytest -n $(PYTEST_WORKERS) -m "not serial and not slow" $(addprefix --ignore=,$(GATE_TESTS))
+	uv run pytest -n $(PYTEST_WORKERS) -m "not serial and not slow and not heavy" $(addprefix --ignore=,$(GATE_TESTS))
 	uv run pytest -m "serial and not slow" $(addprefix --ignore=,$(GATE_TESTS))
 
 # Seeded Monte Carlo simulations (`slow` marker, E25.7/E25.9). Own CI job (D134).
 test-slow:
 	uv run pytest -n $(PYTEST_WORKERS) -m "slow and not serial" $(addprefix --ignore=,$(GATE_TESTS))
+
+# Full-menu backtest runs (`heavy` marker, D144). CI runs them when a change touches
+# scripts/ci_heavy_paths.py's paths, and every night on main.
+test-heavy:
+	uv run pytest -n $(PYTEST_WORKERS) -m "heavy and not serial and not slow"
 
 test-gate:
 	uv run pytest -n $(PYTEST_WORKERS) $(GATE_TESTS) \

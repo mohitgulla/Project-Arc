@@ -52,6 +52,7 @@ import {
   type MarginSplitView,
   type Overview,
   type OverviewRange,
+  prevCloseNote,
 } from "../lib/overview";
 import {
   alsoInTitle,
@@ -237,6 +238,7 @@ function EquityCard({ o, range, cad }: { o: Overview; range: OverviewRange; cad:
   const v = equityView(e, range);
   const bench = withBenchmarks(e.range === range ? e : undefined, v.series, v.reference);
   const value = num(e.value);
+  const startNote = prevCloseNote(e.start_source);
   return (
     <StatCard
       title={
@@ -267,7 +269,7 @@ function EquityCard({ o, range, cad }: { o: Overview; range: OverviewRange; cad:
         v.reference !== undefined ? (
           <span data-testid="equity-comparison">
             vs {formatMoney(v.reference, "equity")} at {e.start_label ?? "range start"}
-            {e.start_source === "broker_last_equity" && <span className="text-muted"> · prev close: broker</span>}
+            {startNote && <span className="text-muted" title={startNote.title}> · {startNote.text}</span>}
           </span>
         ) : undefined
       }
@@ -442,6 +444,7 @@ function PnlCard({ o, cad }: { o: Overview; cad: ReturnType<typeof useCadences> 
     cadenceS: d.source === "intraday" ? cad.monitor : cad.reconcile,
     label: d.source === "intraday" ? "monitor mark" : "reconcile",
   };
+  const prevNote = prevCloseNote(d.prev_close_source);
   return (
     <StatCard
       title="P&L Today"
@@ -449,9 +452,9 @@ function PnlCard({ o, cad }: { o: Overview; cad: ReturnType<typeof useCadences> 
       change={d.day_pct != null ? <ChangePill value={d.day_pct} metric="pnl" /> : undefined}
       comparison={
         d.prev_equity != null ? (
-          <span title={d.prev_close_source === "broker_last_equity" ? "No Arc close for the prior session: baseline is the broker's last_equity" : "Arc's own prior-session close mark"}>
+          <span title={prevNote?.title ?? "Arc's own prior-session close mark"}>
             vs prior close {formatMoney(num(d.prev_equity) ?? 0, "equity")}
-            {d.prev_close_source === "broker_last_equity" && <span className="text-muted"> · prev close: broker</span>}
+            {prevNote && <span className="text-muted"> · {prevNote.text}</span>}
           </span>
         ) : undefined
       }

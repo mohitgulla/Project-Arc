@@ -383,6 +383,7 @@ def _arc(*args: str) -> subprocess.CompletedProcess[str]:
     )  # fmt: skip
 
 
+@pytest.mark.heavy
 def test_cli_adopt_queue_stop(tmp_path: Path) -> None:
     spec = _write_draft(tmp_path)
     q = str(tmp_path / "queue.json")

@@ -38,8 +38,9 @@ from pathlib import Path
 from typing import Any, Literal
 
 import structlog
-import yaml
 from pydantic import BaseModel, ConfigDict
+
+from arc.utils.yamlload import safe_load
 
 __all__ = ["ROBINHOOD_MCP_HOST", "ForeignClient", "scan_local_agent_configs"]
 
@@ -90,8 +91,7 @@ def _parse(path: Path, raw: bytes) -> Any:
     if path.suffix == ".toml":
         return tomllib.loads(text)
     if path.suffix in {".yaml", ".yml"}:
-        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-        return yaml.load(text, Loader=loader)  # noqa: S506 - a safe loader either way
+        return safe_load(text)
     return json.loads(text)
 
 

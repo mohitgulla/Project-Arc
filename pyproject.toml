@@ -83,6 +83,7 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "TCH"]
 "arc/journal/models.py" = ["TC001", "TC003"]
 # Runs under the host's system python3 (macOS: 3.9) from the arc-analyst profile, not the venv.
 "hermes/analyst/arc_analyst.py" = ["UP017", "B905"]
+"hermes/ci/arc_ci_watch.py" = ["UP017"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -91,6 +92,7 @@ markers = [
     "integration: tests that require real API keys and network access",
     "live_exec: trades real paper orders; runs only with ARC_LIVE_EXEC_TESTS=1 (docs/OPS.md 5.12)",
     "serial: asserts a wall-clock budget; `make test` runs it alone after the parallel pass",
+    "heavy: full-menu backtest runs (D144); CI runs them on relevant changes and nightly",
     "slow: seeded Monte Carlo simulations (E25.7 type-I/power); deselect with -m 'not slow'",
 ]
 

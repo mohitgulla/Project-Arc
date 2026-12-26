@@ -74,6 +74,7 @@ from arc.backtest.study import (
     verdict_lines,
 )
 from arc.utils.calendar import ET, next_session
+from arc.utils.yamlload import safe_load
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -528,7 +529,7 @@ class _Night:
 
     def _spec(self, entry: QueueEntry, text: str) -> StudySpec | None:
         try:
-            spec = StudySpec.model_validate(yaml.safe_load(text) or {})
+            spec = StudySpec.model_validate(safe_load(text) or {})
         except (ValueError, yaml.YAMLError) as exc:
             self._fail(entry, None, "committed spec does not load", f" ({str(exc)[:200]})")
             return None
@@ -647,7 +648,7 @@ class _Night:
         ledger = self._ml_path(mcfg.ledger)
         runs_dir = self._ml_path(mcfg.runs_dir)
         try:
-            spec = mls.MlStudySpec.model_validate(yaml.safe_load(text) or {})
+            spec = mls.MlStudySpec.model_validate(safe_load(text) or {})
         except (ValueError, yaml.YAMLError) as exc:
             self._fail(entry, None, "committed spec does not load", f" ({str(exc)[:200]})")
             return "failed"

@@ -27,6 +27,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from arc.account_profiles import DEFAULT_ACCOUNT_PROFILE
+from arc.utils.yamlload import safe_load
 
 if TYPE_CHECKING:
     import sqlite3
@@ -194,7 +195,7 @@ def _specs(paths: BacktestPaths) -> dict[str, _Spec]:
         return out
     for f in sorted(d.glob("BT-*.yaml")):  # never retired.yaml
         try:
-            s = _Spec.model_validate(yaml.safe_load(f.read_text()) or {})
+            s = _Spec.model_validate(safe_load(f.read_text()) or {})
         except (OSError, yaml.YAMLError, ValidationError):
             continue
         if _ID_RE.match(s.id):
@@ -215,7 +216,7 @@ def _retired(paths: BacktestPaths) -> dict[str, _RetiredRow]:
     (the CLI and tests validate it strictly; the page must not 503 on it)."""
     f = paths.path(paths.specs) / "retired.yaml"
     try:
-        raw = yaml.safe_load(f.read_text()) if f.is_file() else None
+        raw = safe_load(f.read_text()) if f.is_file() else None
     except (OSError, yaml.YAMLError):
         return {}
     out: dict[str, _RetiredRow] = {}

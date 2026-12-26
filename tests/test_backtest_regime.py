@@ -241,6 +241,7 @@ def _files(d: Path) -> dict[str, bytes]:
     return {p.name: p.read_bytes() for p in sorted(d.iterdir())}
 
 
+@pytest.mark.heavy
 def test_v1_run_is_byte_identical_with_explicit_defaults(
     synth: dict[str, object], tmp_path: Path
 ) -> None:
@@ -256,6 +257,7 @@ def test_v1_run_is_byte_identical_with_explicit_defaults(
     assert "Regime labels" not in (tmp_path / "a" / "report.md").read_text()
 
 
+@pytest.mark.heavy
 def test_v2_run_with_label_history_and_gate(synth: dict[str, object], tmp_path: Path) -> None:
     closes: pd.Series = synth["closes"]  # type: ignore[assignment]
     hist = {"TST": closes}

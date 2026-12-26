@@ -20,6 +20,7 @@ __all__ = [
     "REFRESH_CHOICES",
     "AppInfo",
     "Cadence",
+    "EnvMeta",
     "ErrorResponse",
     "GateCaps",
     "HealthResponse",
@@ -101,12 +102,30 @@ class GateCaps(BaseModel):
     )
 
 
+class EnvMeta(BaseModel):
+    """One store the tower can show with ``?env=`` (E29.5a, D142)."""
+
+    model_config = _STRICT
+
+    env: Literal["paper", "live"]
+    available: bool = Field(description="True when ?env=<env> is served")
+    detail: str | None = Field(default=None, description="Why it is not available")
+
+
 class MetaResponse(BaseModel):
     model_config = _STRICT
 
     as_of: _dt.datetime
     app: AppInfo
-    env: str = Field(description="ARC_ENV (paper | live)")
+    env: str = Field(description="Environment of the store shown (paper | live)")
+    envs: list[EnvMeta] = Field(
+        default_factory=list, description="E29.5a: the stores ?env= can show, paper first"
+    )
+    account: str | None = Field(
+        default=None,
+        description="E29.5a: the live account's last 4 ('••••1234') from the latest monitor "
+        "run; null in paper. The full number is never served.",
+    )
     account_profile: str
     config_version: int = Field(description="Latest D26 config_changes id (0 = none)")
     refresh_interval_s: int = Field(description="Default client poll interval")

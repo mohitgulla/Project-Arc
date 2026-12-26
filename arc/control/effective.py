@@ -22,7 +22,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import structlog
-import yaml
 
 from arc.account_profiles import DEFAULT_PROFILES_PATH, load_account_profiles
 from arc.backtest.costs import DEFAULT_COSTS_PATH, load_cost_model
@@ -36,6 +35,7 @@ from arc.routines.config import DEFAULT_ROUTINES_PATH, load_routines
 from arc.routines.strategy import DEFAULT_STRATEGY_PATH, strategy_path_for
 from arc.scanner.rank import DEFAULT_RANKING_PATH, load_ranking_config
 from arc.universe.config import DEFAULT_UNIVERSE_CONFIG
+from arc.utils.yamlload import safe_load
 
 if TYPE_CHECKING:
     from arc.backtest.costs import CostModel
@@ -115,16 +115,11 @@ def effective_from_path(
     return settings, routines
 
 
-# libyaml's C SafeLoader when PyYAML was built with it (same safe tag set, ~8x faster);
-# the pure-Python SafeLoader otherwise.
-_SAFE_LOADER: type[yaml.SafeLoader] = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-
-
 def raw_yaml(target: Target, path: Path | str | None = None) -> dict[str, Any]:
     p = Path(path) if path is not None else YAML_PATHS[target]
     if target is Target.STRATEGY and not p.is_file():
         return {}  # E20.3: a routines file with no sibling strategy.yaml = model defaults
-    data = yaml.load(p.read_text(), Loader=_SAFE_LOADER) or {}  # noqa: S506 - a SafeLoader
+    data = safe_load(p.read_text()) or {}
     return data if isinstance(data, dict) else {}
 
 
