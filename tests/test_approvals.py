@@ -1021,8 +1021,8 @@ def _body(user: str = OWNER) -> dict[str, Any]:
 @pytest.mark.parametrize(
     ("body", "action", "expected"),
     [
-        (_body(), {"action_id": "arc_approve", "value": H}, (H, True, OWNER, "5.5")),
-        (_body(), {"action_id": "arc_reject", "value": H}, (H, False, OWNER, "5.5")),
+        (_body(), {"action_id": "arc_approve", "value": H}, (H, True, OWNER, "5.5", "paper")),
+        (_body(), {"action_id": "arc_reject", "value": H}, (H, False, OWNER, "5.5", "paper")),
         (_body(), {"action_id": "hermes_approve_once", "value": H}, None),
         (_body(), {"action_id": "arc_approve", "value": "not-a-hash"}, None),
         ({"user": {}}, {"action_id": "arc_approve", "value": H}, None),
@@ -1033,7 +1033,7 @@ def test_plugin_parse_click(body: dict, action: dict, expected: tuple | None) ->
     assert plugin.parse_click(body, action) == expected
 
 
-def test_plugin_registers_both_actions() -> None:
+def test_plugin_registers_every_action() -> None:
     got: list[str] = []
 
     class Ctx:
@@ -1041,7 +1041,7 @@ def test_plugin_registers_both_actions() -> None:
             got.append(action_id)
 
     plugin.register(Ctx())
-    assert got == ["arc_approve", "arc_reject"]
+    assert got == ["arc_approve", "arc_reject", "arc_approve_live", "arc_reject_live"]
 
 
 def test_plugin_runs_cli(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1087,7 +1087,7 @@ def test_plugin_on_action_acks_and_dispatches(monkeypatch: pytest.MonkeyPatch) -
     asyncio.run(plugin.on_action(ack, _body(), {"action_id": "arc_approve", "value": H}))
     asyncio.run(plugin.on_action(ack, _body(), {"action_id": "arc_approve", "value": "x"}))
     assert acks == [1, 1]
-    assert runs == [(H, True, OWNER, "5.5")]
+    assert runs == [(H, True, OWNER, "5.5", "paper")]
 
 
 def test_approvals_plugin_gets_a_clean_python_env(monkeypatch: pytest.MonkeyPatch) -> None:

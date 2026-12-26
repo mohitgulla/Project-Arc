@@ -29,6 +29,10 @@ if TYPE_CHECKING:
     from arc.context.kinds import NotePayload
 
 __all__ = [
+    "ACTION_APPROVE",
+    "ACTION_APPROVE_LIVE",
+    "ACTION_REJECT",
+    "ACTION_REJECT_LIVE",
     "HEADER_MAX",
     "MAX_BLOCKS",
     "SECTION_MAX",
@@ -37,6 +41,7 @@ __all__ = [
     "bullets",
     "clip",
     "code_block",
+    "decision_action_ids",
     "divider",
     "esc",
     "facts",
@@ -56,6 +61,20 @@ SECTION_MAX = 2900  # Slack caps section text at 3000 chars
 _FIELD_MAX = 1900  # Slack caps a field at 2000 chars
 _MAX_FIELDS = 10  # Slack allows 10 fields per section
 MAX_BLOCKS = 50  # Slack allows 50 blocks per message
+
+# Approve / Reject button ids, routed by the ``arc-approvals`` Hermes plugin. E29.6a
+# (D142): the id carries the env, so a live click is recorded in the live store only.
+ACTION_APPROVE = "arc_approve"
+ACTION_REJECT = "arc_reject"
+ACTION_APPROVE_LIVE = "arc_approve_live"
+ACTION_REJECT_LIVE = "arc_reject_live"
+
+
+def decision_action_ids(*, live: bool) -> tuple[str, str]:
+    """``(approve, reject)`` action ids for a card built by a live or paper process."""
+    if live:
+        return ACTION_APPROVE_LIVE, ACTION_REJECT_LIVE
+    return ACTION_APPROVE, ACTION_REJECT
 
 
 @dataclass(frozen=True)
