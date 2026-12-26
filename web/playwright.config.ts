@@ -9,7 +9,8 @@ import { PHONE_75_DEVICE } from "./e2e/mobile";
 // the Ops page (E8.7d) against the fixture plus its ops rows (--ops, e2e/ops.spec.ts);
 // the E8.7e cutover smoke over all five pages on the same --ops store (e2e/cutover.spec.ts);
 // the E15.7 arm switcher on the --ops store plus a running K=3 experiment (--arms,
-// e2e/arms.spec.ts).
+// e2e/arms.spec.ts); the E29.5a environment switch on the fixture plus a live store (--live,
+// e2e/env.spec.ts).
 // `make web-e2e` builds the SPA,
 // then Playwright starts `arc tower serve --local` on each (e2e/serve.mjs).
 // Screenshots land in e2e/screenshots/ for the PR.
@@ -23,6 +24,8 @@ const opsPort = process.env.ARC_E2E_OPS_PORT ?? "4184";
 const opsURL = process.env.ARC_E2E_OPS_URL ?? `http://127.0.0.1:${opsPort}`;
 const armsPort = process.env.ARC_E2E_ARMS_PORT ?? "4185";
 const armsURL = process.env.ARC_E2E_ARMS_URL ?? `http://127.0.0.1:${armsPort}`;
+const livePort = process.env.ARC_E2E_LIVE_PORT ?? "4186";
+const liveURL = process.env.ARC_E2E_LIVE_URL ?? `http://127.0.0.1:${livePort}`;
 
 export default defineConfig({
   testDir: "./e2e",
@@ -78,6 +81,12 @@ export default defineConfig({
           url: `${armsURL}/api/health`,
           reuseExistingServer: false,
           timeout: 90_000,
+        },
+        {
+          command: "node e2e/serve.mjs --live",
+          url: `${liveURL}/api/health`,
+          reuseExistingServer: false,
+          timeout: 60_000,
         },
       ],
 });

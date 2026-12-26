@@ -3,13 +3,14 @@ import type { ComponentType, ReactNode, SVGProps } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import { apiGet, num } from "../lib/api";
-import { useArm } from "../lib/armContext";
-import { withArm } from "../lib/arm";
+import { useView } from "../lib/armContext";
+import { withView } from "../lib/env";
 import { useLayout } from "../lib/layout";
 import { REFRESH_CHOICES, useSettings } from "../lib/settings";
 import { useMeta, useSearch, useSnapshot } from "../lib/useApi";
 import { ArmBanner } from "./ArmSwitcher";
 import { AsOfBadge } from "./AsOfBadge";
+import { EnvSwitch, LiveBanner, useEnv } from "./EnvSwitch";
 import {
   IconClose,
   IconDocs,
@@ -83,7 +84,7 @@ export function SearchInput({ autoFocus = false, onDone }: { autoFocus?: boolean
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
-  const arm = useArm();
+  const view = useView();
   const res = useSearch(q);
   // Debounce: query 200 ms after the last keystroke.
   useEffect(() => {
@@ -118,7 +119,7 @@ export function SearchInput({ autoFocus = false, onDone }: { autoFocus?: boolean
             const hit =
               res.data?.q === term
                 ? res.data.matches[0]
-                : (await apiGet("/api/search", { query: withArm({ q: term }, arm) }).catch(() => null))?.matches[0];
+                : (await apiGet("/api/search", { query: withView({ q: term }, view) }).catch(() => null))?.matches[0];
             if (hit) go(hit.route);
           }}
           placeholder="Search ticker, hash, run id"
@@ -265,11 +266,12 @@ function AccountBlock() {
   const meta = useMeta();
   const snap = useSnapshot();
   const equity = num(snap.data?.pnl.intraday_equity ?? snap.data?.pnl.equity);
-  const env = meta.data?.env ?? "paper";
+  const env = useEnv();
   return (
     <div className="mt-6">
       <div className="arc-micro-header mb-1 px-3">Account</div>
-      <SidebarRow dot="var(--accent)" name={`Alpaca ${env}`} value={meta.data?.account_profile ?? "—"} />
+      <SidebarRow dot="var(--accent)" name={env === "live" ? "Robinhood live" : "Alpaca paper"} value={meta.data?.account_profile ?? "—"} />
+      {meta.data?.account && <SidebarRow dot="var(--neg)" name="Account" value={meta.data.account} />}
       <SidebarRow dot="var(--pos)" name="Equity" value={equity === null ? "—" : <Money value={equity} kind="equity" />} />
       {/* Buying power arrives with the E5.3a monitor account fields. */}
       <SidebarRow dot="var(--series-4)" name="Buying power" value="—" />
@@ -420,6 +422,7 @@ export function Shell({ children }: { children?: ReactNode }) {
                 <SearchInput />
               </div>
             )}
+            <EnvSwitch compact={layout === "mobile"} />
             <HeaderAsOf compact={layout === "mobile"} />
             {layout === "mobile" && (
               <>
@@ -444,6 +447,7 @@ export function Shell({ children }: { children?: ReactNode }) {
             <ThemeToggle />
           </div>
         </header>
+        <LiveBanner />
         <ArmBanner />
         {layout === "mobile" && search && (
           <div className="border-b border-line bg-header px-4 py-2">

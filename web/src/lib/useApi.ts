@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 
 import { apiGet, type ApiPath, type Meta, type Positions, type Snapshot } from "./api";
 import type { BacktestDetail, BacktestsList } from "./backtests";
@@ -7,8 +7,8 @@ import type { MlModelDetailResponse, MlModels, MlStudies, MlStudyDetail } from "
 import type { ContextEntry, RunDetail } from "./ops";
 import type { Overview, OverviewRange } from "./overview";
 import type { Funnel, Performance } from "./performance";
-import { useArm } from "./armContext";
-import { withArm } from "./arm";
+import { useView } from "./armContext";
+import { keepWithinEnv, withView, type View } from "./env";
 import { useSettings } from "./settings";
 import {
   apiQuery,
@@ -34,79 +34,83 @@ function usePoll() {
 }
 
 export function useMeta() {
-  const arm = useArm();
-  const poll = usePoll();
-  return useQuery<Meta>({
-    queryKey: [arm, "meta"],
-    queryFn: ({ signal }) => apiGet("/api/meta", { query: withArm(undefined, arm), signal }),
-    ...poll,
-  });
+  return useMetaOf(useView());
 }
 
 /**
- * E15.7: Production's `/api/meta` (no `?arm`), for the arm switcher's list. `arms` always
- * come from control, and this still loads when the URL names an arm the API refuses (404).
- * Shares the cache entry with `useMeta()` on Production.
+ * E15.7: Production's `/api/meta` (no `?arm`) of the environment under view, for the arm
+ * switcher's list. `arms` always come from control, and this still loads when the URL names an
+ * arm the API refuses (404). Shares the cache entry with `useMeta()` on Production.
  */
 export function useControlMeta() {
+  const { env } = useView();
+  return useMetaOf({ arm: null, env });
+}
+
+/** E29.5a: the Tower's own `/api/meta`, which lists the environments (loads when live 404s). */
+export function useBaseMeta() {
+  return useMetaOf({ arm: null, env: null });
+}
+
+function useMetaOf(view: View) {
   const poll = usePoll();
   return useQuery<Meta>({
-    queryKey: [null, "meta"],
-    queryFn: ({ signal }) => apiGet("/api/meta", { signal }),
+    queryKey: [view, "meta"],
+    queryFn: ({ signal }) => apiGet("/api/meta", { query: withView(undefined, view), signal }),
     ...poll,
   });
 }
 
 export function useSnapshot() {
-  const arm = useArm();
+  const view = useView();
   const poll = usePoll();
   return useQuery<Snapshot>({
-    queryKey: [arm, "snapshot"],
-    queryFn: ({ signal }) => apiGet("/api/snapshot", { query: withArm(undefined, arm), signal }),
+    queryKey: [view, "snapshot"],
+    queryFn: ({ signal }) => apiGet("/api/snapshot", { query: withView(undefined, view), signal }),
     ...poll,
   });
 }
 
 export function useOverview(range: OverviewRange) {
-  const arm = useArm();
+  const view = useView();
   const poll = usePoll();
   return useQuery<Overview>({
-    queryKey: [arm, "overview", range],
-    queryFn: ({ signal }) => apiGet("/api/overview", { query: withArm({ range }, arm), signal }),
-    placeholderData: keepPreviousData,
+    queryKey: [view, "overview", range],
+    queryFn: ({ signal }) => apiGet("/api/overview", { query: withView({ range }, view), signal }),
+    placeholderData: keepWithinEnv(view),
     ...poll,
   });
 }
 
 export function useTrades(q: TradeQuery) {
-  const arm = useArm();
+  const view = useView();
   const poll = usePoll();
   return useQuery<TradeList>({
-    queryKey: [arm, "trades", apiQuery(q)],
-    queryFn: ({ signal }) => apiGet("/api/trades", { query: withArm(apiQuery(q), arm), signal }),
-    placeholderData: keepPreviousData,
+    queryKey: [view, "trades", apiQuery(q)],
+    queryFn: ({ signal }) => apiGet("/api/trades", { query: withView(apiQuery(q), view), signal }),
+    placeholderData: keepWithinEnv(view),
     ...poll,
   });
 }
 
 export function useTradeFilters() {
-  const arm = useArm();
+  const view = useView();
   return useQuery<TradeFilterOptions>({
-    queryKey: [arm, "trade-filters"],
-    queryFn: ({ signal }) => apiGet("/api/trades/filters", { query: withArm(undefined, arm), signal }),
+    queryKey: [view, "trade-filters"],
+    queryFn: ({ signal }) => apiGet("/api/trades/filters", { query: withView(undefined, view), signal }),
     staleTime: 60_000,
   });
 }
 
 export function useTrade(hash: string | undefined) {
-  const arm = useArm();
+  const view = useView();
   const poll = usePoll();
   return useQuery<TradeDetail>({
-    queryKey: [arm, "trade", hash],
+    queryKey: [view, "trade", hash],
     // The path template is typed; the hash is URL-safe hex.
     queryFn: ({ signal }) =>
       apiGet(`/api/trades/${hash}` as "/api/trades/{proposal_hash}", {
-        query: withArm(undefined, arm),
+        query: withView(undefined, view),
         signal,
       }),
     enabled: Boolean(hash),
@@ -115,23 +119,23 @@ export function useTrade(hash: string | undefined) {
 }
 
 export function useSearch(q: string) {
-  const arm = useArm();
+  const view = useView();
   return useQuery<SearchResponse>({
-    queryKey: [arm, "search", q],
-    queryFn: ({ signal }) => apiGet("/api/search", { query: withArm({ q }, arm), signal }),
+    queryKey: [view, "search", q],
+    queryFn: ({ signal }) => apiGet("/api/search", { query: withView({ q }, view), signal }),
     enabled: q.trim().length > 0,
     staleTime: 30_000,
-    placeholderData: keepPreviousData,
+    placeholderData: keepWithinEnv(view),
   });
 }
 
 export function usePositions(status: "open" | "closed" | "all") {
-  const arm = useArm();
+  const view = useView();
   const poll = usePoll();
   return useQuery<Positions>({
-    queryKey: [arm, "positions", status],
-    queryFn: ({ signal }) => apiGet("/api/positions", { query: withArm({ status }, arm), signal }),
-    placeholderData: keepPreviousData,
+    queryKey: [view, "positions", status],
+    queryFn: ({ signal }) => apiGet("/api/positions", { query: withView({ status }, view), signal }),
+    placeholderData: keepWithinEnv(view),
     ...poll,
   });
 }
@@ -139,25 +143,25 @@ export function usePositions(status: "open" | "closed" | "all") {
 /** Performance (E8.7c): the server caches each response for 60 s per DB state. */
 /** E13.14 (D56): the idea funnel for ET days [from, to] (the Performance page's period). */
 export function useFunnel(period: { first: string; last: string } | undefined) {
-  const arm = useArm();
+  const view = useView();
   const poll = usePoll();
   return useQuery<Funnel>({
-    queryKey: [arm, "funnel", period?.first, period?.last],
+    queryKey: [view, "funnel", period?.first, period?.last],
     queryFn: ({ signal }) =>
-      apiGet("/api/performance/funnel", { query: withArm({ from: period?.first, to: period?.last }, arm), signal }),
+      apiGet("/api/performance/funnel", { query: withView({ from: period?.first, to: period?.last }, view), signal }),
     enabled: !!period,
-    placeholderData: keepPreviousData,
+    placeholderData: keepWithinEnv(view),
     ...poll,
   });
 }
 
 export function usePerformance(q: Record<string, string>) {
-  const arm = useArm();
+  const view = useView();
   const poll = usePoll();
   return useQuery<Performance>({
-    queryKey: [arm, "performance", q],
-    queryFn: ({ signal }) => apiGet("/api/performance", { query: withArm(q, arm), signal }),
-    placeholderData: keepPreviousData,
+    queryKey: [view, "performance", q],
+    queryFn: ({ signal }) => apiGet("/api/performance", { query: withView(q, view), signal }),
+    placeholderData: keepWithinEnv(view),
     ...poll,
   });
 }
@@ -179,23 +183,23 @@ type OpsPath = Extract<
 
 /** Ops & pipeline (E8.7d): one polled query per card. */
 export function useOps<P extends OpsPath>(path: P, query?: Record<string, string | number>) {
-  const arm = useArm();
+  const view = useView();
   const poll = usePoll();
   return useQuery({
-    queryKey: [arm, "ops", path, query ?? {}],
-    queryFn: ({ signal }) => apiGet(path, { query: withArm(query, arm), signal }),
-    placeholderData: keepPreviousData,
+    queryKey: [view, "ops", path, query ?? {}],
+    queryFn: ({ signal }) => apiGet(path, { query: withView(query, view), signal }),
+    placeholderData: keepWithinEnv(view),
     ...poll,
   });
 }
 
 export function useRun(runId: string | undefined) {
-  const arm = useArm();
+  const view = useView();
   const poll = usePoll();
   return useQuery<RunDetail>({
-    queryKey: [arm, "ops-run", runId],
+    queryKey: [view, "ops-run", runId],
     queryFn: ({ signal }) =>
-      apiGet(`/api/ops/runs/${runId}` as "/api/ops/runs/{run_id}", { query: withArm(undefined, arm), signal }),
+      apiGet(`/api/ops/runs/${runId}` as "/api/ops/runs/{run_id}", { query: withView(undefined, view), signal }),
     enabled: Boolean(runId),
     ...poll,
   });
@@ -203,47 +207,47 @@ export function useRun(runId: string | undefined) {
 
 /** Experiments (E10.5): the latest stored evaluation per experiment. */
 export function useExperiments() {
-  const arm = useArm();
+  const view = useView();
   const poll = usePoll();
   return useQuery<ExperimentsList>({
-    queryKey: [arm, "experiments"],
-    queryFn: ({ signal }) => apiGet("/api/experiments", { query: withArm(undefined, arm), signal }),
-    placeholderData: keepPreviousData,
+    queryKey: [view, "experiments"],
+    queryFn: ({ signal }) => apiGet("/api/experiments", { query: withView(undefined, view), signal }),
+    placeholderData: keepWithinEnv(view),
     ...poll,
   });
 }
 
 /** D124: backtest studies on the Experiments page (research ledger, Production-level). */
 export function useBacktests() {
-  const arm = useArm();
+  const view = useView();
   const poll = usePoll();
   return useQuery<BacktestsList>({
-    queryKey: [arm, "backtests"],
-    queryFn: ({ signal }) => apiGet("/api/backtests", { query: withArm(undefined, arm), signal }),
-    placeholderData: keepPreviousData,
+    queryKey: [view, "backtests"],
+    queryFn: ({ signal }) => apiGet("/api/backtests", { query: withView(undefined, view), signal }),
+    placeholderData: keepWithinEnv(view),
     ...poll,
   });
 }
 
 export function useBacktest(id: string | undefined) {
-  const arm = useArm();
+  const view = useView();
   const poll = usePoll();
   return useQuery<BacktestDetail>({
-    queryKey: [arm, "backtest", id],
+    queryKey: [view, "backtest", id],
     queryFn: ({ signal }) =>
-      apiGet(`/api/backtests/${id}` as "/api/backtests/{study_id}", { query: withArm(undefined, arm), signal }),
+      apiGet(`/api/backtests/${id}` as "/api/backtests/{study_id}", { query: withView(undefined, view), signal }),
     enabled: Boolean(id),
     ...poll,
   });
 }
 
 export function useExperiment(id: string | undefined) {
-  const arm = useArm();
+  const view = useView();
   const poll = usePoll();
   return useQuery<ExperimentDetail>({
-    queryKey: [arm, "experiment", id],
+    queryKey: [view, "experiment", id],
     queryFn: ({ signal }) =>
-      apiGet(`/api/experiments/${id}` as "/api/experiments/{experiment_id}", { query: withArm(undefined, arm), signal }),
+      apiGet(`/api/experiments/${id}` as "/api/experiments/{experiment_id}", { query: withView(undefined, view), signal }),
     enabled: Boolean(id),
     ...poll,
   });
@@ -251,25 +255,25 @@ export function useExperiment(id: string | undefined) {
 
 /** Model registry + ML studies (Model tab): read from the stored eval files, Production-level. */
 export function useMlModels(enabled = true) {
-  const arm = useArm();
+  const view = useView();
   const poll = usePoll();
   return useQuery<MlModels>({
-    queryKey: [arm, "ml-models"],
-    queryFn: ({ signal }) => apiGet("/api/ml/models", { query: withArm(undefined, arm), signal }) as Promise<MlModels>,
-    placeholderData: keepPreviousData,
+    queryKey: [view, "ml-models"],
+    queryFn: ({ signal }) => apiGet("/api/ml/models", { query: withView(undefined, view), signal }) as Promise<MlModels>,
+    placeholderData: keepWithinEnv(view),
     enabled,
     ...poll,
   });
 }
 
 export function useMlModel(family: string | undefined, version: string | undefined) {
-  const arm = useArm();
+  const view = useView();
   const poll = usePoll();
   return useQuery<MlModelDetailResponse>({
-    queryKey: [arm, "ml-model", family, version],
+    queryKey: [view, "ml-model", family, version],
     queryFn: ({ signal }) =>
       apiGet(`/api/ml/models/${encodeURIComponent(family ?? "")}/${encodeURIComponent(version ?? "")}` as "/api/ml/models/{family}/{version}", {
-        query: withArm(undefined, arm),
+        query: withView(undefined, view),
         signal,
       }) as Promise<MlModelDetailResponse>,
     enabled: Boolean(family && version),
@@ -278,34 +282,34 @@ export function useMlModel(family: string | undefined, version: string | undefin
 }
 
 export function useMlStudies(enabled = true) {
-  const arm = useArm();
+  const view = useView();
   const poll = usePoll();
   return useQuery<MlStudies>({
-    queryKey: [arm, "ml-studies"],
-    queryFn: ({ signal }) => apiGet("/api/ml/studies", { query: withArm(undefined, arm), signal }) as Promise<MlStudies>,
-    placeholderData: keepPreviousData,
+    queryKey: [view, "ml-studies"],
+    queryFn: ({ signal }) => apiGet("/api/ml/studies", { query: withView(undefined, view), signal }) as Promise<MlStudies>,
+    placeholderData: keepWithinEnv(view),
     enabled,
     ...poll,
   });
 }
 
 export function useMlStudy(id: string | undefined) {
-  const arm = useArm();
+  const view = useView();
   const poll = usePoll();
   return useQuery<MlStudyDetail>({
-    queryKey: [arm, "ml-study", id],
-    queryFn: ({ signal }) => apiGet(`/api/ml/studies/${id}` as "/api/ml/studies/{study_id}", { query: withArm(undefined, arm), signal }) as Promise<MlStudyDetail>,
+    queryKey: [view, "ml-study", id],
+    queryFn: ({ signal }) => apiGet(`/api/ml/studies/${id}` as "/api/ml/studies/{study_id}", { query: withView(undefined, view), signal }) as Promise<MlStudyDetail>,
     enabled: Boolean(id),
     ...poll,
   });
 }
 
 export function useContextEntry(id: string | undefined) {
-  const arm = useArm();
+  const view = useView();
   return useQuery<ContextEntry>({
-    queryKey: [arm, "ops-context", id],
+    queryKey: [view, "ops-context", id],
     queryFn: ({ signal }) =>
-      apiGet(`/api/ops/context/${id}` as "/api/ops/context/{entry_id}", { query: withArm(undefined, arm), signal }),
+      apiGet(`/api/ops/context/${id}` as "/api/ops/context/{entry_id}", { query: withView(undefined, view), signal }),
     enabled: Boolean(id),
     staleTime: 60_000,
   });

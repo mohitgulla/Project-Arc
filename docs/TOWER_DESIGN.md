@@ -158,6 +158,21 @@ Charts: Recharts, wrapped so no page imports Recharts directly. Tooltips share o
   `XP-n · Tn is not a running experiment arm` with the same way back.
 - Helpers: `web/src/lib/arm.ts` (pure, vitest); component `web/src/components/ArmSwitcher.tsx`.
 
+### 6.2 Environment under view (E29.5a, D142)
+
+- Paper (default) or live, in the URL only (`?env=live`), with the same rules as `?arm=`
+  (in-app links keep it, nothing is stored, back/forward follows the URL). Switching the
+  environment drops the arm: arms belong to one store.
+- Switch: in the sticky header of every page, `Paper | LIVE`; one 44 px button showing the
+  current environment on phones. LIVE is `--neg`, so it doubles as the badge that stays on
+  screen while scrolling. LIVE is disabled (reason in its tooltip) without a live store.
+  This is not an account control (D103): the Overview slot still picks the account.
+- Banner on every page in live, `--neg`: `LIVE · Robinhood live account ••••1234` + **Back to
+  Paper**; without a live store it says why nothing shows.
+- Paper data is never kept on screen as a placeholder while live loads, or the reverse.
+- Start-of-day note: `prev close: Arc start-of-day reading` when the baseline is `venue_sod`.
+- Helpers `web/src/lib/env.ts`; components `web/src/components/EnvSwitch.tsx`.
+
 ## 7. Data freshness and polling
 
 - TanStack Query, `refetchInterval` 60 s (configurable in Settings: 30/60/120 s), paused when

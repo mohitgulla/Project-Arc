@@ -9,13 +9,13 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 
 from arc.tower.api import TowerError
 from arc.tower.catalogue import category_catalogue, persona_catalogue
-from arc.tower.data import connect_ro
+from arc.tower.data import _json, _latest_heartbeat, connect_ro
 from arc.tower.data_sleeves import sleeve_meta
-from arc.tower.routes.deps import Conn, ControlTower, Scope, Tower, effective
+from arc.tower.routes.deps import Conn, ControlTower, Scope, Tower, effective, env_list
 from arc.tower.schemas import (
     STALE_FACTOR,
     AppInfo,
@@ -127,6 +127,25 @@ def health(cfg: Tower, conn: Conn, scope: Scope) -> HealthResponse:
     return HealthResponse(status="ok", db=str(cfg.db_path), as_of=_now(cfg), scope=scope.info())
 
 
+def mask_account(value: object) -> str | None:
+    """``••••1234`` from any account id: the last 4 only, already masked or not (D142)."""
+    tail = "".join(c for c in str(value or "") if c.isalnum())[-4:]
+    return f"••••{tail}" if len(tail) == 4 else None  # noqa: PLR2004 - last four
+
+
+def _live_account(control: ControlTower) -> str | None:
+    """E29.5a: the live account's last 4, as the latest ``monitor`` run recorded it."""
+    try:
+        conn = connect_ro(control.db_path)
+    except (FileNotFoundError, sqlite3.Error) as exc:
+        raise TowerError(503, "db_unavailable", f"{type(exc).__name__}: {exc}") from exc
+    try:
+        row = _latest_heartbeat(conn, "monitor")
+    finally:
+        conn.close()
+    return mask_account(_json(row["detail"], {}).get("account")) if row is not None else None
+
+
 def _arms(control: ControlTower) -> list[ArmMeta]:
     """E15.6: the arms recorded in control's store (read-only), running first."""
     try:
@@ -142,7 +161,7 @@ def _arms(control: ControlTower) -> list[ArmMeta]:
 
 
 @router.get("/meta", response_model=MetaResponse)
-def meta(cfg: Tower, control: ControlTower, scope: Scope) -> MetaResponse:
+def meta(request: Request, cfg: Tower, control: ControlTower, scope: Scope) -> MetaResponse:
     """App/env info, cadences with stale thresholds, gate caps, client defaults and the
     persona / category catalogue (E13.14: every Tower label comes from here), plus the
     experiment arms the tower can be scoped to (E15.6). With ``?arm=`` the settings
@@ -154,6 +173,8 @@ def meta(cfg: Tower, control: ControlTower, scope: Scope) -> MetaResponse:
         as_of=_now(cfg),
         app=AppInfo(version=_version(), git_sha=_git_sha()),
         env=settings.env.value,
+        envs=env_list(request.app.state.tower),
+        account=_live_account(control) if settings.env.value == "live" else None,
         account_profile=settings.account_profile,
         config_version=int(getattr(settings, "config_version", 0) or 0),
         refresh_interval_s=cfg.refresh_s,
