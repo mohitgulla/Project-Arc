@@ -272,7 +272,8 @@ def monitor(ctx: JobContext, env: PipelineEnv) -> JobResult:
     info = env.account()
     switch = HaltSwitch(HaltRepo(ctx.conn), now=now)
     # E29.5 (D142): live kill switches (schema drift, auth, pin, unknown intent,
-    # equity floor, trade-approval setting) each stop new opens and post [Ops].
+    # equity floor, trade-approval setting, another AI agent or client) each stop new
+    # opens and post [Ops].
     kills = _live_kill_switches(ctx, env)
     notices.extend(f"LIVE kill switch: {k.reason}" for k in kills)
     # E3.9a (D137): last session's daily-loss halt ends at this session (the tick
