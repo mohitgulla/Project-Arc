@@ -15,8 +15,10 @@ Layout (shared grammar, :mod:`arc.slack.blocks`; D22/D23):
 
 An actionable card carries **Approve / Reject** buttons (``arc_approve`` /
 ``arc_reject``) whose ``value`` is the proposal hash; the ``arc-approvals``
-Hermes plugin routes the click to ``arc approve decide``. A resolved card is the
-same body without buttons plus one context line with the outcome.
+Hermes plugin routes the click to ``arc approve decide``. A live card (E29.6a,
+D142) uses ``arc_approve_live`` / ``arc_reject_live`` instead, so the plugin runs the
+CLI against the live store. A resolved card is the same body without buttons plus one
+context line with the outcome.
 
 Credit and debit structures (D25 ``cash_debit``) render through the same code:
 "credit"/"debit" wording follows the sign of the net price, and exit targets say
@@ -33,7 +35,14 @@ from arc.gate.token import BandToken, TokenError, parse_any
 from arc.journal.analytics import levels_text
 from arc.models import StructureKind
 from arc.slack import blocks as B
-from arc.slack.blocks import CardView
+from arc.slack.blocks import (
+    ACTION_APPROVE,
+    ACTION_APPROVE_LIVE,
+    ACTION_REJECT,
+    ACTION_REJECT_LIVE,
+    CardView,
+    decision_action_ids,
+)
 from arc.slack.personas import Persona, persona_label
 from arc.structures import parse_occ
 from arc.utils.calendar import ET
@@ -48,7 +57,9 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ACTION_APPROVE",
+    "ACTION_APPROVE_LIVE",
     "ACTION_REJECT",
+    "ACTION_REJECT_LIVE",
     "NET_EV_DEFINITION",
     "CardView",
     "render_card",
@@ -56,9 +67,6 @@ __all__ = [
     "strategy_name",
     "title",
 ]
-
-ACTION_APPROVE = "arc_approve"
-ACTION_REJECT = "arc_reject"
 
 NET_EV_DEFINITION = (
     "Net EV = expected value after deducting execution costs, exchange/regulatory fees, "
@@ -730,14 +738,17 @@ def render_card(
     note: str = "",
     trail: DecisionTrail | None = None,
     kind: str = "open",
+    live: bool = False,
 ) -> CardView:
     """The card as first posted.
 
     ``actionable`` adds the Approve / Reject buttons and the TTL line; an
     informational card (gate failed, no token) gets ``note`` instead. An actionable
     card with a ``note`` (E7.5a: auto-approve held back by the scorecard gate) shows
-    it under the buttons.
+    it under the buttons. ``live`` (E29.6a: the process runs ``ARC_ENV=live``) puts the
+    live action ids on the buttons; nothing else changes.
     """
+    approve_id, reject_id = decision_action_ids(live=live)
     tail = 3 if actionable and note else 2
     blocks = _cap(_body(proposal, decision, proposal_hash, trail, kind), tail)
     if actionable:
@@ -763,14 +774,14 @@ def render_card(
                         "type": "button",
                         "text": {"type": "plain_text", "text": "✅ Approve", "emoji": True},
                         "style": "primary",
-                        "action_id": ACTION_APPROVE,
+                        "action_id": approve_id,
                         "value": proposal_hash,
                     },
                     {
                         "type": "button",
                         "text": {"type": "plain_text", "text": "❌ Reject", "emoji": True},
                         "style": "danger",
-                        "action_id": ACTION_REJECT,
+                        "action_id": reject_id,
                         "value": proposal_hash,
                     },
                 ],

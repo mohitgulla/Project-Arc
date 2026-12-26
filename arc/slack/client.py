@@ -233,6 +233,7 @@ class ArcSlackClient:
             sizing=sizing,
             persona=persona,
             proposal_id=proposal_id,
+            live=self.live,
         )
         label = persona_label(persona)
         fallback = f"{label} Proposal: {ticker}"
