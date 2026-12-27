@@ -4,18 +4,22 @@
 
 Deliberately imports nothing from ``arc``: it reads the raw parquet rows and does the
 arithmetic again (fills, fees, settlement, max loss, delta, benchmarks) with the fee table
-of ``config/costs.yaml`` as published numbers. Held-to-expiry trades only. Prints a table of
+of ``config/costs.yaml`` as published numbers. For an early exit it also walks the closes from
+entry and checks that the exit day is the first one that meets the policy. Prints a table of
 derived prices (no raw quotes) and exits 1 when any figure differs by $0.01 or more.
 """
 
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 import math
+import re
 import sys
 from pathlib import Path
 from statistics import NormalDist, median
+from typing import Any
 
 import pandas as pd
 
@@ -44,13 +48,51 @@ def delta_of(price: float, call: bool, f: float, k: float, t: float, df: float) 
     return black(call, f, k, t, df, (lo + hi) / 2)[1]
 
 
-def reprice(tr: pd.Series, data: Path) -> dict[str, float]:
-    day, exp, end = (pd.Timestamp(tr[c]).date() for c in ("entry_date", "expiration", "exit_date"))
-    u = tr["underlying"]
-    q = pd.read_parquet(
+def chain(data: Path, u: str, day: dt.date) -> pd.DataFrame:
+    return pd.read_parquet(
         data / "options_eod" / "provider=thetadata" / f"underlying={u}" / f"{day}.parquet",
         columns=["symbol", "expiration", "strike", "right", "bid", "ask"],
     )
+
+
+def first_exit(tr: pd.Series, data: Path, policy: dict[str, Any]) -> dt.date | None:
+    """First close after entry that meets *policy*, up to the recorded exit day."""
+    day, exp, end = (pd.Timestamp(tr[c]).date() for c in ("entry_date", "expiration", "exit_date"))
+    target = int(re.search(r"_dte(\d+)", tr["strategy"])[1])
+    legs = [(1 if s[0] == "+" else -1, s[1:]) for s in tr["legs"].split()]
+
+    def value(d: dt.date) -> float | None:
+        q = chain(data, tr["underlying"], d).set_index("symbol")
+        total = 0.0
+        for side, sym in legs:
+            if sym not in q.index:
+                return None
+            bid, ask = q.loc[sym, "bid"], q.loc[sym, "ask"]
+            if not (0 <= bid <= ask and ask > 0):  # also False for a missing (NaN) quote
+                return None
+            total += side * (bid + ask) / 2
+        return total
+
+    entry = value(day)
+    folder = data / "options_eod" / "provider=thetadata" / f"underlying={tr['underlying']}"
+    d = day + dt.timedelta(days=1)
+    while d <= end and d < exp:
+        now = value(d) if (folder / f"{d}.parquet").is_file() else None
+        if now is not None and (
+            round(now - entry - policy["take_profit"] * abs(entry), 6) >= 0
+            or (exp - d).days <= policy["exit_dte"][str(target)]
+        ):
+            return d
+        d += dt.timedelta(days=1)
+    return None
+
+
+def reprice(tr: pd.Series, data: Path) -> dict[str, float]:
+    day, exp, end = (pd.Timestamp(tr[c]).date() for c in ("entry_date", "expiration", "exit_date"))
+    early = tr["exit_reason"] != "expiry"
+    u = tr["underlying"]
+    q = chain(data, u, day)
+    out = chain(data, u, end).set_index("symbol") if early else None
     close = {
         s: pd.read_parquet(data / "underlying_daily" / f"{s}.parquet").set_index("date")["close"]
         for s in {u, "SPY"}
@@ -75,7 +117,7 @@ def reprice(tr: pd.Series, data: Path) -> dict[str, float]:
     gaps.sort(key=lambda g: (abs(g[0]), g[1]))
     fwd = median(k + g / df for g, k in gaps[:5])
 
-    entry_mid = entry_net = exit_value = delta = fees_in = fees_out = 0.0
+    entry_mid = entry_net = exit_mid = exit_net = delta = fees_in = fees_out = 0.0
     payoffs: list[tuple[int, bool, float]] = []
     by_symbol = q.set_index("symbol")
     for token in tr["legs"].split():
@@ -84,27 +126,32 @@ def reprice(tr: pd.Series, data: Path) -> dict[str, float]:
         bid, ask, k, call = row["bid"], row["ask"], row["strike"], row["right"] == "call"
         mid = (bid + ask) / 2
         fill = mid + side * tr["x"] * (ask - bid)
-        value = max(s1 - k, 0.0) if call else max(k - s1, 0.0)
+        value = paid_out = max(s1 - k, 0.0) if call else max(k - s1, 0.0)
+        if out is not None:
+            b, a = out.loc[sym, "bid"], out.loc[sym, "ask"]
+            value = (b + a) / 2
+            paid_out = max(value - side * tr["x"] * (a - b), 0.0)
         entry_mid += side * mid
         entry_net += side * fill
-        exit_value += side * value
+        exit_mid += side * value
+        exit_net += side * paid_out
         delta += side * delta_of(mid, call, fwd, k, t, df)
         fees_in += fee(fill, side < 0)
-        if value > 0:
-            fees_out += fee(value, side > 0)
+        if early or value > 0:
+            fees_out += fee(paid_out, side > 0)
         payoffs.append((side, call, k))
     worst = min(
         sum(sd * (max(p - k, 0.0) if c else max(k - p, 0.0)) for sd, c, k in payoffs)
         for p in [0.0, 1e6, *(k for _, _, k in payoffs)]
     )
     max_loss = (entry_net - worst) * 100 + fees_in
-    mid_pnl = (exit_value - entry_mid) * 100
-    net = (exit_value - entry_net) * 100 - fees_in - fees_out
+    mid_pnl = (exit_mid - entry_mid) * 100
+    net = (exit_net - entry_net) * 100 - fees_in - fees_out
     yrs = (end - day).days / 365
     spy0, spy1 = float(close["SPY"][day]), float(close["SPY"][end])
     return {
         "entry_net": entry_net,
-        "exit_net": exit_value,
+        "exit_net": exit_net,
         "fees": fees_in + fees_out,
         "pnl_mid": mid_pnl,
         "pnl_net": net,
@@ -125,7 +172,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--seed", type=int, default=30)
     args = ap.parse_args(argv)
     trades = pd.read_parquet(args.run_dir / "trades.parquet")
-    trades = trades[trades["exit_reason"] == "expiry"]
+    spec = json.loads((args.run_dir / "summary.json").read_text())["spec"]
+    policies = {p["name"]: p for p in spec["exits"]}
+    late = 0
     ids = pd.Series(sorted(trades["trade_id"].unique()))
     ids = ids.sample(min(args.n, len(ids)), random_state=args.seed).sort_values()
     out = sys.stdout.write
@@ -133,6 +182,12 @@ def main(argv: list[str] | None = None) -> int:
     out(" hand net $ | delta-adj $ | hand delta-adj $ | largest gap $ |\n" + "|---" * 13 + "|\n")
     worst = 0.0
     for tid in ids:
+        one = trades[trades["trade_id"] == tid].iloc[0]
+        policy = policies.get(one["strategy"].rsplit("_", 1)[-1])
+        if policy is not None:
+            early = one["exit_reason"] != "expiry"
+            want = pd.Timestamp(one["exit_date"]).date() if early else None
+            late += first_exit(one, args.data_dir, policy) != want
         for _, tr in trades[trades["trade_id"] == tid].sort_values("x").iterrows():
             hand = reprice(tr, args.data_dir)
             gap = max(abs(hand[k] - float(tr[k])) for k in hand)
@@ -146,8 +201,9 @@ def main(argv: list[str] | None = None) -> int:
                 f"{tr['pnl_net']:+.4f} | {hand['pnl_net']:+.4f} | {tr['pnl_delta_adj']:+.4f} | "
                 f"{hand['pnl_delta_adj']:+.4f} | {gap:.6f} |\n"
             )
-    out(f"\n{len(ids)} trades, largest difference over all 11 figures ${worst:.6f}\n")
-    return 0 if len(ids) and worst < 0.01 else 1
+    out(f"\n{len(ids)} trades, largest difference over all 11 figures ${worst:.6f}, ")
+    out(f"{late} with a different exit day\n")
+    return 0 if len(ids) and worst < 0.01 and not late else 1
 
 
 if __name__ == "__main__":
