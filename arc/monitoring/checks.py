@@ -929,6 +929,48 @@ def source_parts(
     return CheckResult("source_parts", "ok", f"{judged} source parts writing")
 
 
+EARNINGS_CHECK_JOB = "earnings.robinhood"
+EARNINGS_CHECK = "feed:earnings_robinhood"
+
+
+def earnings_robinhood(
+    conn: sqlite3.Connection, routines: RoutinesConfig, now: _dt.datetime
+) -> CheckResult:
+    """E29.11 (D143): ``feed:earnings_robinhood`` while the job's last run failed or its
+    newest ``earnings_dates`` entry has expired. An expired entry leaves the gate on
+    Finnhub alone."""
+    name = "earnings_robinhood"
+    if EARNINGS_CHECK_JOB not in routines.jobs():
+        return CheckResult(name, "ok", "not judged: job disabled")
+    run = conn.execute(
+        """SELECT status, error FROM routine_runs WHERE job = ? AND status IN ('ok', 'failed')
+           ORDER BY started_at DESC LIMIT 1""",
+        (EARNINGS_CHECK_JOB,),
+    ).fetchone()
+    if run is None:
+        return CheckResult(name, "ok", "not judged: never ran")
+    last = conn.execute(
+        "SELECT MAX(expires_at) FROM context_entries WHERE kind = 'earnings_dates'"
+    ).fetchone()[0]
+    expired = last is None or from_db(last) <= now
+    failed = run["status"] == "failed"
+    if not failed and not expired:
+        return CheckResult(name, "ok", "Robinhood earnings dates current")
+    why = f"last run failed: {run['error']}" if failed else "dates expired"
+    f = Finding(
+        key=EARNINGS_CHECK,
+        kind="feed",
+        severity="failed",
+        message=(
+            f"Robinhood earnings dates not refreshed ({why}); "
+            f"{'none are current' if expired else 'the last good dates are still current'}. "
+            "Finnhub's dates are unaffected. Check `arc robinhood status`"
+        ),
+        detail={"job": EARNINGS_CHECK_JOB},
+    )
+    return CheckResult(name, "failed", why, (f,))
+
+
 def oi_coverage(conn: sqlite3.Connection, now: _dt.datetime) -> CheckResult:
     """E2.5c: ``feed:oi:<scope>`` while the last ``screen`` / ``scan`` run had no open
     interest for more than half of its names (:func:`arc.data.oi.record_oi_health`).

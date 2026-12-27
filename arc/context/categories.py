@@ -119,6 +119,7 @@ REFERENCE = "reference"
 REFERENCE_KINDS: frozenset[str] = frozenset(
     {
         "ex_dividend",
+        "earnings_dates",  # E29.11 (D143): Robinhood vs Finnhub report dates
         "macro_calendar",
         "earnings_history",
         "insider_activity",

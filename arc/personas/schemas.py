@@ -8,11 +8,14 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
+import structlog
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from arc.exits.model import ExitSummary
 from arc.models import CatalystType, Stance
 from arc.positions.exit_case import ThesisStatus3
+
+log = structlog.get_logger(__name__)
 
 # ---------------------------------------------------------------------------
 # Deterministic reply hygiene (XP-1 day 1, 2026-10-14)
@@ -64,6 +67,18 @@ def normalise_reply_keys(data: object, fields: set[str]) -> object:
 def clip_text(v: object, limit: int) -> object:
     """Strip and cut an LLM-written string to *limit* chars (non-strings pass)."""
     return v.strip()[:limit] if isinstance(v, str) else v
+
+
+def clip_list(v: object, limit: int, *, field: str) -> object:
+    """Keep the first *limit* items of an LLM-written list (reply order), log the rest.
+
+    Only for descriptive lists: cutting one that picks tickers would change which names
+    qualify. Non-lists pass, so validation still reports them.
+    """
+    if not isinstance(v, list) or len(v) <= limit:
+        return v
+    log.warning("persona.reply_list_clipped", field=field, limit=limit, cut=v[limit:])
+    return v[:limit]
 
 
 class ReplyModel(BaseModel):
@@ -122,6 +137,9 @@ class StoryEvidenceOut(BaseModel):
     quote: str = Field(..., description="Verbatim excerpt (<= 200 chars), copied exactly")
 
 
+_STORY_EVIDENCE_MAX_ITEMS = 3
+
+
 class StoryDigestOut(BaseModel):
     """Stage-1 digest of one story."""
 
@@ -131,7 +149,15 @@ class StoryDigestOut(BaseModel):
         None, description="earnings | macro | sector | news | technical, or null"
     )
     catalyst_date: str | None = Field(None, description="ISO date of the catalyst, or null")
-    evidence: list[StoryEvidenceOut] = Field(default_factory=list, max_length=3)
+    evidence: list[StoryEvidenceOut] = Field(
+        default_factory=list, max_length=_STORY_EVIDENCE_MAX_ITEMS
+    )
+
+    @field_validator("evidence", mode="before")
+    @classmethod
+    def _clip_evidence(cls, v: object) -> object:
+        """Keep the first 3 quotes instead of failing the whole digest batch (E29.6c)."""
+        return clip_list(v, _STORY_EVIDENCE_MAX_ITEMS, field="scalp.story_evidence")
 
 
 class StoryDigestOutput(BaseModel):
@@ -705,6 +731,8 @@ _BRIEF_KIND_TO_CATALYST: dict[str, str] = {
 
 
 SCOUT_PROSE_MAX = 600
+SCOUT_THEMES_MAX = 8
+SCOUT_RISKS_MAX = 6
 
 
 class ScoutOutput(ReplyModel):
@@ -712,14 +740,14 @@ class ScoutOutput(ReplyModel):
 
     regime: str = Field(..., max_length=SCOUT_PROSE_MAX)
     options_sentiment: str = Field(..., max_length=SCOUT_PROSE_MAX)
-    themes: list[str] = Field(default_factory=list, max_length=8)
+    themes: list[str] = Field(default_factory=list, max_length=SCOUT_THEMES_MAX)
     ticker_calls: list[ScoutTickerCall] = Field(default_factory=list, max_length=30)
     discovery: list[str] = Field(
         default_factory=list,
         max_length=20,
         description="Ordered subset of ticker_calls tickers for the discovery tier, best first",
     )
-    risks: list[str] = Field(default_factory=list, max_length=6)
+    risks: list[str] = Field(default_factory=list, max_length=SCOUT_RISKS_MAX)
 
     @field_validator("regime", "options_sentiment", mode="before")
     @classmethod
@@ -739,7 +767,16 @@ class ScoutOutput(ReplyModel):
     @classmethod
     def _theme_lines(cls, v: object) -> object:
         """Each theme is one line of at most 160 chars: whitespace is collapsed and an
-        over-long theme is cut, instead of failing the whole daily Scout run."""
+        over-long theme is cut, instead of failing the whole daily Scout run. Themes
+        past the first 8 are dropped for the same reason (E29.6c)."""
+        v = clip_list(v, SCOUT_THEMES_MAX, field="scout.themes")
         if not isinstance(v, list):
             return v
         return [" ".join(t.split())[:160] if isinstance(t, str) else t for t in v]
+
+    @field_validator("risks", mode="before")
+    @classmethod
+    def _clip_risks(cls, v: object) -> object:
+        """Keep the first 6 risks: the model writes to the cap, and one extra risk failed
+        the whole run (E29.6c)."""
+        return clip_list(v, SCOUT_RISKS_MAX, field="scout.risks")

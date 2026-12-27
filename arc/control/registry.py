@@ -1073,6 +1073,15 @@ _STATIC: tuple[Tunable, ...] = (
         "Gate rule earnings_blackout: no new debit entries spanning the next earnings date.",
         Risk.FALSE,
     ),
+    _s(
+        "earnings_robinhood_gate",
+        Group.RISK,
+        _B,
+        "earnings_blackout also blocks short premium when Robinhood's report date is inside "
+        "the trade. Only ever blocks more; Finnhub's dates still apply. Off = Finnhub alone.",
+        Risk.FALSE,
+        ref="D143",
+    ),
     # D131 (E28.2): short-premium regime gate (SPY close vs its SMA).
     _s(
         "regime_gate_enabled",
