@@ -14,6 +14,7 @@
 #   06:00          earnings calendar; rss / edgar every 15 min until 20:00
 #   08:00 / 08:30  options_slow / market_health catch-ups (only if the evening slot missed; D96)
 #   06:30-20:00    Scalp every 30 min (D91; no overnight run)
+#   09:30-15:50    index.spreads every 10 min, two samples 5 min apart (E30.6)
 #   09:30-16:00    monitor every 10 min; broker.reattach 09:30-16:10 (D72)
 #   09:40-15:50    trading loop every 10 min (D52, D56): research -> exits.mandatory ->
 #                  quant.exit -> risk.exit -> quant.open -> risk.open -> quant.revise ->
@@ -509,6 +510,21 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
     feed: scout                 # slow feed (once a day)
     writes: []                  # parquet under data/ + iv_daily / iv_skips rows; no context kind
     lane: background            # up to history_topup.max_runtime_s (40 min) at the free tier's 20 req/min
+  index.spreads:                # E30.6 (D146): quoted cost of $5-wide index spreads by time of day; no orders
+    label: Index spread log
+    about: "Logs Robinhood and Alpaca quotes for fixed $5-wide SPY, QQQ and IWM spreads every 5 minutes; never orders"
+    every: 10m                  # the tick's floor; each run samples at :00 and :05
+    window: "09:30-15:50"       # last sample 15:55; an early close ends the day sooner
+    days: trading
+    ttl: 4m                     # a late slot is skipped, so its samples keep their time of day
+    reference: true             # research log; never a gate or prompt input. Sources run while halted
+    writes: []                  # data/index_spreads/<day>.jsonl; no context kind
+    lane: background            # each run sleeps about 5 minutes between its two samples
+    tickers: [SPY, QQQ, IWM]
+    dte_targets: [14, 30, 45]
+    samples: 2
+    sample_gap_s: 300
+    data_dir: data/index_spreads
   ml.refresh:                   # E27.4 (D126): nightly ML live panel / M1 / drift / parity / ml_health
     label: ML refresh
     about: "Nightly ML upkeep: live feature panel, M1 next-day read, feature and score drift, live vs history parity, daily ml_health record"

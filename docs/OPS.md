@@ -3968,6 +3968,25 @@ Side-by-side check (read-only; `--db` only stores the instrument map):
           # per OCC: bid/ask, spread, quote age, IV (+ source), delta for each source
 
 
+## E30.6 Index spread log (D146)
+
+Job `index.spreads` (background, quiet, no LLM, runs while halted, paper store only)
+logs quotes for $5-wide SPY, QQQ and IWM spreads at about 14, 30 and 45 DTE: puts short
+at 16 and 30 delta, and a call debit long at 50 delta. It never sends an order.
+
+- **When:** every 10 minutes, 09:30-15:50 ET, two samples 5 minutes apart. The contracts
+  are re-picked each sample from Alpaca's indicative deltas, so delta stays the same
+  through the day. Robinhood is read for the same legs right after.
+- **Where:** `data/index_spreads/<day>.jsonl`, one line per spread per sample (gitignored).
+- **Stale quotes:** a leg older than the shared 900 s limit (`arc/data/quality.py`) drops
+  that source's prices; the row stays with status `stale` so it is counted.
+- **Outage:** a run with no usable Robinhood quote is skipped, with one notice per day.
+- **Report:** needs 10 full sessions (each ticker quoted in 90% of the 5-minute slots).
+
+      .venv/bin/arc data spread-report                # tables on stdout
+      .venv/bin/arc data spread-report --out docs/RESEARCH/index-spread-cost.md
+
+
 ## E29.11 Earnings-date cross-check: Robinhood next to Finnhub (D143)
 
 Job `earnings.robinhood` (06:20 ET, trading days; a missed slot runs until 09:20) asks

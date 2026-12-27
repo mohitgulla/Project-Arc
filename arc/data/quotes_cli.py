@@ -36,6 +36,11 @@ def add_data_parser(sub: argparse._SubParsersAction) -> None:  # type: ignore[ty
     q.add_argument("--strikes", type=int, default=2, help="strikes either side of spot")
     q.add_argument("--db", type=Path, help="store for the Robinhood instrument map")
     q.add_argument("--json", action="store_true")
+    r = dsub.add_parser("spread-report", help="E30.6: index spread cost tables from the log")
+    r.add_argument("--dir", type=Path, default=Path("data/index_spreads"))
+    r.add_argument("--since", type=dt.date.fromisoformat, help="first session, YYYY-MM-DD")
+    r.add_argument("--min-sessions", type=int, default=10)
+    r.add_argument("--out", type=Path, help="write the markdown here (default: stdout)")
 
 
 def _pick(chain: Sequence[OptionContract], spot: float, n: int) -> list[OptionContract]:
@@ -188,6 +193,28 @@ def _providers(
     return out
 
 
+def _spread_report(args: argparse.Namespace) -> int:
+    from arc.backtest.costs import load_cost_model
+    from arc.data.spread_log import SpreadLogSettings, read_records
+    from arc.data.spread_report import render_report
+
+    records = read_records(args.dir, args.since)
+    if not records:
+        sys.stderr.write(f"arc data spread-report: no records under {args.dir}\n")
+        return 1
+    text = render_report(
+        records,
+        tickers=SpreadLogSettings(data_dir=args.dir).tickers,
+        slippage_frac=load_cost_model().slippage_frac,
+        min_sessions=args.min_sessions,
+    )
+    if args.out is None:
+        sys.stdout.write(text)
+    else:
+        args.out.write_text(text, encoding="utf-8")
+    return 0
+
+
 def run_data(
     args: argparse.Namespace,
     *,
@@ -197,6 +224,8 @@ def run_data(
     from arc.utils.calendar import now_et
 
     clock = now or now_et
+    if args.data_command == "spread-report":
+        return _spread_report(args)
     if args.data_command != "quotes":  # pragma: no cover - argparse requires one
         return 2
     if providers is None:  # pragma: no cover - live

@@ -438,6 +438,15 @@ class RobinhoodMarketData:
                 return c
         return exact[0] if exact else None
 
+    def expirations(self, underlying: str) -> list[dt.date]:
+        """Listed expiries of *underlying*'s standard chain, ascending (one call)."""
+        chain = self._chain(underlying.upper()) or {}
+        return sorted(
+            dt.date.fromisoformat(e[:10])
+            for e in chain.get("expiration_dates") or []
+            if isinstance(e, str)
+        )
+
     def _list_instruments(self, args: dict[str, Any]) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
         cursor: str | None = None
