@@ -13,6 +13,7 @@ jobs:
     - edgar
     - ticker_news
     - earnings
+    - earnings.robinhood  # E29.11: one Robinhood call a day, made by paper
     - vol_term
     - options_daily
     - market_health
@@ -67,6 +68,7 @@ kinds:
     - analyst_recs
     - chain_snapshot
     - channel_brief
+    - earnings_dates
     - earnings_history
     - ex_dividend
     - exchange_volume

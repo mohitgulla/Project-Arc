@@ -140,6 +140,7 @@ context_ttl:
   market_movers: {ttl: 1h, supersede: latest}               # E14.3 (D60): subject = market; Scalp context only
   macro_calendar: {ttl: 7d, supersede: latest}             # long-lived: FOMC/BLS/BEA dates move rarely
   ex_dividend:   {ttl: 7d, supersede: latest}              # subject = ticker
+  earnings_dates: {ttl: 2 sessions, supersede: latest}     # E29.11 (D143): Robinhood vs Finnhub report dates; subject = market. A gate input only while earnings_robinhood_gate is on
   # E4.8 (D46): Finnhub per-ticker context; subject = ticker. Context only, never a gate input.
   earnings_history: {ttl: 8d, supersede: latest}
   insider_activity: {ttl: 2d, supersede: latest}
@@ -585,6 +586,16 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
     horizon_days: 45
     reference: true             # D56: reference data (Risk: short-call early assignment)
     writes: [ex_dividend]
+  earnings.robinhood:           # E29.11 (D143): Robinhood's earnings calendar next to Finnhub's
+    label: Earnings cross-check
+    about: "Robinhood's report dates for the next 30 days compared with Finnhub's; alerts when they disagree"
+    schedule: ["06:20"]         # after the 06:00 Finnhub calendar and the final active list
+    days: trading
+    ttl: 3h                     # a missed slot runs until 09:20, before the 09:40 trading loop
+    horizon_days: 30            # the server returns at most 31 days
+    reference: true             # reference data (the gate reads it only with earnings_robinhood_gate on)
+    feed: scout                 # once a day
+    writes: [earnings_dates]
   # E4.8 (D46): Finnhub per-ticker context (typed kinds). One shared finnhub_calls_per_minute
   # budget; scope open underlyings -> candidates -> core -> momentum -> discovery, ETFs
   # skipped, capped at finnhub_max_tickers. Options: tickers, max_tickers.
@@ -884,7 +895,7 @@ steps:                          # per-step settings for chain-only steps (E5.2, 
   # One Quant revision round after Risk's verdicts; skipped when no structure is
   # `revise`, on a no-change loop, or with < 90 s of loop.max_runtime left.
   quant.revise:  {reads: [shortlist, regime, structures, risk_review], writes: [structures, note], notify: card, on_no_change: skip, min_remaining_s: 90}
-  quant.propose: {reads: [candidate, regime, shortlist, structures, risk_review, exit_case, risk_exit_review, position_review, ml_scores], writes: [proposal], llm: false, notify: summary}  # posts the proposal cards; fingerprint dedupe (E5.9); close branch (E13.18)
+  quant.propose: {reads: [candidate, regime, shortlist, structures, risk_review, exit_case, risk_exit_review, position_review, ml_scores, earnings_dates], writes: [proposal], llm: false, notify: summary}  # posts the proposal cards; fingerprint dedupe (E5.9); close branch (E13.18)
   # E13.17 (D56) exit path: Quant judges one exit case per position Research flagged
   # `review`, with a discretionary signal, or paired with a capacity rejection.
   quant.exit:    {reads: [position_review, exit_watchlist, portfolio_context, regime, ex_dividend, story, scout_read], writes: [exit_case, note], notify: card, on_no_change: skip, min_remaining_s: 60}
