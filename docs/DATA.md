@@ -207,6 +207,10 @@ it out of git.
   the live evaluator (E30.5). Credit structures only; the inputs are `structure_pnl_pct_credit`
   and `dte`. The report then compares each exit with holding the same trades, and adds the
   worst month. `scripts/index_exit_detail.py <run-dir>` prints the SPY detail.
+- Set `min_trades` in a spec to stop a cell with fewer trades from passing.
+- `arc/backtest/index_account.py` turns a run's trades into one $5,000 account and compares it with
+  $5,000 held in SPY (dividends reinvested, T-bill interest on cash). `scripts/index_two_way.py`
+  uses it for the both-directions study (E30.9, `docs/RESEARCH/index-two-way.md`).
 - Set `prior_cells` in a spec to the cells already viewed in earlier studies, so the
   correction covers them. The harness does not add them up for you.
 - Data from 2024-01-01 on is refused without `--holdout`, and the ledger allows one holdout
