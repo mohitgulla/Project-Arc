@@ -16,6 +16,8 @@ holdout discipline. It simulates and measures; it gives no verdict.
 * **Early exits**: each :class:`ExitPolicy` in the spec is its own cell; the default holds
   to expiry. A policy sees each later session's closing mids and fills at that same close. A
   session where any leg lacks a two-sided quote is not marked (counted, never filled in).
+* **Exit rules** (optional, E30.5): same as a policy, but the live evaluator
+  (:func:`arc.rules.evaluate.decide`) decides at each close. Credit structures only.
 * **Entry rules** (optional, :mod:`arc.backtest.index_entry`): each rule adds one filtered
   copy of every cell, next to the unfiltered one.
 
@@ -66,6 +68,9 @@ from arc.backtest.study import StudyRefusedError
 from arc.backtest.underlying import UnderlyingStore
 from arc.data.history.store import ParquetHistoryStore
 from arc.experiments.models import document_hash
+from arc.rules.adapters import BacktestRules
+from arc.rules.evaluate import Outcome
+from arc.rules.inputs import RawInputs, StructureState, close_point
 from arc.rules.models import RuleBook  # noqa: TC001 - pydantic resolves it at runtime
 from arc.utils.calendar import sessions_between
 from arc.utils.yamlload import safe_load
@@ -159,8 +164,12 @@ class ExitPolicy(BaseModel):
         return None
 
 
+#: What an exit rule may read here: nothing else is simulated after the entry.
+EXIT_RULE_INPUTS = frozenset({"structure_pnl_pct_credit", "dte"})
+
+
 class Cell(BaseModel):
-    """One simulated combination on one underlying."""
+    """One simulated combination on one underlying. ``exit_rule`` replaces ``exit``."""
 
     model_config = _FORBID
 
@@ -169,12 +178,14 @@ class Cell(BaseModel):
     width: float
     dte: int
     exit: ExitPolicy = ExitPolicy()
+    exit_rule: str | None = None
 
     @property
     def strategy(self) -> str:
         s = self.structure
         side = "" if s.anchor == "short" else "L"
-        tail = "" if self.exit.name == "hold" else f"_{self.exit.name}"
+        name = self.exit_rule or self.exit.name
+        tail = "" if name == "hold" else f"_{name}"
         return f"{s.kind}_{side}d{s.delta * 100:g}_w{self.width:g}_dte{self.dte}{tail}"
 
 
@@ -192,6 +203,9 @@ class IndexSpec(BaseModel):
     exits: list[ExitPolicy] = Field(default_factory=lambda: [ExitPolicy()], min_length=1)
     entry_rules: RuleBook | None = Field(
         None, description="Each rule is tested as a filter on every cell (E30.4)"
+    )
+    exit_rules: RuleBook | None = Field(
+        None, description="Each rule is one more exit, next to ``exits`` (E30.5)"
     )
     dte_tol: int = Field(7, ge=0)
     delta_tol: float = Field(0.05, gt=0.0)
@@ -263,14 +277,36 @@ class IndexSpec(BaseModel):
                 raise ValueError(msg)
         return self
 
+    @model_validator(mode="after")
+    def _exit_rules(self) -> IndexSpec:
+        if self.exit_rules is None:
+            return self
+        rules = self.exit_rules.rules
+        if not rules or any(r.side != "exit" for r in rules.values()):
+            msg = "exit_rules needs exit rules only, and at least one"
+            raise ValueError(msg)
+        unknown = {i for r in rules.values() for i in r.inputs} - EXIT_RULE_INPUTS
+        if unknown:
+            msg = f"exit_rules can read {sorted(EXIT_RULE_INPUTS)} only, got {sorted(unknown)}"
+            raise ValueError(msg)
+        if any("_" in n for n in rules) or rules.keys() & {"hold", *(p.name for p in self.exits)}:
+            msg = "exit rules need names without '_' that no exit policy uses"
+            raise ValueError(msg)
+        if any(s.kind not in CREDIT_KINDS for s in self.structures):
+            msg = "exit_rules measure P&L against the credit: credit structures only"
+            raise ValueError(msg)
+        return self
+
     def cells(self) -> list[Cell]:
+        exits: list[dict[str, Any]] = [{"exit": p} for p in self.exits]
+        exits += [{"exit_rule": n} for n in (self.exit_rules.rules if self.exit_rules else ())]
         return [
-            Cell(underlying=u, structure=s, width=w, dte=d, exit=p)
+            Cell(underlying=u, structure=s, width=w, dte=d, **e)
             for u in self.underlyings
             for s in self.structures
             for w in self.widths
             for d in self.dte_targets
-            for p in self.exits
+            for e in exits
         ]
 
 
@@ -280,8 +316,9 @@ def read_index_spec(path: Path | str) -> IndexSpec:
 
 def spec_hash(spec: IndexSpec) -> str:
     doc = spec.model_dump(mode="json", by_alias=True)
-    if spec.entry_rules is None:  # keeps the hash of specs from before E30.4
-        del doc["entry_rules"]
+    for key in ("entry_rules", "exit_rules"):  # keeps the hash of specs from before them
+        if doc[key] is None:
+            del doc[key]
     return document_hash(doc)
 
 
@@ -553,6 +590,27 @@ def _entry_fees(legs: Sequence[TradeLeg], cost: CostModel) -> float:
     return sum(cost.trade_fees(1, lg.side, lg.fill) for lg in legs)
 
 
+def _exit_reason(
+    cell: Cell,
+    rules: BacktestRules | None,
+    *,
+    entry: dt.date,
+    day: dt.date,
+    expiry: dt.date,
+    entry_net: float,
+    pnl: float,
+) -> str | None:
+    """Why *cell* closes at *day*'s close; *entry_net* and *pnl* are per share at mid."""
+    if cell.exit_rule is None:
+        dte = (expiry - day).days
+        return cell.exit.reason(target=cell.dte, dte=dte, entry_net=entry_net, pnl=pnl)
+    assert rules is not None  # noqa: S101 - only spec.exit_rules makes such a cell
+    state = StructureState(expiration=expiry, entry_credit=-entry_net, pnl=close_point(pnl, day))
+    subject = f"{cell.underlying}|{entry}|{cell.strategy}"
+    d = rules.decide(cell.exit_rule, RawInputs(structure=state), day, subject=subject)
+    return " and ".join(d.decided_by) if d.outcome is Outcome.FIRE else None
+
+
 def _find_close(
     data: IndexData,
     cell: Cell,
@@ -561,6 +619,7 @@ def _find_close(
     expiry: dt.date,
     settle_day: dt.date,
     settle_spot: float,
+    rules: BacktestRules | None,
 ) -> _Closed:
     t = cell.underlying
     net = sum(lg.side * lg.mid for lg in legs)
@@ -573,7 +632,9 @@ def _find_close(
             marks.append(math.nan)
             continue
         pnl = sum(lg.side * quotes[lg.symbol][0] for lg in legs) - net
-        reason = cell.exit.reason(target=cell.dte, dte=(expiry - day).days, entry_net=net, pnl=pnl)
+        reason = _exit_reason(
+            cell, rules, entry=entry, day=day, expiry=expiry, entry_net=net, pnl=pnl
+        )
         if reason is not None:
             return _Closed(
                 day=day,
@@ -662,6 +723,7 @@ def _simulate_entry(
     cell: Cell,
     spec: IndexSpec,
     cost: CostModel,
+    rules: BacktestRules | None,
 ) -> list[dict[str, Any]] | str:
     """Trade rows (one per fill level) for one cell on one entry day, or the skip reason."""
     t, day = cell.underlying, ed.day
@@ -701,7 +763,7 @@ def _simulate_entry(
         return "no_settlement_close"
     spot = ed.spot
     assert spot is not None  # noqa: S101 - simulate() skips spot-less days
-    end = _find_close(data, cell, worst, day, exp, settle_day, settle_spot)
+    end = _find_close(data, cell, worst, day, exp, settle_day, settle_spot, rules)
 
     delta = sum(lg.side * lg.delta for lg in worst)
     shares = delta * MULT
@@ -759,6 +821,7 @@ def simulate(
     rows: list[dict[str, Any]] = []
     skips: Counter[tuple[str, str, str]] = Counter()
     cells = spec.cells()
+    rules = BacktestRules(spec.exit_rules) if spec.exit_rules else None
     for ticker in spec.underlyings:
         mine = [c for c in cells if c.underlying == ticker]
         for day in entries:
@@ -770,7 +833,7 @@ def simulate(
                 elif ed.spot is None:
                     got = "no_spot"
                 else:
-                    got = _simulate_entry(data, ed, c, spec, cost)
+                    got = _simulate_entry(data, ed, c, spec, cost, rules)
                 if isinstance(got, str):
                     skips[ticker, c.strategy, got] += 1
                 else:
