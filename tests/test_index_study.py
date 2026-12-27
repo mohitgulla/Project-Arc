@@ -15,15 +15,17 @@ from pydantic import ValidationError
 from arc.backtest.costs import CostModel, load_cost_model
 from arc.backtest.index_report import (
     check_resamples,
+    live_drawdown,
     month_bootstrap,
     n_cells,
+    pass_rule,
     read_index_ledger,
     run_index_study,
     summarize_cells,
 )
 from arc.backtest.index_study import (
     HOLDOUT_START,
-    ExitMark,
+    ExitPolicy,
     IndexData,
     IndexSpec,
     IndexStructure,
@@ -293,31 +295,53 @@ def test_day_without_option_data_is_counted(tmp_path: Path) -> None:
     assert skips[["reason", "n"]].to_numpy().tolist() == [["no_option_data", 1]]
 
 
-def test_exit_rule_closes_at_quotes_and_never_marks_a_missing_leg(tmp_path: Path) -> None:
+def test_exit_dte_closes_at_quotes_and_never_marks_a_missing_leg(tmp_path: Path) -> None:
     root = _write(tmp_path, marked=4)
     held, _ = simulate(IndexData(root), _spec(), [DAY], cost=COST)
     leg = held.iloc[0]["legs"].split()[1][1:]
-    tuesday, wednesday = DAY + dt.timedelta(days=1), DAY + dt.timedelta(days=2)
-    _edit_quotes(root, tuesday, leg, bid=None, ask=None)
-    seen: list[ExitMark] = []
-
-    def rule(m: ExitMark) -> str | None:
-        seen.append(m)
-        return "first_mark"
-
+    # Wednesday is 9 days from expiry, so the 9-DTE exit is due then, but it has no quote.
+    wednesday, thursday = DAY + dt.timedelta(days=2), DAY + dt.timedelta(days=3)
+    _edit_quotes(root, wednesday, leg, bid=None, ask=None)
     data = IndexData(root)
-    trades, _ = simulate(data, _spec(), [DAY], cost=COST, exit_rule=rule)
-    assert [m.day for m in seen] == [wednesday]
-    raw = data.raw_day("SPY", wednesday).set_index("symbol")
+    spec = _spec(dte_tol=3, exits=[{"name": "early", "exit_dte": {14: 9}}])
+    trades, _ = simulate(data, spec, [DAY], cost=COST)
+    assert set(trades["strategy"]) == {"bull_put_d30_w5_dte14_early"}
+    raw = data.raw_day("SPY", thursday).set_index("symbol")
     for _, tr in trades.iterrows():
-        assert (tr["exit_reason"], tr["exit_date"]) == ("first_mark", wednesday)
+        assert (tr["exit_reason"], tr["exit_date"]) == ("exit_dte", thursday)
         assert tr["unmarked_sessions"] == 1
+        assert len(tr["marks"]) == 2  # Tuesday and Wednesday; the exit day is not a mark
         long, short = (raw.loc[s[1:]] for s in tr["legs"].split())
         mid = (long["bid"] + long["ask"] - short["bid"] - short["ask"]) / 2
         spread = long["ask"] - long["bid"] + short["ask"] - short["bid"]
         assert tr["exit_net_mid"] == pytest.approx(mid)
         assert tr["exit_net"] == pytest.approx(mid - tr["x"] * spread)
         assert tr["fees"] == pytest.approx(0.40)
+
+
+def test_take_profit_closes_on_the_first_close_that_reaches_it(tmp_path: Path) -> None:
+    data = IndexData(_write(tmp_path, marked=4))
+    held, _ = simulate(data, _spec(), [DAY], cost=COST)
+    marks, credit = held.iloc[0]["marks"], -100 * held.iloc[0]["entry_net_mid"]
+    frac = marks[2] / credit  # exactly Thursday's profit: reaching it counts
+    assert max(marks[:2]) < marks[2]
+    spec = _spec(exits=[{"name": "hold"}, {"name": "tp", "take_profit": frac}])
+    trades, _ = simulate(data, spec, [DAY], cost=COST)
+    assert len(trades) == 4  # two policies x two fills, each its own cell
+    tp = trades[trades["strategy"].str.endswith("_tp")]
+    assert set(tp["exit_reason"]) == {"take_profit"}
+    assert set(tp["exit_date"]) == {DAY + dt.timedelta(days=3)}
+    assert tp["pnl_mid"].tolist() == pytest.approx([marks[2]] * 2)
+
+
+@pytest.mark.parametrize(("entry_net", "due"), [(-1.0, 0.5), (2.5, 1.25)])
+def test_take_profit_is_a_share_of_the_credit_or_debit(entry_net: float, due: float) -> None:
+    p = ExitPolicy(name="m", take_profit=0.5, exit_dte={45: 21})
+    kw = {"target": 45, "entry_net": entry_net}
+    assert p.reason(dte=30, pnl=due, **kw) == "take_profit"
+    assert p.reason(dte=30, pnl=due - 0.005, **kw) is None
+    assert p.reason(dte=21, pnl=-1.0, **kw) == "exit_dte"
+    assert ExitPolicy().reason(dte=1, pnl=9.0, **kw) is None
 
 
 def test_trade_over_the_loss_cap_is_skipped_at_every_fill(tmp_path: Path) -> None:
@@ -401,6 +425,68 @@ def test_cell_count_correction_and_resample_floor() -> None:
         check_resamples(_spec(prior_cells=500))
 
 
+def _position(entry: int, exit_: int, marks: list[float], pnl: float) -> dict[str, object]:
+    """One trade between numbered sessions, entered 5 dollars worse than mid."""
+    days = sessions_between(DAY, DAY + dt.timedelta(days=60))
+    return {
+        "entry_date": days[entry],
+        "exit_date": days[exit_],
+        "entry_net": -0.95,
+        "entry_net_mid": -1.0,
+        "marks": marks,
+        "pnl_net": pnl,
+    }
+
+
+def test_live_drawdown_marks_open_trades_and_limits_positions() -> None:
+    nan = float("nan")
+    # Equity: -5, +95, (unmarked) +95, -305, then closed at -100. Peak 95 to -305 = 400.
+    one = _position(0, 4, [100.0, nan, -300.0], -100.0)
+    assert live_drawdown(pd.DataFrame([one])) == (pytest.approx(400.0), 1)
+    # A loss from the first day counts against the starting account, not against that day.
+    assert live_drawdown(pd.DataFrame([_position(0, 1, [], -50.0)])) == (pytest.approx(50.0), 1)
+    # Five trades at once: the fifth is not taken. One that enters as another closes is.
+    same = [_position(0, 2, [0.0], -100.0) for _ in range(5)]
+    later = _position(2, 3, [], -100.0)
+    assert live_drawdown(pd.DataFrame([*same, later])) == (pytest.approx(500.0), 5)
+
+
+@pytest.mark.parametrize(
+    ("change", "passes"),
+    [
+        ({}, True),
+        ({"delta_adj_lo_corr": 0.0}, False),
+        ({"stress": -0.1}, False),
+        ({"years": [1.0, 1.0, -1.0, -1.0]}, False),
+        ({"max_dd_usd": 1001.0}, False),
+    ],
+)
+def test_pass_rule_needs_every_condition(change: dict[str, object], passes: bool) -> None:
+    v: dict[str, object] = {
+        "delta_adj_lo_corr": 0.1,
+        "stress": 0.5,
+        "years": [1.0, 1.0, 1.0, -1.0],
+        "max_dd_usd": 1000.0,
+        **change,
+    }
+    row = {
+        "strategy": "s",
+        "delta_adj_lo_corr": v["delta_adj_lo_corr"],
+        "delta_adj_by_year": dict(zip(range(2020, 2024), v["years"], strict=True)),
+        "max_dd_usd": v["max_dd_usd"],
+    }
+    cells = pd.DataFrame(
+        [
+            {**row, "underlying": u, "x": x, "delta_adj": d}
+            for u in ("SPY", "ALL")
+            for x, d in ((0.5, v["stress"]), (0.25, 1.0))
+        ]
+    )
+    got = pass_rule(cells)
+    assert got["underlying"].tolist() == ["SPY"]  # the pooled row is not judged
+    assert got["passes"].tolist() == [passes]
+
+
 def test_corrected_interval_contains_the_plain_one() -> None:
     rng = np.random.default_rng(0)
     n = 48
@@ -413,13 +499,24 @@ def test_corrected_interval_contains_the_plain_one() -> None:
             "entry_date": [dt.date(2020 + i // 12, i % 12 + 1, 6) for i in range(n)],
             "max_loss": 200.0,
             **{c: pnl for c in ("pnl_mid", "pnl_net", "pnl_delta_adj", "pnl_carry_adj")},
-            "cost": 0.0,
+            "cost": 3.0,
             "bench_spy": 1.0,
             "bench_tbill": 1.0,
+            "entry_net": -0.97,
+            "entry_net_mid": -1.0,
         }
     )
+    trades["entry_date"] = [
+        sessions_between(d, d + dt.timedelta(days=5))[0] for d in trades["entry_date"]
+    ]
+    trades["exit_date"] = trades["entry_date"]
+    trades["marks"] = [[] for _ in range(n)]
     row = summarize_cells(trades, _spec(prior_cells=9, resamples=5000)).iloc[0]
     assert row["net"] == pytest.approx(pnl.mean() / 2)
+    assert row["avg_win"] == pytest.approx(pnl[pnl > 0].mean() / 2)
+    assert row["avg_loss"] == pytest.approx(pnl[pnl <= 0].mean() / 2)
+    assert row["cost_share"] == pytest.approx(3.0)
+    assert list(row["net_by_year"]) == [2020, 2021, 2022, 2023]
     assert row["delta_adj_lo_corr"] < row["delta_adj_lo"] < row["delta_adj"]
     assert row["delta_adj"] < row["delta_adj_hi"] < row["delta_adj_hi_corr"]
 
@@ -463,6 +560,11 @@ def test_missing_rate_or_dividend_inputs_fail_loudly(tmp_path: Path) -> None:
         {"widths": [5, 5]},
         {"fills": [1.5]},
         {"dte_targets": [0]},
+        {"exits": [{"name": "early"}]},
+        {"exits": [{"name": "hold", "take_profit": 0.5}]},
+        {"exits": [{"name": "a", "take_profit": 0.5}, {"name": "a", "take_profit": 0.6}]},
+        {"exits": [{"name": "a", "exit_dte": {30: 21}}]},
+        {"exits": [{"name": "a", "exit_dte": {14: 7}}]},
     ],
 )
 def test_spec_rejects(bad: dict[str, object]) -> None:
@@ -498,9 +600,11 @@ def test_cli_runs_and_reports_a_refusal(tmp_path: Path, capsys: pytest.CaptureFi
 def test_reprice_script_agrees_and_catches_a_wrong_figure(tmp_path: Path) -> None:
     from scripts.index_study_reprice import main
 
-    root = _write(tmp_path / "d", final=96.5)
+    root = _write(tmp_path / "d", final=96.5, marked=4)
     spec = _spec(
         structures=[{"kind": "bull_put", "delta": 0.30}, {"kind": "iron_condor", "delta": 0.25}],
+        exits=[{"name": "hold"}, {"name": "m", "take_profit": 0.9, "exit_dte": {14: 9}}],
+        dte_tol=3,
         dev_start=DAY,
         dev_end=DAY,
     )
@@ -508,6 +612,7 @@ def test_reprice_script_agrees_and_catches_a_wrong_figure(tmp_path: Path) -> Non
     argv = [str(run), "--data-dir", str(root)]
     assert main(argv) == 0
     trades = pd.read_parquet(run / "trades.parquet")
+    assert set(trades["exit_reason"]) == {"expiry", "exit_dte"}
     trades["pnl_delta_adj"] += 0.02
     trades.to_parquet(run / "trades.parquet", index=False)
     assert main(argv) == 1

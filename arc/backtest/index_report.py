@@ -10,6 +10,9 @@ months and takes the mean over the trades drawn. **Correction**: Bonferroni. The
 interval has level ``1 - (1 - ci) / m`` with m = cells in this run + ``prior_cells``. It is
 conservative here, because the cells are strongly correlated, and unlike a joint max-t it
 still works when E30.4 / E30.5 add cells later.
+
+**Pass rule** (D146, :func:`pass_rule`), fixed before E30.3 ran. It uses
+:func:`live_drawdown`: one cell traded alone at live sizing, marked at every close.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel, ConfigDict
 
+from arc.backtest.engine import MULT
 from arc.backtest.index_study import (
     HOLDOUT_START,
     IndexData,
@@ -33,20 +37,22 @@ from arc.backtest.index_study import (
     weekly_entries,
 )
 from arc.backtest.study import StudyRefusedError
+from arc.utils.calendar import sessions_between
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
     from arc.backtest.costs import CostModel
-    from arc.backtest.index_study import ExitRule
 
 __all__ = [
     "IndexLedgerEntry",
     "check_resamples",
+    "live_drawdown",
     "read_index_ledger",
     "month_bootstrap",
     "n_cells",
+    "pass_rule",
     "render_index_report",
     "run_index_study",
     "summarize_cells",
@@ -55,6 +61,11 @@ __all__ = [
 POOLED = "ALL"
 #: Resampled means that must fall in each corrected tail for the quantile to mean anything.
 MIN_TAIL_DRAWS = 10
+#: Live sizing of the pass rule (D146): one contract per trade, first come first served.
+ACCOUNT_USD = 5000.0
+MAX_OPEN = 4
+MAX_DRAWDOWN_PCT = 20.0
+MIN_POSITIVE_YEARS = 3
 
 
 class IndexLedgerEntry(BaseModel):
@@ -125,6 +136,59 @@ def _ci(draws: np.ndarray, level: float) -> tuple[float, float]:
     return float(np.quantile(draws, a)), float(np.quantile(draws, 1.0 - a))
 
 
+def live_drawdown(trades: pd.DataFrame) -> tuple[float, int]:
+    """``(largest peak-to-trough loss in dollars, trades taken)`` for one cell and fill level.
+
+    A trade is skipped while ``MAX_OPEN`` are open; one closing that day frees its slot. Open
+    trades count at mid less the entry slippage, and an unmarked close keeps the last mark.
+    """
+    taken: list[Any] = []
+    for tr in trades.sort_values("entry_date").itertuples():
+        if sum(o.exit_date > tr.entry_date for o in taken) < MAX_OPEN:
+            taken.append(tr)
+    days = sessions_between(taken[0].entry_date, max(t.exit_date for t in taken))
+    at = {d: i for i, d in enumerate(days)}
+    pnl = np.zeros(len(days))
+    for tr in taken:
+        start, end = at[tr.entry_date], at[tr.exit_date]
+        slip = (tr.entry_net - tr.entry_net_mid) * MULT
+        pnl[start:end] += pd.Series([0.0, *tr.marks]).ffill().to_numpy() - slip
+        pnl[end:] += tr.pnl_net
+    peak = np.maximum(np.maximum.accumulate(pnl), 0.0)
+    return float((peak - pnl).max()), len(taken)
+
+
+def pass_rule(cells: pd.DataFrame) -> pd.DataFrame:
+    """The dev conditions of D146 per cell; the largest fill level is the stress fill.
+
+    Drawdown is a share of the starting account, never looser than of the running peak.
+    Pooled rows have no single account, so they are not judged.
+    """
+    rows = []
+    for (und, strat), g in cells[cells["underlying"] != POOLED].groupby(["underlying", "strategy"]):
+        by_fill = g.sort_values("x")
+        base, stress = by_fill.iloc[0], by_fill.iloc[-1]
+        ci = bool(base["delta_adj_lo_corr"] > 0)
+        worst_fill = bool(stress["delta_adj"] > 0)
+        years = sum(v > 0 for v in base["delta_adj_by_year"].values())
+        dd = 100.0 * float(base["max_dd_usd"]) / ACCOUNT_USD
+        rows.append(
+            {
+                "underlying": und,
+                "strategy": strat,
+                "ci_above_0": ci,
+                "positive_at_stress_fill": worst_fill,
+                "positive_years": years,
+                "drawdown_pct": dd,
+                "passes": ci
+                and worst_fill
+                and years >= MIN_POSITIVE_YEARS
+                and dd <= MAX_DRAWDOWN_PCT,
+            }
+        )
+    return pd.DataFrame(rows)
+
+
 def summarize_cells(trades: pd.DataFrame, spec: IndexSpec) -> pd.DataFrame:
     """One row per cell and fill level; returns in % of max loss."""
     if trades.empty:
@@ -140,12 +204,16 @@ def summarize_cells(trades: pd.DataFrame, spec: IndexSpec) -> pd.DataFrame:
         frames.append(t.assign(underlying=POOLED))
     rows = []
     for (und, strat, x), g in pd.concat(frames).groupby(["underlying", "strategy", "x"]):
+        won = g["pnl_net"] > 0
         row: dict[str, Any] = {
             "underlying": und,
             "strategy": strat,
             "x": x,
             "n": len(g),
-            "win_pct": 100.0 * float((g["pnl_net"] > 0).mean()),
+            "win_pct": 100.0 * float(won.mean()),
+            "avg_win": float(g.loc[won, "r_pnl_net"].mean()),
+            "avg_loss": float(g.loc[~won, "r_pnl_net"].mean()),
+            "cost_share": 100.0 * g["cost"].sum() / (MULT * g["entry_net_mid"].abs().sum()),
             "median_max_loss": float(g["max_loss"].median()),
             "mean_net_usd": float(g["pnl_net"].mean()),
             "mid": float(g["r_pnl_mid"].mean()),
@@ -168,8 +236,12 @@ def summarize_cells(trades: pd.DataFrame, spec: IndexSpec) -> pd.DataFrame:
             row[name] = float(g[col].mean())
             row[f"{name}_lo"], row[f"{name}_hi"] = _ci(draws, spec.ci)
             row[f"{name}_lo_corr"], row[f"{name}_hi_corr"] = _ci(draws, level)
-        by_year = g.groupby(pd.to_datetime(g["entry_date"]).dt.year)["r_pnl_delta_adj"].mean()
-        row["delta_adj_by_year"] = {int(y): float(v) for y, v in by_year.items()}
+        year = pd.to_datetime(g["entry_date"]).dt.year
+        for name in ("net", "delta_adj"):
+            by_year = g.groupby(year)[f"r_pnl_{name}"].mean()
+            row[f"{name}_by_year"] = {int(y): float(v) for y, v in by_year.items()}
+        # The pooled row would need three books in one account: not simulated.
+        row["max_dd_usd"], row["live_trades"] = (math.nan, 0) if und == POOLED else live_drawdown(g)
         rows.append(row)
     return pd.DataFrame(rows)
 
@@ -199,7 +271,6 @@ def render_index_report(meta: dict[str, Any], cells: pd.DataFrame, skips: pd.Dat
         f"{meta['corrected_ci']:.3%} interval.",
         f"- CI: bootstrap over blocks of {meta['block_months']} entry month(s), "
         f"{meta['resamples']} resamples, seed {meta['seed']}.",
-        "- This report states measurements, not a verdict.",
         "",
         "## Cells (mean per trade, % of max loss)",
         "",
@@ -245,6 +316,31 @@ def render_index_report(meta: dict[str, Any], cells: pd.DataFrame, skips: pd.Dat
         "T-bill",
     ]
     lines += _table(head, rows) if rows else ["No trades."]
+    if rows:
+        lines += [
+            "",
+            "## Pass rule (D146, dev part)",
+            "",
+            f"Delta-adjusted: corrected CI above 0, positive at the worst fill, "
+            f"{MIN_POSITIVE_YEARS} positive years. Drawdown <= {MAX_DRAWDOWN_PCT:g}% of "
+            f"${ACCOUNT_USD:g} at one contract and {MAX_OPEN} positions.",
+            "",
+            *_table(
+                ["underlying", "strategy", "CI", "worst fill", "years > 0", "drawdown %", "passes"],
+                [
+                    [
+                        p.underlying,
+                        p.strategy,
+                        "yes" if p.ci_above_0 else "no",
+                        "yes" if p.positive_at_stress_fill else "no",
+                        str(p.positive_years),
+                        f"{p.drawdown_pct:.0f}",
+                        "**yes**" if p.passes else "no",
+                    ]
+                    for p in pass_rule(cells).itertuples()
+                ],
+            ),
+        ]
     lines += ["", "## Entry days without a trade", ""]
     lines += (
         _table(
@@ -259,6 +355,7 @@ def render_index_report(meta: dict[str, Any], cells: pd.DataFrame, skips: pd.Dat
         "## Limits",
         "",
         "- One closing quote per day; stock closes print at 16:00 ET, option quotes up to 16:15.",
+        "- An early exit is decided and filled on the same closing quote.",
         "- Held to expiry, ITM legs pay fees but no spread; early assignment is ignored.",
         "- Trades overlap when DTE exceeds the block length, so one-month blocks can make the "
         "CI too narrow.",
@@ -278,7 +375,6 @@ def run_index_study(
     now: dt.datetime,
     git_sha: str,
     holdout: bool = False,
-    exit_rule: ExitRule | None = None,
 ) -> Path:
     """Simulate, summarise and write one run; returns its directory.
 
@@ -301,7 +397,7 @@ def run_index_study(
         start, end = spec.dev_start, spec.dev_end
     check_entry_window(start, end, holdout=holdout)
     entries = weekly_entries(start, end)
-    trades, skips = simulate(data, spec, entries, cost=cost, exit_rule=exit_rule)
+    trades, skips = simulate(data, spec, entries, cost=cost)
     cells = summarize_cells(trades, spec)
     phase: Literal["dev", "holdout"] = "holdout" if holdout else "dev"
     h = spec_hash(spec)

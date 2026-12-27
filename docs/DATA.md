@@ -191,9 +191,11 @@ python scripts/index_study_reprice.py <run-dir> [--n 30]   # independent reprici
 ```
 
 Fixed-dollar-width SPY/QQQ/IWM spreads, one entry per week at the closing NBBO, held to
-expiry unless a caller passes an exit rule. `arc/backtest/index_study.py` documents the
-rules and the per-trade figures; `index_report.py` the CI (month-block bootstrap) and the
-Bonferroni correction. Each run writes `report.md`, `summary.json`, `trades.parquet` and
+expiry unless the spec lists other `exits` (profit target, days to expiry); each exit policy
+is its own cell. `arc/backtest/index_study.py` documents the rules and the per-trade figures;
+`index_report.py` the CI (month-block bootstrap), the Bonferroni correction, the drawdown at
+live sizing and the D146 pass rule. First results: `docs/RESEARCH/index-baseline.md`. Each run
+writes `report.md`, `summary.json`, `trades.parquet` and
 `skips.csv`, and adds a line to `ledger.jsonl`. `trades.parquet` holds derived prices: keep
 it out of git.
 
