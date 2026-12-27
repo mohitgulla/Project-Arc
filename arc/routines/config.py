@@ -60,7 +60,7 @@ import datetime as _dt
 import enum
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal, NamedTuple
 
 import structlog
 from pydantic import (
@@ -1425,6 +1425,27 @@ class ResearchStrategySettings(BaseModel):
     stale_pick: StalePickSettings = Field(default_factory=StalePickSettings)
 
 
+#: E29.12 (D143): prompt switch -> the one source job that feeds it.
+CONTEXT_SWITCH_SOURCES: Mapping[str, str] = {
+    "scalp_movers_context": "market_movers",
+    "retail_sentiment_context": "retail_sentiment",
+}
+
+
+class PausedInput(NamedTuple):
+    """E29.12: a prompt switch that is on while the job feeding it is paused."""
+
+    switch: str  # `personas.scalp_movers_context`
+    job: str  # `market_movers`
+
+    @property
+    def message(self) -> str:
+        return (
+            f"{self.switch} is on but its source job {self.job} is paused, so the prompt gets "
+            f"no data; re-enable it with `arc config set routines.{self.job}.enabled on`"
+        )
+
+
 class RoutinesConfig(BaseModel):
     """Top-level ``config/routines.yaml``."""
 
@@ -1644,6 +1665,10 @@ class RoutinesConfig(BaseModel):
         if "loop" in self.model_fields_set and self.loop.job not in self.personas:
             msg = f"loop.job: unknown persona {self.loop.job!r}"
             raise ValueError(msg)
+        for p in self.paused_inputs():
+            structlog.get_logger(__name__).warning(
+                "routines.context_input_paused", switch=p.switch, job=p.job, hint=p.message
+            )
         self._check_parallel_branches()
         for job in self.monitoring.stuck_after_jobs:
             if job not in known_jobs and not self._is_chain_step(job):
@@ -1660,6 +1685,16 @@ class RoutinesConfig(BaseModel):
                     msg = f"trigger on {event!r}: unknown job {job!r}"
                     raise ValueError(msg)
         return self
+
+    def paused_inputs(self) -> list[PausedInput]:
+        """E29.12 (D143): context switches that are on while their source job is off.
+
+        A warning, never an error: the prompt block then reads "no fresh info"."""
+        return [
+            PausedInput(switch=f"personas.{flag}", job=job)
+            for flag, job in CONTEXT_SWITCH_SOURCES.items()
+            if getattr(self, flag).enabled and job in self.sources and not self.sources[job].enabled
+        ]
 
     def _is_chain_step(self, name: str) -> bool:
         return any(name in p.chain for p in self.personas.values())
@@ -1934,7 +1969,7 @@ class RoutinesConfig(BaseModel):
 
 
 #: E20.2 (D85): source jobs whose look-ahead is the required ``horizon_days:`` option.
-HORIZON_JOBS: frozenset[str] = frozenset({"macro_calendar", "ex_dividend"})
+HORIZON_JOBS: frozenset[str] = frozenset({"macro_calendar", "ex_dividend", "earnings.robinhood"})
 
 
 def horizon_days_option(job: str, options: Mapping[str, Any]) -> int:

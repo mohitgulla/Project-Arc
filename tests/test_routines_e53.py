@@ -165,7 +165,6 @@ class TestShippedDefaults:
         assert order == [
             "edgar",
             "index.spreads",  # E30.6 (D146): quotes only, background
-            "market_movers",  # E14.3 (D60)
             "options_fast",
             "rss",
             "ticker_news",

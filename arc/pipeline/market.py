@@ -80,6 +80,7 @@ __all__ = [
     "live_size_cap",
     "market_snapshot",
     "market_trend",
+    "gate_earnings",
     "next_earnings",
     "opened_today_symbols",
     "price_structure",
@@ -279,6 +280,43 @@ def next_earnings(
             out[t] = future[0]
         elif t in ETF_UNDERLYINGS:
             out[t] = None
+    return out
+
+
+def gate_earnings(
+    conn: sqlite3.Connection,
+    settings: ArcSettings,
+    tickers: Iterable[str],
+    today: _dt.date,
+    *,
+    now: _dt.datetime,
+) -> dict[str, _dt.date | None]:
+    """:func:`next_earnings` for the gate's blackout, tightened by Robinhood (E29.11, D143).
+
+    With ``earnings_robinhood_gate`` off this *is* :func:`next_earnings` (nothing else is
+    read). On, a ticker's date is the earlier of the two sources, so a report either one
+    puts inside the trade blocks it. A ticker Finnhub leaves unknown stays unknown, and
+    no unexpired ``earnings_dates`` entry at *now* means Finnhub alone.
+    """
+    out = next_earnings(conn, tickers, today)
+    if not settings.earnings_robinhood_gate:
+        return out
+    row = conn.execute(
+        """SELECT payload FROM context_entries
+           WHERE kind = 'earnings_dates' AND valid_from <= ? AND expires_at > ?
+           ORDER BY valid_from DESC, created_at DESC, rowid DESC LIMIT 1""",
+        (to_db(now), to_db(now)),
+    ).fetchone()
+    if row is None:
+        return out
+    for r in json.loads(row[0])["rows"]:
+        t, raw = r["ticker"], r["robinhood"]
+        if t not in out or raw is None:
+            continue
+        day = _dt.date.fromisoformat(raw)
+        known = out[t]
+        if day >= today and (known is None or day < known):
+            out[t] = day
     return out
 
 

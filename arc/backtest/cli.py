@@ -241,6 +241,18 @@ def add_backtest_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]
     from arc.backtest.study_cli import add_study_parser
 
     add_study_parser(bs)
+    ix = bs.add_parser(
+        "index",
+        help="E30.2: fixed-width SPY/QQQ/IWM spread study (delta-adjusted, benchmarks, D146)",
+    )
+    ix.add_argument("--spec", type=Path, required=True, help="config/index_studies/<name>.yaml")
+    ix.add_argument("--data-dir", type=Path, default=Path("data"))
+    ix.add_argument("--out", type=Path, default=Path("data/backtest/index"))
+    ix.add_argument(
+        "--holdout",
+        action="store_true",
+        help="Read 2024+ entries: once for the whole index track (E30.7 only)",
+    )
     rc = bs.add_parser(
         "recon",
         help="E7.22: replay live fills/proposals/exits/stances through the sim (read-only)",
@@ -523,6 +535,30 @@ def run_recon_cli(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_index_cli(args: argparse.Namespace) -> int:
+    """E30.2: one index study run (offline; writes under ``--out`` only)."""
+    from arc.backtest.index_report import run_index_study
+    from arc.backtest.index_study import read_index_spec
+    from arc.backtest.study import StudyRefusedError
+    from arc.utils.calendar import now_et
+
+    try:
+        run_dir = run_index_study(
+            read_index_spec(args.spec),
+            args.data_dir,
+            args.out,
+            cost=load_cost_model(),
+            now=now_et(),
+            git_sha=_git_sha(Path(__file__).resolve().parent),
+            holdout=args.holdout,
+        )
+    except StudyRefusedError as exc:
+        sys.stderr.write(f"arc backtest index: {exc}\n")
+        return 2
+    sys.stdout.write(f"report: {run_dir / 'report.md'}\n")
+    return 0
+
+
 def _git_sha(repo: Path) -> str:
     import subprocess
 
@@ -547,6 +583,8 @@ def run_backtest_cli(args: argparse.Namespace) -> int:
         from arc.backtest.study_cli import run_study_cli
 
         return run_study_cli(args)
+    if getattr(args, "backtest_command", None) == "index":
+        return run_index_cli(args)
     if getattr(args, "backtest_command", None) == "rank":
         return run_rank_cli(args)
     if getattr(args, "backtest_command", None) == "rank-compare":

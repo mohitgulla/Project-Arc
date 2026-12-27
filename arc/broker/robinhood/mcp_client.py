@@ -34,6 +34,7 @@ import requests
 import structlog
 
 from arc.broker.robinhood import MCP_URL, require_live_orders
+from arc.broker.robinhood.data_reads import prepare_data_read
 from arc.broker.robinhood.tools import ALLOWED_TOOLS, GATED_WRITES, ToolNotAllowed, prepare_call
 
 if TYPE_CHECKING:
@@ -312,15 +313,20 @@ class McpClient:
             require_live_orders(now, orders_enabled=orders_enabled)
         return self._call(name, arguments)
 
+    def call_data(self, name: str, arguments: dict[str, Any] | None = None) -> Any:
+        """Call read-only data tool *name* (D143: ``DATA_READS``, not the live allow-list)."""
+        return self._send(name, prepare_data_read(name, arguments), retryable=True)
+
     def _call(self, name: str, arguments: dict[str, Any] | None) -> Any:
         args = prepare_call(name, arguments, self.pin)  # refuses before any I/O
-        spec = ALLOWED_TOOLS[name]
+        return self._send(name, args, retryable=ALLOWED_TOOLS[name].retryable)
+
+    def _send(self, name: str, args: dict[str, Any], *, retryable: bool) -> Any:
+        """``tools/call`` with arguments a ``prepare_*`` function already checked."""
         self._ensure()
         t0 = self.monotonic()
         try:
-            result = self._rpc(
-                "tools/call", {"name": name, "arguments": args}, retryable=spec.retryable
-            )
+            result = self._rpc("tools/call", {"name": name, "arguments": args}, retryable=retryable)
         except McpError as exc:
             log.warning(
                 "robinhood.mcp.call_failed",

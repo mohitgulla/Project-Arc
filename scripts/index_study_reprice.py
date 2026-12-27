@@ -1,0 +1,154 @@
+"""E30.2 (D146) acceptance: reprice sampled index-study trades from the raw quotes.
+
+    .venv/bin/python scripts/index_study_reprice.py <run-dir> [--data-dir data] [--n 30]
+
+Deliberately imports nothing from ``arc``: it reads the raw parquet rows and does the
+arithmetic again (fills, fees, settlement, max loss, delta, benchmarks) with the fee table
+of ``config/costs.yaml`` as published numbers. Held-to-expiry trades only. Prints a table of
+derived prices (no raw quotes) and exits 1 when any figure differs by $0.01 or more.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+from pathlib import Path
+from statistics import NormalDist, median
+
+import pandas as pd
+
+BOTH_SIDES = 0.015 + 0.025 + 0.000003 * 100  # ORF + OCC + CAT, $ per contract
+TAF_SELL, SEC_SELL = 0.00329, 0.0000206
+N = NormalDist().cdf
+
+
+def fee(price: float, sell: bool) -> float:
+    return BOTH_SIDES + (TAF_SELL + SEC_SELL * price * 100 if sell else 0.0)
+
+
+def black(call: bool, f: float, k: float, t: float, df: float, v: float) -> tuple[float, float]:
+    d1 = (math.log(f / k) + v * v * t / 2) / (v * math.sqrt(t))
+    d2 = d1 - v * math.sqrt(t)
+    if call:
+        return df * (f * N(d1) - k * N(d2)), N(d1)
+    return df * (k * N(-d2) - f * N(-d1)), N(d1) - 1
+
+
+def delta_of(price: float, call: bool, f: float, k: float, t: float, df: float) -> float:
+    lo, hi = 0.01, 5.0
+    for _ in range(80):
+        mid = (lo + hi) / 2
+        lo, hi = (lo, mid) if black(call, f, k, t, df, mid)[0] > price else (mid, hi)
+    return black(call, f, k, t, df, (lo + hi) / 2)[1]
+
+
+def reprice(tr: pd.Series, data: Path) -> dict[str, float]:
+    day, exp, end = (pd.Timestamp(tr[c]).date() for c in ("entry_date", "expiration", "exit_date"))
+    u = tr["underlying"]
+    q = pd.read_parquet(
+        data / "options_eod" / "provider=thetadata" / f"underlying={u}" / f"{day}.parquet",
+        columns=["symbol", "expiration", "strike", "right", "bid", "ask"],
+    )
+    close = {
+        s: pd.read_parquet(data / "underlying_daily" / f"{s}.parquet").set_index("date")["close"]
+        for s in {u, "SPY"}
+    }
+    rates = pd.read_parquet(data / "rates" / "treasury_3m.parquet")
+    r = float(rates[rates["date"] <= day]["rate"].iloc[-1])
+    divs = json.loads((data / "rates" / "dividends.json").read_text())
+
+    def paid(s: str) -> float:
+        return sum(a for ex, a in divs[s]["rows"] if day.isoformat() < ex <= end.isoformat())
+
+    s0, s1 = float(close[u][day]), float(close[u][end])
+    t = (exp - day).days / 365
+    df = math.exp(-r * t)
+    e = q[(q["expiration"] == exp) & (q["bid"] > 0) & (q["ask"] > q["bid"])]
+    mids = {(x.right, x.strike): (x.bid + x.ask) / 2 for x in e.itertuples()}
+    gaps = [
+        (mids["call", k] - m, k)
+        for (rt, k), m in mids.items()
+        if rt == "put" and ("call", k) in mids
+    ]
+    gaps.sort(key=lambda g: (abs(g[0]), g[1]))
+    fwd = median(k + g / df for g, k in gaps[:5])
+
+    entry_mid = entry_net = exit_value = delta = fees_in = fees_out = 0.0
+    payoffs: list[tuple[int, bool, float]] = []
+    by_symbol = q.set_index("symbol")
+    for token in tr["legs"].split():
+        side, sym = (1 if token[0] == "+" else -1), token[1:]
+        row = by_symbol.loc[sym]
+        bid, ask, k, call = row["bid"], row["ask"], row["strike"], row["right"] == "call"
+        mid = (bid + ask) / 2
+        fill = mid + side * tr["x"] * (ask - bid)
+        value = max(s1 - k, 0.0) if call else max(k - s1, 0.0)
+        entry_mid += side * mid
+        entry_net += side * fill
+        exit_value += side * value
+        delta += side * delta_of(mid, call, fwd, k, t, df)
+        fees_in += fee(fill, side < 0)
+        if value > 0:
+            fees_out += fee(value, side > 0)
+        payoffs.append((side, call, k))
+    worst = min(
+        sum(sd * (max(p - k, 0.0) if c else max(k - p, 0.0)) for sd, c, k in payoffs)
+        for p in [0.0, 1e6, *(k for _, _, k in payoffs)]
+    )
+    max_loss = (entry_net - worst) * 100 + fees_in
+    mid_pnl = (exit_value - entry_mid) * 100
+    net = (exit_value - entry_net) * 100 - fees_in - fees_out
+    yrs = (end - day).days / 365
+    spy0, spy1 = float(close["SPY"][day]), float(close["SPY"][end])
+    return {
+        "entry_net": entry_net,
+        "exit_net": exit_value,
+        "fees": fees_in + fees_out,
+        "pnl_mid": mid_pnl,
+        "pnl_net": net,
+        "cost": mid_pnl - net,
+        "max_loss": max_loss,
+        "pnl_delta_adj": net - delta * 100 * (s1 - s0),
+        "pnl_carry_adj": net - delta * 100 * (s1 - s0 + paid(u) - s0 * r * yrs),
+        "bench_spy": delta * 100 * s0 / spy0 * (spy1 - spy0 + paid("SPY")),
+        "bench_tbill": max_loss * r * yrs,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Reprice sampled index-study trades (E30.2)")
+    ap.add_argument("run_dir", type=Path)
+    ap.add_argument("--data-dir", type=Path, default=Path("data"))
+    ap.add_argument("--n", type=int, default=30)
+    ap.add_argument("--seed", type=int, default=30)
+    args = ap.parse_args(argv)
+    trades = pd.read_parquet(args.run_dir / "trades.parquet")
+    trades = trades[trades["exit_reason"] == "expiry"]
+    ids = pd.Series(sorted(trades["trade_id"].unique()))
+    ids = ids.sample(min(args.n, len(ids)), random_state=args.seed).sort_values()
+    out = sys.stdout.write
+    out("| trade | legs | S in -> out | fill x | entry net | exit net | fees $ | mid $ | net $ |")
+    out(" hand net $ | delta-adj $ | hand delta-adj $ | largest gap $ |\n" + "|---" * 13 + "|\n")
+    worst = 0.0
+    for tid in ids:
+        for _, tr in trades[trades["trade_id"] == tid].sort_values("x").iterrows():
+            hand = reprice(tr, args.data_dir)
+            gap = max(abs(hand[k] - float(tr[k])) for k in hand)
+            worst = max(worst, gap)
+            exp = pd.Timestamp(tr["expiration"]).date()
+            legs = " ".join(f"{s[0]}{float(s[-8:]) / 1000:g}{s[-9]}" for s in tr["legs"].split())
+            out(
+                f"| {tid.replace('|', ' ')} | {exp:%y%m%d} {legs} | {tr['spot_entry']:.2f} -> "
+                f"{tr['spot_exit']:.2f} | {tr['x']:g} | {tr['entry_net']:+.4f} | "
+                f"{tr['exit_net']:+.2f} | {tr['fees']:.4f} | {tr['pnl_mid']:+.2f} | "
+                f"{tr['pnl_net']:+.4f} | {hand['pnl_net']:+.4f} | {tr['pnl_delta_adj']:+.4f} | "
+                f"{hand['pnl_delta_adj']:+.4f} | {gap:.6f} |\n"
+            )
+    out(f"\n{len(ids)} trades, largest difference over all 11 figures ${worst:.6f}\n")
+    return 0 if len(ids) and worst < 0.01 else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

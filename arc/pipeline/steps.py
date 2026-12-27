@@ -168,6 +168,7 @@ from arc.pipeline.market import (
     cluster_correlations,
     cluster_matrix,
     deployed_book_max_loss,
+    gate_earnings,
     limit_price,
     live_gate_status,
     live_loss_cap,
@@ -5209,7 +5210,7 @@ def _propose_opens(ctx: JobContext, env: PipelineEnv) -> JobResult:
         r=settings.scanner_risk_free_rate,
         spot_max_spread_pct=settings.spot_max_spread_pct,
     )
-    earnings = next_earnings(ctx.conn, list(by_ticker), _today(ctx))
+    earnings = gate_earnings(ctx.conn, settings, list(by_ticker), _today(ctx), now=now)
     trend = market_trend(ctx.conn, settings, now=now)  # D131 (E28.2): None when off
     cmatrix = cluster_matrix(ctx.conn, settings, today=_today(ctx))  # D131 (E28.5)
     switch = HaltSwitch(HaltRepo(ctx.conn), now=now)

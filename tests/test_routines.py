@@ -1085,14 +1085,13 @@ class TestDryRunAndCli:
             "research",
             "monitor",
             "options_fast",
-            "market_movers",  # E14.3 (D60)
             "ticker_news",
             "broker.reattach",  # E11.2 (D72): every tick in RTH
             "index.spreads",  # E30.6 (D146): every tick in RTH
         }
         assert order.index("research") < order.index("scalp")
         assert order.index("options_fast") < order.index("scalp")  # E13.6: a Scalp source
-        assert order.index("market_movers") < order.index("scalp")  # E14.3: a Scalp source
+        assert "market_movers" not in out  # E29.12 (D143): paused
         assert "quant.open" in out and "may-run" not in out  # no trigger any more
 
     def test_cli_validate_list_history_context(

@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 from pydantic import ValidationError
+from structlog.testing import capture_logs
 
 from arc.personas.schemas import (
     ExitWatchItem,
@@ -27,6 +28,7 @@ from arc.personas.schemas import (
     RiskReviseRequest,
     ScoutOutput,
     ScoutTickerCall,
+    StoryDigestOutput,
     normalise_reply_keys,
 )
 
@@ -229,3 +231,46 @@ def test_scout_themes_trimmed_to_one_line() -> None:
         {"regime": "r", "options_sentiment": "o", "themes": ["a\nb", "z" * 200]}
     )
     assert out.themes == ["a b", "z" * 160]
+
+
+# --- over-long descriptive lists (E29.6c, 2026-12-26) ------------------------------
+
+
+def _scout(**over: Any) -> dict[str, Any]:
+    return {"regime": "calm", "options_sentiment": "no fresh info"} | over
+
+
+def test_scout_over_long_themes_and_risks_keep_the_first_items() -> None:
+    """Two real runs failed on 9 themes (max 8) and 7 risks (max 6)."""
+    themes = [f"theme {i}" for i in range(9)]
+    risks = [f"risk {i}" for i in range(7)]
+    with capture_logs() as logs:
+        out = ScoutOutput.model_validate(_scout(themes=themes, risks=risks))
+    assert out.themes == themes[:8]
+    assert out.risks == risks[:6]
+    clipped = {e["field"]: e["cut"] for e in logs if e["event"] == "persona.reply_list_clipped"}
+    assert clipped == {"scout.themes": ["theme 8"], "scout.risks": ["risk 6"]}
+
+
+@pytest.mark.parametrize(("n_themes", "n_risks"), [(0, 0), (3, 2), (8, 6)])
+def test_scout_lists_within_the_caps_are_unchanged(n_themes: int, n_risks: int) -> None:
+    themes = [f"theme {i}" for i in range(n_themes)]
+    risks = [f"risk {i}" for i in range(n_risks)]
+    with capture_logs() as logs:
+        out = ScoutOutput.model_validate(_scout(themes=themes, risks=risks))
+    assert (out.themes, out.risks) == (themes, risks)
+    assert logs == []
+
+
+@pytest.mark.parametrize("field", ["themes", "risks"])
+@pytest.mark.parametrize("bad", ["one string", [1, 2]])
+def test_scout_malformed_lists_still_fail(field: str, bad: object) -> None:
+    with pytest.raises(ValidationError, match=field):
+        ScoutOutput.model_validate(_scout(**{field: bad}))
+
+
+def test_story_digest_over_long_evidence_keeps_the_first_three() -> None:
+    quotes = [{"url": f"https://x/{i}", "quote": f"q{i}"} for i in range(4)]
+    story = {"story_id": "s1", "summary": "x", "evidence": quotes}
+    out = StoryDigestOutput.model_validate({"stories": [story]})
+    assert [e.quote for e in out.stories[0].evidence] == ["q0", "q1", "q2"]
