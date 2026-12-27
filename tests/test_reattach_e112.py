@@ -676,3 +676,15 @@ class TestKillNine:
         )
         dead = RoutineRunRepo(conn).get(run_id)
         assert dead is not None and dead.status is RunStatus.FAILED
+
+
+def test_ladder_bound_allows_for_the_live_approval_wait() -> None:
+    """E29.4b: a run-less live ladder waiting for the owner is not taken for dead."""
+    from arc.execution.reattach import _ladder_bound_s
+    from tests.test_gate_live_limits import live_cfg
+
+    live = live_cfg()
+    paper = live.model_copy(update={"live_limits": None})
+    one, four = {"max_steps": 0}, {"max_steps": 3}
+    assert _ladder_bound_s(one, live) - _ladder_bound_s(one, paper) == 900
+    assert _ladder_bound_s(four, live) - _ladder_bound_s(four, paper) == live.approval_ttl_seconds

@@ -864,3 +864,170 @@ def test_band_without_grid_price_sends_nothing(conn: sqlite3.Connection) -> None
     assert b.orders == []
     assert out.status is ExecStatus.CANCELLED
     assert "holds no exchange-valid price (single-leg standard ≥$3)" in (out.detail or "")
+
+
+# ---------------------------------------------------------------------------
+# E29.4b (D142): an order held for the owner's in-app trade approval
+# ---------------------------------------------------------------------------
+
+
+class ApprovalBroker:
+    """Robinhood-like: ``timeline`` = (seconds after the send, status), last reached wins.
+
+    ``cancel`` on a pending approval declines it (``declines``), else cancels the order.
+    """
+
+    def __init__(self, clock: Clock, *timelines: list[tuple[float, str]]) -> None:
+        self.clock = clock
+        self.timelines = timelines
+        self.orders: list[MlegOrder] = []
+        self.sent: list[dt.datetime] = []
+        self.polls: list[tuple[dt.datetime, str]] = []
+        self.declines: list[dt.datetime] = []
+        self.cancels: list[dt.datetime] = []
+        self.done: set[str] = set()
+        self.unreadable_until = 0.0
+
+    def submit_mleg(self, order: MlegOrder) -> str:
+        self.orders.append(order)
+        self.sent.append(self.clock())
+        return f"approval:ap-{len(self.orders) - 1}"
+
+    def _now(self, bid: str) -> str:
+        if bid in self.done:
+            return "cancelled"
+        k = int(bid.rsplit("-", 1)[1])
+        age = (self.clock() - self.sent[k]).total_seconds()
+        return [s for at, s in self.timelines[k] if at <= age][-1]
+
+    def cancel(self, broker_order_id: str) -> None:
+        pending = self._now(broker_order_id) == "pending_approval"
+        (self.declines if pending else self.cancels).append(self.clock())
+        self.done.add(broker_order_id)
+
+    def order_status(self, broker_order_id: str) -> BrokerOrderStatus:
+        if (self.clock() - self.sent[0]).total_seconds() < self.unreadable_until:
+            raise requests.ConnectionError("venue down")
+        status = self._now(broker_order_id)
+        self.polls.append((self.clock(), status))
+        if status == "filled":
+            return st(broker_order_id, status, 2, "-0.85")
+        return st(broker_order_id, status)
+
+
+PENDING = [(0, "pending_approval")]
+
+
+def _elapsed(at: dt.datetime) -> float:
+    return (at - NOW).total_seconds()
+
+
+def test_pending_approval_waits_for_the_owner_then_works_the_order(
+    conn: sqlite3.Connection,
+) -> None:
+    clock, beats = Clock(), []
+    b = ApprovalBroker(clock, [*PENDING, (300, "accepted"), (340, "filled")])
+    out = run(conn, b, clock=clock, heartbeat=lambda: beats.append(clock()))
+    assert out.status is ExecStatus.FILLED and out.steps_used == 0
+    assert len(b.orders) == 1 and not b.cancels and not b.declines
+    waits = [t for t, s in b.polls if s == "pending_approval"]
+    gaps = [(y - x).total_seconds() for x, y in zip(waits, waits[1:], strict=False)]
+    assert gaps and min(gaps) >= 10
+    assert len(beats) >= len(b.polls), "every poll beats the heartbeat"
+
+
+def test_pending_approval_declined_only_at_the_approval_deadline(
+    conn: sqlite3.Connection,
+) -> None:
+    clock = Clock()
+    b = ApprovalBroker(clock, PENDING)
+    out = run(conn, b, clock=clock)
+    assert [_elapsed(t) for t in b.declines] == [900] and not b.cancels
+    assert out.status is ExecStatus.EXPIRED and "not given in time" in out.detail
+    codes = [c for _, c in journal(conn)]
+    assert codes.count("order:step") == 1 and codes[-1] == "order:approval_expired"
+    ex = ExecutionRepo(conn).get(out.proposal_hash)
+    assert ex is not None and (ex["status"], ex["detail"]) == ("cancelled", out.detail)
+    assert conn.execute("SELECT state FROM orders").fetchall()[0][0] == "expired"
+
+
+def test_pending_approval_never_advances_the_band(conn: sqlite3.Connection) -> None:
+    clock = Clock()
+    b = ApprovalBroker(clock, PENDING, PENDING, PENDING, PENDING)
+    run(conn, b, clock=clock)
+    assert [o.limit_price for o in b.orders] == [D("-0.85")]
+
+
+def test_approval_wait_ends_at_the_proposal_expiry(conn: sqlite3.Connection) -> None:
+    clock = Clock()
+    b = ApprovalBroker(clock, PENDING)
+    out = run(conn, b, clock=clock, p=S.proposal(expires_at=NOW + dt.timedelta(seconds=305)))
+    assert [_elapsed(t) for t in b.declines] == [305]
+    assert out.status is ExecStatus.EXPIRED
+
+
+@pytest.mark.parametrize("ended", ["cancelled", "expired"])  # declined / expired in the app
+def test_approval_ended_at_the_venue_stops_the_ladder(conn: sqlite3.Connection, ended: str) -> None:
+    clock = Clock()
+    b = ApprovalBroker(clock, [*PENDING, (120, ended)])
+    out = run(conn, b, clock=clock)
+    assert out.status is ExecStatus.EXPIRED and f"{ended} at the venue" in out.detail
+    assert len(b.orders) == 1 and not b.declines and not b.cancels
+    assert ("expired", "order:approval_expired") in journal(conn)
+
+
+def test_approved_order_gets_a_full_step_then_the_next_step_asks_again(
+    conn: sqlite3.Connection,
+) -> None:
+    clock = Clock()
+    b = ApprovalBroker(
+        clock, [*PENDING, (300, "accepted")], [*PENDING, (30, "accepted"), (50, "filled")]
+    )
+    out = run(conn, b, clock=clock)
+    approved_at = next(t for t, s in b.polls if s == "accepted")
+    assert [(t - approved_at).total_seconds() for t in b.cancels] == [60]
+    assert [o.limit_price for o in b.orders] == [D("-0.85"), D("-0.82")]
+    assert out.status is ExecStatus.FILLED and out.steps_used == 1
+
+
+def test_unreadable_approval_is_still_waited_for(conn: sqlite3.Connection) -> None:
+    """A venue outage longer than a step never declines a held approval."""
+    clock = Clock()
+    b = ApprovalBroker(clock, [*PENDING, (200, "accepted"), (210, "filled")])
+    b.unreadable_until = 150
+    out = run(conn, b, clock=clock)
+    assert out.status is ExecStatus.FILLED and not b.declines and not b.cancels
+
+
+def test_unconfirmed_decline_is_unconfirmed(conn: sqlite3.Connection) -> None:
+    clock = Clock()
+    b = ApprovalBroker(clock, PENDING)
+    b.cancel = lambda broker_order_id: b.declines.append(clock())  # type: ignore[method-assign]
+    out = run(conn, b, clock=clock)
+    assert out.status is ExecStatus.UNCONFIRMED and len(b.orders) == 1
+    assert _elapsed(b.declines[0]) == 900
+
+
+def test_approval_race_at_the_bound_never_asks_again(conn: sqlite3.Connection) -> None:
+    """Approved just as Arc declines: the order is cancelled and the ladder still stops."""
+    clock = Clock()
+    b = ApprovalBroker(clock, [*PENDING, (901, "accepted")], PENDING)
+    real, calls = b.cancel, []
+
+    def cancel(broker_order_id: str) -> None:
+        calls.append(broker_order_id)
+        if len(calls) > 1:  # the first one lost the race
+            real(broker_order_id)
+
+    b.cancel = cancel  # type: ignore[method-assign]
+    out = run(conn, b, clock=clock)
+    assert out.status is ExecStatus.EXPIRED and len(b.orders) == 1 and len(b.cancels) == 1
+
+
+def test_approval_race_at_the_bound_records_the_fill(conn: sqlite3.Connection) -> None:
+    """The owner approves as Arc declines: the fill wins."""
+    clock = Clock()
+    b = ApprovalBroker(clock, [*PENDING, (901, "filled")])
+    b.cancel = lambda broker_order_id: None  # type: ignore[method-assign]
+    out = run(conn, b, clock=clock)
+    assert out.status is ExecStatus.FILLED and out.structure_id is not None

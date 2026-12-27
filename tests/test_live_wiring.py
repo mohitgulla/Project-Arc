@@ -69,6 +69,7 @@ def test_committed_caps_are_the_owner_decisions() -> None:
     assert lim.daily_loss_halt_pct == D("0.10")
     assert lim.equity_floor == D(2000)
     assert lim.expect_trade_approvals is True
+    assert lim.approval_wait_seconds == 900  # E29.4b
 
 
 @pytest.mark.parametrize(
@@ -80,6 +81,7 @@ def test_committed_caps_are_the_owner_decisions() -> None:
         ("max_contracts", 6),
         ("daily_loss_halt_pct", 0.21),
         ("equity_floor", 999),
+        ("approval_wait_seconds", 1201),
     ],
 )
 def test_no_file_or_override_passes_a_hard_limit(key: str, value: object) -> None:
