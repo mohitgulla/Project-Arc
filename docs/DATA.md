@@ -199,6 +199,10 @@ writes `report.md`, `summary.json`, `trades.parquet` and
 `skips.csv`, and adds a line to `ledger.jsonl`. `trades.parquet` holds derived prices: keep
 it out of git.
 
+- `entry_rules` in a spec (same syntax as `config/rules.yaml`) tests each rule as a filter on
+  every cell (E30.4): one more cell per rule, plus fired against skipped entries and
+  `decisions.csv`. It needs VIX, VIX3M and early SPY closes in `market_index/`: run
+  `scripts/fetch_vix_history.py` and `scripts/fetch_index_rule_inputs.py` once.
 - Set `prior_cells` in a spec to the cells already viewed in earlier studies, so the
   correction covers them. The harness does not add them up for you.
 - Data from 2024-01-01 on is refused without `--holdout`, and the ledger allows one holdout

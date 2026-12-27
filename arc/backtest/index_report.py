@@ -11,6 +11,12 @@ interval has level ``1 - (1 - ci) / m`` with m = cells in this run + ``prior_cel
 conservative here, because the cells are strongly correlated, and unlike a joint max-t it
 still works when E30.4 / E30.5 add cells later.
 
+**Entry rules** (E30.4). Each rule adds a filtered copy of every cell, counted as a cell. A
+better filtered mean can come from trading less, so :func:`compare_rules` also tests fired
+against skipped entries, and rotates the rule's fire pattern through the entry weeks: the
+same number of trades, clustered the same way, at other times. These only explain a result;
+they cannot make a cell pass, so they are not extra cells.
+
 **Pass rule** (D146, :func:`pass_rule`), fixed before E30.3 ran. It uses
 :func:`live_drawdown`: one cell traded alone at live sizing, marked at every close.
 """
@@ -27,6 +33,7 @@ import pandas as pd
 from pydantic import BaseModel, ConfigDict
 
 from arc.backtest.engine import MULT
+from arc.backtest.index_entry import decide_entries, filtered_strategy, with_rules
 from arc.backtest.index_study import (
     HOLDOUT_START,
     IndexData,
@@ -48,6 +55,7 @@ if TYPE_CHECKING:
 __all__ = [
     "IndexLedgerEntry",
     "check_resamples",
+    "compare_rules",
     "live_drawdown",
     "read_index_ledger",
     "month_bootstrap",
@@ -92,8 +100,11 @@ def read_index_ledger(path: Path) -> list[IndexLedgerEntry]:
 
 
 def n_cells(spec: IndexSpec) -> int:
-    """Rows with a CI in one run: every cell, plus the pooled row per strategy."""
-    n = len(spec.cells())
+    """Rows with a CI in one run: every cell, plus the pooled row per strategy.
+
+    Each entry rule adds a filtered copy of every cell.
+    """
+    n = len(spec.cells()) * (1 + (len(spec.entry_rules.rules) if spec.entry_rules else 0))
     return n if len(spec.underlyings) == 1 else n + n // len(spec.underlyings)
 
 
@@ -122,11 +133,28 @@ def month_bootstrap(
     n = len(g)
     if n < 2 * block_months:
         return np.empty(0)
+    drawn = g[_month_blocks(n, block_months, resamples, seed)].sum(axis=1)
+    return drawn[:, 0] / drawn[:, 1]
+
+
+def _month_blocks(n: int, block_months: int, resamples: int, seed: int) -> np.ndarray:
+    """Month numbers per resample, ``(resamples, n)``."""
     rng = np.random.default_rng(seed)
     starts = rng.integers(0, n - block_months + 1, size=(resamples, math.ceil(n / block_months)))
-    idx = (starts[:, :, None] + np.arange(block_months)).reshape(resamples, -1)[:, :n]
-    drawn = g[idx].sum(axis=1)
-    return drawn[:, 0] / drawn[:, 1]
+    return (starts[:, :, None] + np.arange(block_months)).reshape(resamples, -1)[:, :n]
+
+
+def _gap_draws(values: pd.Series, fired: pd.Series, dates: pd.Series, spec: IndexSpec) -> Any:
+    """Resampled ``mean(fired) - mean(skipped)``; both groups come from the same months."""
+    month = pd.to_datetime(dates).dt.to_period("M").to_numpy()
+    f = fired.astype(float)
+    parts = pd.DataFrame({"a": values * f, "na": f, "b": values * (1 - f), "nb": 1 - f})
+    g = parts.groupby(month).sum().to_numpy()
+    if len(g) < 2 * spec.block_months:
+        return np.empty(0)
+    d = g[_month_blocks(len(g), spec.block_months, spec.resamples, spec.seed)].sum(axis=1)
+    d = d[(d[:, 1] > 0) & (d[:, 3] > 0)]  # a resample without both groups has no gap
+    return d[:, 0] / d[:, 1] - d[:, 2] / d[:, 3]
 
 
 def _ci(draws: np.ndarray, level: float) -> tuple[float, float]:
@@ -156,6 +184,56 @@ def live_drawdown(trades: pd.DataFrame) -> tuple[float, int]:
         pnl[end:] += tr.pnl_net
     peak = np.maximum(np.maximum.accumulate(pnl), 0.0)
     return float((peak - pnl).max()), len(taken)
+
+
+def compare_rules(trades: pd.DataFrame, decisions: pd.DataFrame, spec: IndexSpec) -> pd.DataFrame:
+    """Fired against skipped entries per rule, at the best fill, in % of max loss.
+
+    *trades* is the unfiltered book. ``rot_return`` is the share of rotations of the fire
+    pattern whose delta-adjusted mean is at least the rule's; ``rot_drawdown`` the share whose
+    live drawdown is at most the rule's. A rule that only trades less sits near 50%.
+    """
+    if trades.empty or decisions.empty:
+        return pd.DataFrame()
+    base = trades[trades["x"] == trades["x"].min()]
+    t = base.merge(decisions[["underlying", "entry_date", "rule", "outcome"]])
+    for c in ("net", "delta_adj"):
+        t[c] = 100.0 * t[f"pnl_{c}"] / t["max_loss"]
+    level = _corrected_ci(spec)
+    rows = []
+    frames = [t, t.assign(underlying=POOLED)] if len(spec.underlyings) > 1 else [t]
+    for (und, strat, rule), g in pd.concat(frames).groupby(
+        ["underlying", "strategy", "rule"], sort=False
+    ):
+        g = g.sort_values(["entry_date"], kind="stable").reset_index(drop=True)
+        fired = g["outcome"] == "fire"
+        row: dict[str, Any] = {
+            "underlying": und,
+            "strategy": filtered_strategy(strat, rule),
+            "fired": int(fired.sum()),
+            "skipped": int((~fired).sum()),
+            "unknown": int((g["outcome"] == "unknown").sum()),
+        }
+        for c in ("net", "delta_adj"):
+            row[f"{c}_fired"] = float(g.loc[fired, c].mean())
+            row[f"{c}_skipped"] = float(g.loc[~fired, c].mean())
+            draws = _gap_draws(g[c], fired, g["entry_date"], spec)
+            row[f"{c}_gap"] = row[f"{c}_fired"] - row[f"{c}_skipped"]
+            row[f"{c}_gap_lo"], row[f"{c}_gap_hi"] = _ci(draws, spec.ci)
+            row[f"{c}_gap_lo_corr"], row[f"{c}_gap_hi_corr"] = _ci(draws, level)
+        row["rot_return"] = row["rot_drawdown"] = math.nan
+        if und != POOLED and fired.any() and not fired.all():
+            mask, ret = fired.to_numpy(), g["delta_adj"].to_numpy()
+            own_dd = live_drawdown(g[mask])[0]
+            turned = [np.roll(mask, k) for k in range(1, len(g))]
+            row["rot_return"] = float(
+                np.mean([ret[m].mean() >= ret[mask].mean() - 1e-9 for m in turned])
+            )
+            row["rot_drawdown"] = float(
+                np.mean([live_drawdown(g[m])[0] <= own_dd + 1e-9 for m in turned])
+            )
+        rows.append(row)
+    return pd.DataFrame(rows)
 
 
 def pass_rule(cells: pd.DataFrame) -> pd.DataFrame:
@@ -254,7 +332,50 @@ def _table(head: Sequence[str], rows: Sequence[Sequence[str]]) -> list[str]:
     ]
 
 
-def render_index_report(meta: dict[str, Any], cells: pd.DataFrame, skips: pd.DataFrame) -> str:
+def _rule_lines(meta: dict[str, Any], gaps: pd.DataFrame) -> list[str]:
+    ci = f"{meta['ci']:.0%}"
+    rules = meta["spec"]["entry_rules"]["rules"]
+    return [
+        "",
+        "## Entry rules: fired against skipped entries",
+        "",
+        *(f"- `{name}`: {r['description']}" for name, r in rules.items()),
+        "",
+        "Best fill, % of max loss. The rotation columns move the rule's fire pattern through the "
+        "entry weeks: the share of moves with at least its return, and with at most its "
+        "drawdown. Trading less without timing gives about 50%.",
+        "",
+        *_table(
+            ["underlying", "strategy", "fired", "skipped", "unknown", "net fired / skipped"]
+            + ["delta-adj fired / skipped", "gap", f"{ci} CI", "corrected CI"]
+            + ["rotations: return", "rotations: drawdown"],
+            [
+                [
+                    g.underlying,
+                    g.strategy,
+                    str(g.fired),
+                    str(g.skipped),
+                    str(g.unknown),
+                    f"{g.net_fired:+.1f} / {g.net_skipped:+.1f}",
+                    f"{g.delta_adj_fired:+.1f} / {g.delta_adj_skipped:+.1f}",
+                    f"{g.delta_adj_gap:+.1f}",
+                    f"[{g.delta_adj_gap_lo:+.1f}, {g.delta_adj_gap_hi:+.1f}]",
+                    f"[{g.delta_adj_gap_lo_corr:+.1f}, {g.delta_adj_gap_hi_corr:+.1f}]",
+                    f"{g.rot_return:.0%}",
+                    f"{g.rot_drawdown:.0%}",
+                ]
+                for g in gaps.itertuples()
+            ],
+        ),
+    ]
+
+
+def render_index_report(
+    meta: dict[str, Any],
+    cells: pd.DataFrame,
+    skips: pd.DataFrame,
+    gaps: pd.DataFrame | None = None,
+) -> str:
     """Aggregates only; ThetaData's terms keep raw quotes out of any shared file."""
     ci = f"{meta['ci']:.0%}"
     lines = [
@@ -341,6 +462,8 @@ def render_index_report(meta: dict[str, Any], cells: pd.DataFrame, skips: pd.Dat
                 ],
             ),
         ]
+    if gaps is not None and len(gaps):
+        lines += _rule_lines(meta, gaps)
     lines += ["", "## Entry days without a trade", ""]
     lines += (
         _table(
@@ -398,7 +521,9 @@ def run_index_study(
     check_entry_window(start, end, holdout=holdout)
     entries = weekly_entries(start, end)
     trades, skips = simulate(data, spec, entries, cost=cost)
-    cells = summarize_cells(trades, spec)
+    decisions = decide_entries(data, spec, entries)
+    cells = summarize_cells(with_rules(trades, decisions), spec)
+    gaps = compare_rules(trades, decisions, spec)
     phase: Literal["dev", "holdout"] = "holdout" if holdout else "dev"
     h = spec_hash(spec)
     n_trades = 0 if trades.empty else int(trades["trade_id"].nunique())
@@ -425,7 +550,7 @@ def run_index_study(
         "block_months": spec.block_months,
         "resamples": spec.resamples,
         "seed": spec.seed,
-        "spec": spec.model_dump(mode="json"),
+        "spec": spec.model_dump(mode="json", by_alias=True),
         "costs": cost.model_dump(mode="json", exclude={"slippage_frac"}),
     }
     run_dir = out_dir / f"{spec.name}-{phase}-{h[:12]}-{now:%Y%m%dT%H%M%S}"
@@ -436,6 +561,9 @@ def run_index_study(
     trades.to_parquet(run_dir / "trades.parquet", index=False)
     skips.to_csv(run_dir / "skips.csv", index=False)
     payload = {**meta, "results": json.loads(cells.to_json(orient="records") or "[]")}
+    if spec.entry_rules is not None:
+        decisions.to_csv(run_dir / "decisions.csv", index=False)
+        payload["fired_vs_skipped"] = json.loads(gaps.to_json(orient="records") or "[]")
     (run_dir / "summary.json").write_text(json.dumps(payload, indent=2) + "\n")
-    (run_dir / "report.md").write_text(render_index_report(meta, cells, skips))
+    (run_dir / "report.md").write_text(render_index_report(meta, cells, skips, gaps))
     return run_dir

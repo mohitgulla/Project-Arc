@@ -1,0 +1,46 @@
+# E30.4 (D146): four entry rules on the one cell E30.3 forwarded, each alone, then all four.
+# Rules and thresholds fixed before any result. Each threshold is the natural zero of its
+# input, or the card's own number, so none was tuned.
+# Run: arc backtest index --spec config/index_studies/entry-rules.yaml   (dev data only)
+name: entry-rules
+question: Do four pre-set entry rules add return to the SPY put spread beyond trading less often?
+underlyings: [SPY, QQQ, IWM]  # SPY decides; QQQ and IWM are sign checks
+structures:
+  - {kind: bull_put, delta: 0.16}
+widths: [5]
+dte_targets: [30]
+entry_rules:
+  freshness: {daily_close_sessions: 0, minute_1: 3m, quote: 1m}
+  rules:
+    uptrend:
+      side: entry
+      description: SPY closed above its 200-session average
+      when: spy_vs_sma200_pct > 0
+    contango:
+      side: entry
+      description: VIX3M above VIX
+      when: vix_term_slope_pct > 0
+    iv_over_rv:
+      side: entry
+      description: The underlying's 30-day implied vol above its 20-session realised vol
+      when: iv_minus_rv_pts > 0
+    no_event:
+      side: entry
+      # 0 = today. An event-day close is blocked too: live cannot tell before from after.
+      description: No Fed decision or CPI release today or in the next 2 sessions
+      when: {all: [sessions_to_fomc > 2, sessions_to_cpi > 2]}
+    all_four:
+      side: entry
+      description: The four rules together
+      when:
+        all:
+          - spy_vs_sma200_pct > 0
+          - vix_term_slope_pct > 0
+          - iv_minus_rv_pts > 0
+          - sessions_to_fomc > 2
+          - sessions_to_cpi > 2
+block_months: 2
+# This run has 24 rows with a CI: 6 books x (3 underlyings + pooled). The 4 unfiltered ones
+# were already counted by E30.3, whose total was 252. So 252 - 4 + 24 = 272.
+prior_cells: 248
+resamples: 60000
