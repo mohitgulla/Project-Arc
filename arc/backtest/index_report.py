@@ -17,6 +17,9 @@ against skipped entries, and rotates the rule's fire pattern through the entry w
 same number of trades, clustered the same way, at other times. These only explain a result;
 they cannot make a cell pass, so they are not extra cells.
 
+**Exits** (E30.5). Every exit sees the same entries, so :func:`compare_exits` measures each
+one against holding the same trades to expiry. It explains a result and adds no cell.
+
 **Pass rule** (D146, :func:`pass_rule`), fixed before E30.3 ran. It uses
 :func:`live_drawdown`: one cell traded alone at live sizing, marked at every close.
 """
@@ -36,6 +39,7 @@ from arc.backtest.engine import MULT
 from arc.backtest.index_entry import decide_entries, filtered_strategy, with_rules
 from arc.backtest.index_study import (
     HOLDOUT_START,
+    ExitPolicy,
     IndexData,
     IndexSpec,
     check_entry_window,
@@ -55,6 +59,7 @@ if TYPE_CHECKING:
 __all__ = [
     "IndexLedgerEntry",
     "check_resamples",
+    "compare_exits",
     "compare_rules",
     "live_drawdown",
     "read_index_ledger",
@@ -64,6 +69,7 @@ __all__ = [
     "render_index_report",
     "run_index_study",
     "summarize_cells",
+    "worst_month",
 ]
 
 POOLED = "ALL"
@@ -164,8 +170,8 @@ def _ci(draws: np.ndarray, level: float) -> tuple[float, float]:
     return float(np.quantile(draws, a)), float(np.quantile(draws, 1.0 - a))
 
 
-def live_drawdown(trades: pd.DataFrame) -> tuple[float, int]:
-    """``(largest peak-to-trough loss in dollars, trades taken)`` for one cell and fill level.
+def _live_equity(trades: pd.DataFrame) -> tuple[list[dt.date], np.ndarray, int]:
+    """``(sessions, cumulative P&L in dollars, trades taken)`` for one cell and fill level.
 
     A trade is skipped while ``MAX_OPEN`` are open; one closing that day frees its slot. Open
     trades count at mid less the entry slippage, and an unmarked close keeps the last mark.
@@ -182,8 +188,22 @@ def live_drawdown(trades: pd.DataFrame) -> tuple[float, int]:
         slip = (tr.entry_net - tr.entry_net_mid) * MULT
         pnl[start:end] += pd.Series([0.0, *tr.marks]).ffill().to_numpy() - slip
         pnl[end:] += tr.pnl_net
+    return days, pnl, len(taken)
+
+
+def live_drawdown(trades: pd.DataFrame) -> tuple[float, int]:
+    """``(largest peak-to-trough loss in dollars, trades taken)`` of the live book."""
+    _, pnl, taken = _live_equity(trades)
     peak = np.maximum(np.maximum.accumulate(pnl), 0.0)
-    return float((peak - pnl).max()), len(taken)
+    return float((peak - pnl).max()), taken
+
+
+def worst_month(trades: pd.DataFrame) -> tuple[float, str]:
+    """``(dollars, YYYY-MM)`` of the live book's worst calendar month, open trades marked."""
+    days, pnl, _ = _live_equity(trades)
+    ends = pd.Series(pnl, index=[f"{d:%Y-%m}" for d in days]).groupby(level=0).last()
+    change = ends.diff().fillna(ends.iloc[0])
+    return float(change.min()), str(change.idxmin())
 
 
 def compare_rules(trades: pd.DataFrame, decisions: pd.DataFrame, spec: IndexSpec) -> pd.DataFrame:
@@ -233,6 +253,58 @@ def compare_rules(trades: pd.DataFrame, decisions: pd.DataFrame, spec: IndexSpec
                 np.mean([live_drawdown(g[m])[0] <= own_dd + 1e-9 for m in turned])
             )
         rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def compare_exits(trades: pd.DataFrame, spec: IndexSpec) -> pd.DataFrame:
+    """Each exit less holding the same trades to expiry, at the best fill, in % of max loss.
+
+    ``better_when_early`` is the share of early closes that ended above holding, net.
+    """
+    cells = [c for c in spec.cells() if c.exit_rule or c.exit.name != "hold"]
+    if trades.empty or not cells:
+        return pd.DataFrame()
+    base = trades[trades["x"] == trades["x"].min()].copy()
+    names = {"pnl_net": "net", "pnl_delta_adj": "delta_adj"}
+    for col, name in names.items():
+        base[name] = 100.0 * base[col] / base["max_loss"]
+    keep = ["underlying", "entry_date", "net", "delta_adj"]
+    rows = []
+    unds = [*spec.underlyings, *([POOLED] if len(spec.underlyings) > 1 else [])]
+    for c in (c for c in cells if c.underlying == spec.underlyings[0]):
+        held_name = c.model_copy(update={"exit": ExitPolicy(), "exit_rule": None}).strategy
+        held = base.loc[base["strategy"] == held_name, keep]
+        pairs = base[base["strategy"] == c.strategy].merge(
+            held, on=["underlying", "entry_date"], suffixes=("", "_hold")
+        )
+        for und in unds:
+            g = pairs if und == POOLED else pairs[pairs["underlying"] == und]
+            if g.empty:
+                continue
+            early = g["exit_reason"] != "expiry"
+            row: dict[str, Any] = {
+                "underlying": und,
+                "strategy": c.strategy,
+                "n": len(g),
+                "early": int(early.sum()),
+                "better_when_early": float((g["net"] > g["net_hold"])[early].mean()),
+                "reasons": g["exit_reason"].value_counts().to_dict(),
+            }
+            for name in names.values():
+                gap = g[name] - g[f"{name}_hold"]
+                draws = month_bootstrap(
+                    gap,
+                    g["entry_date"],
+                    block_months=spec.block_months,
+                    resamples=spec.resamples,
+                    seed=spec.seed,
+                )
+                row[f"{name}_gap"] = float(gap.mean())
+                row[f"{name}_gap_lo"], row[f"{name}_gap_hi"] = _ci(draws, spec.ci)
+                row[f"{name}_gap_lo_corr"], row[f"{name}_gap_hi_corr"] = _ci(
+                    draws, _corrected_ci(spec)
+                )
+            rows.append(row)
     return pd.DataFrame(rows)
 
 
@@ -320,6 +392,11 @@ def summarize_cells(trades: pd.DataFrame, spec: IndexSpec) -> pd.DataFrame:
             row[f"{name}_by_year"] = {int(y): float(v) for y, v in by_year.items()}
         # The pooled row would need three books in one account: not simulated.
         row["max_dd_usd"], row["live_trades"] = (math.nan, 0) if und == POOLED else live_drawdown(g)
+        row["worst_month_usd"], row["worst_month"] = (
+            (math.nan, "") if und == POOLED else worst_month(g)
+        )
+        held = pd.to_datetime(g["exit_date"]) - pd.to_datetime(g["entry_date"])
+        row["days_held"] = float(held.dt.days.mean())
         rows.append(row)
     return pd.DataFrame(rows)
 
@@ -370,11 +447,65 @@ def _rule_lines(meta: dict[str, Any], gaps: pd.DataFrame) -> list[str]:
     ]
 
 
+def _exit_lines(meta: dict[str, Any], cells: pd.DataFrame, gaps: pd.DataFrame) -> list[str]:
+    ci = f"{meta['ci']:.0%}"
+    rules = (meta["spec"]["exit_rules"] or {"rules": {}})["rules"]
+    live = cells[(cells["underlying"] != POOLED) & (cells["x"] == cells["x"].min())]
+    return [
+        "",
+        "## Exits",
+        "",
+        *(f"- `{name}`: {r['description']}" for name, r in rules.items()),
+        "",
+        f"The live book: one cell alone, ${ACCOUNT_USD:g}, one contract, {MAX_OPEN} positions, "
+        "best fill.",
+        "",
+        *_table(
+            ["underlying", "strategy", "days held", "trades taken", "worst month $", "month"]
+            + ["drawdown $"],
+            [
+                [
+                    c.underlying,
+                    c.strategy,
+                    f"{c.days_held:.0f}",
+                    str(c.live_trades),
+                    f"{c.worst_month_usd:+.0f}",
+                    c.worst_month,
+                    f"{c.max_dd_usd:.0f}",
+                ]
+                for c in live.itertuples()
+            ],
+        ),
+        "",
+        "Each exit less holding the same trades to expiry, best fill, % of max loss.",
+        "",
+        *_table(
+            ["underlying", "strategy", "n", "closed early", "early close beat holding", "net gap"]
+            + ["delta-adj gap", f"{ci} CI", "corrected CI"],
+            [
+                [
+                    g.underlying,
+                    g.strategy,
+                    str(g.n),
+                    str(g.early),
+                    "-" if math.isnan(g.better_when_early) else f"{g.better_when_early:.0%}",
+                    f"{g.net_gap:+.1f}",
+                    f"{g.delta_adj_gap:+.1f}",
+                    f"[{g.delta_adj_gap_lo:+.1f}, {g.delta_adj_gap_hi:+.1f}]",
+                    f"[{g.delta_adj_gap_lo_corr:+.1f}, {g.delta_adj_gap_hi_corr:+.1f}]",
+                ]
+                for g in gaps.itertuples()
+            ],
+        ),
+    ]
+
+
 def render_index_report(
     meta: dict[str, Any],
     cells: pd.DataFrame,
     skips: pd.DataFrame,
     gaps: pd.DataFrame | None = None,
+    exits: pd.DataFrame | None = None,
 ) -> str:
     """Aggregates only; ThetaData's terms keep raw quotes out of any shared file."""
     ci = f"{meta['ci']:.0%}"
@@ -464,6 +595,8 @@ def render_index_report(
         ]
     if gaps is not None and len(gaps):
         lines += _rule_lines(meta, gaps)
+    if exits is not None and len(exits):
+        lines += _exit_lines(meta, cells, exits)
     lines += ["", "## Entry days without a trade", ""]
     lines += (
         _table(
@@ -524,6 +657,7 @@ def run_index_study(
     decisions = decide_entries(data, spec, entries)
     cells = summarize_cells(with_rules(trades, decisions), spec)
     gaps = compare_rules(trades, decisions, spec)
+    exits = compare_exits(trades, spec)
     phase: Literal["dev", "holdout"] = "holdout" if holdout else "dev"
     h = spec_hash(spec)
     n_trades = 0 if trades.empty else int(trades["trade_id"].nunique())
@@ -564,6 +698,8 @@ def run_index_study(
     if spec.entry_rules is not None:
         decisions.to_csv(run_dir / "decisions.csv", index=False)
         payload["fired_vs_skipped"] = json.loads(gaps.to_json(orient="records") or "[]")
+    if len(exits):
+        payload["exits_vs_hold"] = json.loads(exits.to_json(orient="records"))
     (run_dir / "summary.json").write_text(json.dumps(payload, indent=2) + "\n")
-    (run_dir / "report.md").write_text(render_index_report(meta, cells, skips, gaps))
+    (run_dir / "report.md").write_text(render_index_report(meta, cells, skips, gaps, exits))
     return run_dir

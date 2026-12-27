@@ -55,6 +55,26 @@ def chain(data: Path, u: str, day: dt.date) -> pd.DataFrame:
     )
 
 
+def is_due(policy: dict[str, Any], gain: float, credit: float, dte: int, target: int) -> bool:
+    """Whether *policy* closes the trade; *gain* and *credit* are per share at mid."""
+    tp, days = policy.get("take_profit"), policy.get("exit_dte") or {}
+    stop = policy.get("stop_loss")
+    return (
+        (tp is not None and round(gain - tp * credit, 6) >= 0)
+        or (bool(days) and dte <= days[str(target)])
+        or (stop is not None and round(gain + stop * credit, 6) <= 0)
+    )
+
+
+#: The exit rules of E30.5 by name, written out again so that no rule code is reused.
+RULES: dict[str, dict[str, Any]] = {
+    "profit50": {"take_profit": 0.5},
+    "dte21": {"exit_dte": {"30": 21}},
+    "profit50dte21": {"take_profit": 0.5, "exit_dte": {"30": 21}},
+    "stop2x": {"stop_loss": 1.0},
+}
+
+
 def first_exit(tr: pd.Series, data: Path, policy: dict[str, Any]) -> dt.date | None:
     """First close after entry that meets *policy*, up to the recorded exit day."""
     day, exp, end = (pd.Timestamp(tr[c]).date() for c in ("entry_date", "expiration", "exit_date"))
@@ -78,10 +98,7 @@ def first_exit(tr: pd.Series, data: Path, policy: dict[str, Any]) -> dt.date | N
     d = day + dt.timedelta(days=1)
     while d <= end and d < exp:
         now = value(d) if (folder / f"{d}.parquet").is_file() else None
-        if now is not None and (
-            round(now - entry - policy["take_profit"] * abs(entry), 6) >= 0
-            or (exp - d).days <= policy["exit_dte"][str(target)]
-        ):
+        if now is not None and is_due(policy, now - entry, abs(entry), (exp - d).days, target):
             return d
         d += dt.timedelta(days=1)
     return None
@@ -173,7 +190,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     trades = pd.read_parquet(args.run_dir / "trades.parquet")
     spec = json.loads((args.run_dir / "summary.json").read_text())["spec"]
-    policies = {p["name"]: p for p in spec["exits"]}
+    policies = RULES | {p["name"]: p for p in spec["exits"]}
     late = 0
     ids = pd.Series(sorted(trades["trade_id"].unique()))
     ids = ids.sample(min(args.n, len(ids)), random_state=args.seed).sort_values()
