@@ -27,6 +27,7 @@ DB = HOME / ".hermes/kanban/boards/project-arc/kanban.db"
 REPO = HOME / "GitHub/Project-Arc"
 STATE = HOME / ".hermes/scripts/state/arc_board_gatekeeper.json"
 CHANNEL = "C0C4KBPN7T5"  # #project-arc
+NOTIFIER_PROFILE = "arc"  # owns #project-arc (D147); other profiles' subscriptions there are not delivered
 WORKSPACE_URL = "https://arc-4174.slack.com"
 BOARD = "project-arc"
 GATE_TAG = "[awaiting-merge]"
@@ -151,7 +152,8 @@ def ensure_threads(conn: sqlite3.Connection, state: dict, token: str) -> list[st
         ).fetchall():
             _hermes("notify-unsubscribe", task_id, "--platform", "slack", "--chat-id", CHANNEL, "--thread-id", other)
         r = _hermes("notify-subscribe", task_id, "--platform", "slack", "--chat-id", CHANNEL,
-                    "--thread-id", ts, "--chat-type", "thread", "--parent-chat-id", CHANNEL)
+                    "--thread-id", ts, "--chat-type", "thread", "--parent-chat-id", CHANNEL,
+                    "--notifier-profile", NOTIFIER_PROFILE)
         if r.returncode != 0:
             raise RuntimeError(f"notify-subscribe {task_id}: {r.stderr.strip()[:200]}")
         threads[task_id] = ts
