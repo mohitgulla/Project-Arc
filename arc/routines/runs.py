@@ -358,8 +358,8 @@ class RoutineEvent(BaseModel):
     """One ``routine_events`` row.
 
     Lifecycle (E6.2d): ``created`` → optionally ``dispatched`` (the D34 ``execute``
-    step claimed it for a Broker subprocess, so the tick's drain never fires
-    it) → ``consumed`` (by exactly one run, or by a journaled refusal).
+    step, or a live tick (E29.4c), claimed it for a Broker subprocess, so the tick's
+    drain never fires it) → ``consumed`` (by exactly one run, or by a journaled refusal).
     """
 
     model_config = ConfigDict(extra="forbid")
