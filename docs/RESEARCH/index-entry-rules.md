@@ -155,7 +155,7 @@ stays between +1.2 and +2.9 across seeds and block lengths of 1 to 6 months.
 - One closing quote per day, and one crash and one bear market in four years.
 - All 71 trades fall in 32 calendar months, and 69 of them in 2020, 2021 and 2023.
 - The delta adjustment uses entry delta only. After a crash it can overstate the market's share of
-  a capped loss: the 2020-02-18 SPY trade lost 100% net but scores about +6 delta-adjusted.
+  a capped loss: the 2020-02-18 SPY trade lost 100% net but scores about +7 delta-adjusted.
 - The base cell was itself the best non-control result of E30.3, so its level is probably too high.
 - Unscheduled Fed meetings (March 2020) are not in the calendar, since nobody knew them ahead.
 - 4 late-2023 entry weeks are skipped because they settle in 2024.
