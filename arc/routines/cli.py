@@ -546,6 +546,8 @@ def run_routines(args: argparse.Namespace) -> int:
             f"OK: {len(cfg.sources)} sources, {len(cfg.personas)} personas, "
             f"{len(cfg.all_triggers())} triggers, {len(jobs)} enabled jobs"
         )
+        for paused in cfg.paused_inputs():
+            _write(f"WARNING: {paused.message}")
         return 0
 
     if cmd == "list":

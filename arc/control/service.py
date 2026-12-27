@@ -144,6 +144,13 @@ class Result:
         return out
 
 
+def _with_warnings(r: Result, warnings: tuple[str, ...]) -> Result:
+    """E29.12: carry config warnings on a change that was applied or staged."""
+    if warnings and r.outcome in ("applied", "reverted", "pending"):
+        r.extra["warnings"] = list(warnings)
+    return r
+
+
 def _maybe(key: str | None) -> Tunable | None:
     if not key:
         return None
@@ -366,8 +373,14 @@ class ControlService:
 
     # -- validation --------------------------------------------------------------
 
-    def _validate_effective(self, t: Tunable, new: Any, *, is_default: bool = False) -> None:
-        """Would the effective config still load with this value? Raises TunableError."""
+    def _validate_effective(
+        self, t: Tunable, new: Any, *, is_default: bool = False
+    ) -> tuple[str, ...]:
+        """Would the effective config still load with this value? Raises TunableError.
+
+        Returns warnings about the changed key (E29.12: a prompt switch left on while
+        its source job is paused); they never block the change."""
+        warnings: tuple[str, ...] = ()
         if not is_default:
             self._check_profile_window_key(t)
         active = dict(self.changes.active())
@@ -392,7 +405,7 @@ class ControlService:
                     if not is_default and got != new:
                         msg = f"{t.key}: the settings validators rejected {format_value(t, new)}"
                         raise TunableError(msg)
-                return
+                return warnings
             # YAML targets: load the file's own model with the overrides.
             ov = yaml_overrides(
                 active,
@@ -428,7 +441,14 @@ class ControlService:
             elif t.target in (Target.ROUTINES, Target.STRATEGY):
                 from arc.routines.config import load_routines
 
-                load_routines(overrides=ov.get("routines"), strategy_overrides=ov.get("strategy"))
+                cfg = load_routines(
+                    overrides=ov.get("routines"), strategy_overrides=ov.get("strategy")
+                )
+                warnings = tuple(
+                    p.message
+                    for p in cfg.paused_inputs()
+                    if t.key in (p.switch, f"routines.{p.job}.enabled")
+                )
             elif t.target is Target.PROFILES:
                 from arc.account_profiles import load_account_profiles
 
@@ -450,6 +470,7 @@ class ControlService:
             detail = first[-1] if first else str(exc)
             msg = f"{t.key}: rejected by the config model: {detail}"
             raise TunableError(msg) from None
+        return warnings
 
     def _check_universe(self, old: list[str], new: list[str]) -> None:
         added = [s for s in new if s not in old]
@@ -484,13 +505,13 @@ class ControlService:
             )
             if t.type is ValueType.TICKERS:
                 self._check_universe(list(view.value or []), list(new))
-            self._validate_effective(t, new)
+            warnings = self._validate_effective(t, new)
         except NotOwnerError as exc:
             return Result("refused", key=key, message=str(exc))
         except TunableError as exc:
             log.info("control.rejected", key=key, actor=actor, error=str(exc))
             return Result("refused", key=key, message=str(exc))
-        return self._stage_or_apply(
+        res = self._stage_or_apply(
             t,
             old=view.value,
             new=new,
@@ -500,6 +521,7 @@ class ControlService:
             source=source,
             reason=reason,
         )
+        return _with_warnings(res, warnings)
 
     def set_system(self, key: str, raw: str, *, actor: str, reason: str) -> Result:
         """E6.6a: a change made by Arc itself (``arc:*`` actor), safer direction only.
@@ -626,12 +648,12 @@ class ControlService:
                 supersedes = latest.id
                 is_default, new = True, self._default(t)
             old = self.view(t.key).value
-            self._validate_effective(t, new, is_default=is_default)
+            warnings = self._validate_effective(t, new, is_default=is_default)
         except NotOwnerError as exc:
             return Result("refused", key=ref, message=str(exc))
         except TunableError as exc:
             return Result("refused", key=ref, message=str(exc))
-        return self._stage_or_apply(
+        res = self._stage_or_apply(
             t,
             old=old,
             new=new,
@@ -642,6 +664,7 @@ class ControlService:
             reason=reason,
             supersedes_id=supersedes,
         )
+        return _with_warnings(res, warnings)
 
     def _prior_override(self, change: ConfigChange) -> ConfigChange | None:
         """The row for the same key just before *change* (what it replaced)."""
@@ -807,13 +830,13 @@ class ControlService:
             )
         new = self._default(t) if p.is_default else p.new
         try:
-            self._validate_effective(t, new, is_default=p.is_default)
+            warnings = self._validate_effective(t, new, is_default=p.is_default)
         except TunableError as exc:
             self.pending.resolve(p.id, outcome="cancelled", by=f"invalid:{actor}", now=now)
             return Result("refused", key=p.key, message=str(exc))
         if not self.pending.resolve(p.id, outcome="confirmed", by=actor, now=now):
             return Result("refused", key=p.key, message=f"code {p.code} was already resolved")
-        return self._apply(
+        res = self._apply(
             t,
             old=p.old,
             new=new,
@@ -826,6 +849,7 @@ class ControlService:
             supersedes_id=p.supersedes_id,
             pending_id=p.id,
         )
+        return _with_warnings(res, warnings)
 
     def cancel(self, code: str, *, actor: str, source: Source) -> Result:
         try:

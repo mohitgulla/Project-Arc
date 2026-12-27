@@ -1071,6 +1071,13 @@ discoveries, `universe.tiers.model`); an old `model:` / `trending:` key in
   prompts byte-identical. Never a gate or tier-ranking input. The Tower lists the
   source under `/api/ops/sources` and each `/api/ops/universe` active row carries
   `sentiment` (the chip detail shows `Stocktwits: 80% bull (…)`).
+  **Paused since 2026-12-26 (E29.12, D143):** `enabled: false`, because no prompt reads it.
+  No run is planned, no missed-window alert is raised, the source leaves
+  `/api/ops/sources`, and every `sentiment*` field of `/api/ops/universe` is null (an
+  unexpired old reading is not shown). `retail_buzz` and `universe.trending` stay on.
+  Re-enable (config only, next tick): `!arc config set routines.retail_sentiment.enabled
+  on`, then, for the prompts, `!arc config set personas.retail_sentiment_context on`. The
+  prompt switch on with the job paused warns the same way as §5.34.
 - **Scout reads retail buzz (E13.20, D58), context only.** The Scout prompt carries a
   code-built `## Retail buzz (as of …)` section: the top 15 names of the fresh
   `retail_buzz` entry (both-input names first, crypto dropped), each
@@ -1148,7 +1155,7 @@ key on every input → `skipped` (`no_api_key`); nothing answered → `failed`
 | `options_slow` | Options slow | 24h | `vol_term`, `options_daily`, `vix_futures` (`feed: scout`) | Scout, Research (typed context) |
 | `youtube_macro` | YouTube macro | 48h (D60) | FX Evolution, Bravos Research | Scout, Research (channel briefs, §5.22) |
 | `youtube_micro` | YouTube micro | 48h (D60) | StockedUp, Trade Brigade, Arete Trading, Warrior Trading, IBD | Scout, Research (channel briefs, §5.22) |
-| `retail_buzz` | Retail buzz | 24h | `retail_buzz` (Reddit via ApeWisdom + Stocktwits trending, 05:40, D58); `retail_sentiment` (Stocktwits per-ticker bull/bear, 05:45 + 12:30, E14.6) | trending tier (code), Scout (context only); Research reads only `retail_sentiment`, only with `personas.retail_sentiment_context` on |
+| `retail_buzz` | Retail buzz | 24h | `retail_buzz` (Reddit via ApeWisdom + Stocktwits trending, 05:40, D58); `retail_sentiment` (Stocktwits per-ticker bull/bear, 05:45 + 12:30, E14.6; paused, D143) | trending tier (code), Scout (context only); Research reads only `retail_sentiment`, only with `personas.retail_sentiment_context` on |
 
 **Reference data (D56)** is not a category: `ex_dividend`, `macro_calendar`, the
 `earnings` calendar, the `finnhub.*` kinds and `iv.record` (`iv_daily`). Those jobs
@@ -2710,6 +2717,17 @@ Arms sync the table as of the chain (D106). By hand:
 One `market_movers` source (`feed: scalp`, `category: options_fast`, every 30m
 09:30-16:00 ET on trading days, `lane: background`, `ttl: 20m`) on the existing Alpaca
 key. Code: `arc/ingest/market_movers.py`; handler `market_movers_source`.
+
+**Paused since 2026-12-26 (E29.12, D143):** `enabled: false`, because its only reader,
+`personas.scalp_movers_context`, is off. A paused job is never planned and raises no
+missed-window or `coverage:` alert. Re-enable the job first, then the prompt block; both
+are config only and apply at the next tick:
+
+    !arc config set routines.market_movers.enabled on
+    !arc config set personas.scalp_movers_context on
+
+The switch on with the job paused still loads, but it warns: on the Slack card, in
+`arc routines validate`, and as `routines.context_input_paused` in the log.
 
 | Call | Endpoint | Used for |
 |---|---|---|
