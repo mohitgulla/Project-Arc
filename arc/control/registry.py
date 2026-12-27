@@ -2461,7 +2461,8 @@ _LOOP_TUNABLES: tuple[Tunable, ...] = (
         type=ValueType.CHOICE,
         description="Show the Scalp a 'Tape movers' block (Alpaca movers + most-actives, only "
         "active-list names and names a story mentions, at most 10 lines). Context only, never a "
-        "discovery input.",
+        "discovery input. Needs the market_movers job: set routines.market_movers.enabled on "
+        "first.",
         target=Target.STRATEGY,
         risk=Risk.ORDER,
         path=("scalp_movers_context", "enabled"),
@@ -2511,7 +2512,8 @@ _LOOP_TUNABLES: tuple[Tunable, ...] = (
         type=ValueType.CHOICE,
         description="Add the code-computed Stocktwits bull/bear ratio (user-tagged messages, min 5 "
         "tagged) as a 'Retail sentiment' block in the Scout prompt and one fact per Research pool "
-        "line. Context only; never a gate or ranking input.",
+        "line. Context only; never a gate or ranking input. Needs the retail_sentiment job: set "
+        "routines.retail_sentiment.enabled on first.",
         target=Target.STRATEGY,
         risk=Risk.ORDER,
         path=("retail_sentiment_context", "enabled"),

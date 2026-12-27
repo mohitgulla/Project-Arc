@@ -585,6 +585,7 @@ def load_universe(
     velocity: VelocityOptions | None = None,
     channel_labels: Mapping[str, str] | None = None,
     resolve_job: JobSpec | None = None,
+    show_sentiment: bool = True,
 ) -> UniverseResponse:
     """The stored resolve + tier feeds + the effective core/market-reference settings.
 
@@ -592,7 +593,9 @@ def load_universe(
     gets its Reddit mention velocity (default knobs when ``None``). *channel_labels*
     (E14.8) = youtube.briefs ``slug -> label``, for the discovery Sources column.
     *resolve_job* (E14.11) = the effective ``scalp`` job spec: a previous-session resolve
-    reads ``pending`` until its first slot + one ``every`` (``None`` = always ``stale``)."""
+    reads ``pending`` until its first slot + one ``every`` (``None`` = always ``stale``).
+    *show_sentiment* (E29.12) = the ``retail_sentiment`` job is enabled; paused, every
+    sentiment field is null rather than the last stored reading."""
     now = now.astimezone(ET)
     today = now.date()
     has_ctx = _has_table(conn, "context_entries")
@@ -686,7 +689,7 @@ def load_universe(
         if has_ctx and any(m.tier is Tier.TRENDING for m in active.members)
         else {}
     )
-    sentiment = _sentiment_facts(conn, now) if has_ctx else {}
+    sentiment = _sentiment_facts(conn, now) if has_ctx and show_sentiment else {}
     sessions = window_sessions(today)
     facts = _RowFacts(
         velocity=trending_vel,

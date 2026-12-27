@@ -164,7 +164,6 @@ class TestShippedDefaults:
         order = [x.job for x in d.plan(et(2026, 9, 28, 10, 0), since=et(2026, 9, 28, 9, 55))]
         assert order == [
             "edgar",
-            "market_movers",  # E14.3 (D60)
             "options_fast",
             "rss",
             "ticker_news",
