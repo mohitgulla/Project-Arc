@@ -576,7 +576,7 @@ IDs below are the card titles on the board. Dependencies are Kanban parent links
 **E30 Index options strategy (D146)**
 - E30.1 Strategy review → `docs/RESEARCH/strategy-review-2026-12.md` (D146)
 - E30.2 Index study harness: fixed-width SPY/QQQ/IWM spreads, delta-adjusted returns, benchmarks (D146)
-- E30.3 Baseline index structures, no filters (dev only) (D146) ← E30.2
+- E30.3 Baseline index structures, no filters (dev only) → `docs/RESEARCH/index-baseline.md` (D146) ← E30.2
 - E30.4 Index entry rules: four pre-set filters (dev only) (D146) ← E30.3, E31.1
 - E30.5 Index exit rules: hold, 50% profit, 21 DTE, both, 2x-credit stop (dev only) (D146) ← E30.3, E31.1
 - E30.6 SPY spread log by time of day (quotes only, no orders) (D146)
