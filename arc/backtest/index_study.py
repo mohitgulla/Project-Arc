@@ -13,9 +13,9 @@ holdout discipline. It simulates and measures; it gives no verdict.
   largest x, so the fill levels compare the same trades.
 * **Settlement**: raw close of the last session on/before expiry. ITM legs pay closing
   fees but no spread; early assignment and pin risk are ignored.
-* **Early exits**: none by default. ``exit_rule`` is the hook for E30.5 / E31.1: it sees
-  each later session's mid marks. A session where any leg lacks a two-sided quote is not
-  marked (counted, never filled in).
+* **Early exits**: each :class:`ExitPolicy` in the spec is its own cell; the default holds
+  to expiry. A policy sees each later session's closing mids and fills at that same close. A
+  session where any leg lacks a two-sided quote is not marked (counted, never filled in).
 
 Deltas come from the parity-implied forward of the same expiry and session, discounted at
 that session's T-bill rate, so dividends and quote timing do not bias them.
@@ -31,6 +31,7 @@ Per trade and fill level (dollars, one contract), with ``D`` = net entry delta x
 ``pnl_carry_adj``      same, but the shares also earn dividends and pay the T-bill rate
 ``bench_spy``          SPY shares with the same entry dollar delta, dividends included
 ``bench_tbill``        T-bill interest on ``max_loss`` as collateral over the hold
+``marks``              ``pnl_mid`` at each close between entry and exit (NaN = unmarked)
 =====================  ==========================================================
 
 **Holdout guard** (D146). Data from 2024-01-01 on is not opened without ``holdout=True``:
@@ -45,7 +46,7 @@ import hashlib
 import json
 import math
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -66,6 +67,8 @@ from arc.utils.calendar import sessions_between
 from arc.utils.yamlload import safe_load
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable, Sequence
+
     from arc.backtest.costs import CostModel
 
 log = structlog.get_logger()
@@ -73,8 +76,7 @@ log = structlog.get_logger()
 __all__ = [
     "HOLDOUT_START",
     "Cell",
-    "ExitMark",
-    "ExitRule",
+    "ExitPolicy",
     "IndexData",
     "IndexSpec",
     "IndexStructure",
@@ -97,6 +99,8 @@ DIVIDENDS_FILE = Path("rates") / "dividends.json"
 #: A T-bill quote older than this many days before the entry means the series has a hole.
 MAX_RATE_AGE_DAYS = 10
 MAX_FORWARD_GAP = 0.05
+#: Sessions of quotes kept in memory: more than the longest hold (45 + 7 calendar days).
+QUOTE_CACHE_DAYS = 64
 
 Underlying = Literal["SPY", "QQQ", "IWM"]
 
@@ -118,6 +122,39 @@ class IndexStructure(BaseModel):
         return self
 
 
+class ExitPolicy(BaseModel):
+    """When a trade is closed before expiry. No limits set = held to expiry.
+
+    The first session that meets either limit closes the trade; when one close meets both,
+    the reason is ``take_profit``.
+    """
+
+    model_config = _FORBID
+
+    name: str = Field("hold", pattern=r"^[a-z0-9]+$")
+    take_profit: float | None = Field(
+        None, gt=0.0, description="Mid P&L as a fraction of the credit received or debit paid"
+    )
+    exit_dte: dict[int, int] = Field(
+        default_factory=dict, description="DTE target -> close at this many days to expiry"
+    )
+
+    @model_validator(mode="after")
+    def _named(self) -> ExitPolicy:
+        if (self.name == "hold") != (self.take_profit is None and not self.exit_dte):
+            msg = "'hold' is the policy without limits, and only that one"
+            raise ValueError(msg)
+        return self
+
+    def reason(self, *, target: int, dte: int, entry_net: float, pnl: float) -> str | None:
+        """*entry_net* and *pnl* are per share at mid; quotes are in cents, so ties happen."""
+        if self.take_profit is not None and pnl >= self.take_profit * abs(entry_net) - 1e-9:
+            return "take_profit"
+        if self.exit_dte and dte <= self.exit_dte[target]:
+            return "exit_dte"
+        return None
+
+
 class Cell(BaseModel):
     """One simulated combination on one underlying."""
 
@@ -127,12 +164,14 @@ class Cell(BaseModel):
     structure: IndexStructure
     width: float
     dte: int
+    exit: ExitPolicy = ExitPolicy()
 
     @property
     def strategy(self) -> str:
         s = self.structure
         side = "" if s.anchor == "short" else "L"
-        return f"{s.kind}_{side}d{s.delta * 100:g}_w{self.width:g}_dte{self.dte}"
+        tail = "" if self.exit.name == "hold" else f"_{self.exit.name}"
+        return f"{s.kind}_{side}d{s.delta * 100:g}_w{self.width:g}_dte{self.dte}{tail}"
 
 
 class IndexSpec(BaseModel):
@@ -146,6 +185,7 @@ class IndexSpec(BaseModel):
     structures: list[IndexStructure] = Field(..., min_length=1)
     widths: list[float] = Field(default_factory=lambda: [5.0], min_length=1)
     dte_targets: list[int] = Field(default_factory=lambda: [14, 30, 45], min_length=1)
+    exits: list[ExitPolicy] = Field(default_factory=lambda: [ExitPolicy()], min_length=1)
     dte_tol: int = Field(7, ge=0)
     delta_tol: float = Field(0.05, gt=0.0)
     fills: list[float] = Field(default_factory=lambda: [0.25, 0.5], min_length=1)
@@ -193,13 +233,28 @@ class IndexSpec(BaseModel):
             raise ValueError(msg)
         return self
 
+    @model_validator(mode="after")
+    def _exits(self) -> IndexSpec:
+        if len({p.name for p in self.exits}) < len(self.exits):
+            msg = "exit policies need distinct names"
+            raise ValueError(msg)
+        for p in self.exits:
+            if p.exit_dte and set(p.exit_dte) != set(self.dte_targets):
+                msg = f"exit policy {p.name!r}: exit_dte must name every DTE target"
+                raise ValueError(msg)
+            if any(d >= t - self.dte_tol for t, d in p.exit_dte.items()):
+                msg = f"exit policy {p.name!r}: exit_dte would close a trade on entry"
+                raise ValueError(msg)
+        return self
+
     def cells(self) -> list[Cell]:
         return [
-            Cell(underlying=u, structure=s, width=w, dte=d)
+            Cell(underlying=u, structure=s, width=w, dte=d, exit=p)
             for u in self.underlyings
             for s in self.structures
             for w in self.widths
             for d in self.dte_targets
+            for p in self.exits
         ]
 
 
@@ -236,6 +291,7 @@ class IndexData:
         self._underlying = UnderlyingStore(self.data_dir)
         self._closes: dict[str, pd.Series] = {}
         self._hashes: dict[str, str] = {}
+        self.quotes = lru_cache(maxsize=QUOTE_CACHE_DAYS)(self._quotes)
         self.rates = RateCurve.load(self.data_dir, flat=0.0, source="treasury")
         div = self.data_dir / DIVIDENDS_FILE
         if self.rates.series is None or not div.is_file():
@@ -269,6 +325,15 @@ class IndexData:
         if path.is_file():
             self._note(path)
         return self.store.read(PROVIDER, ticker, day, day)
+
+    def _quotes(self, ticker: str, day: dt.date) -> dict[str, tuple[float, float]]:
+        """Symbol -> ``(mid, spread)`` of every two-sided closing quote; cached as ``quotes``."""
+        marks = quote_marks(self.raw_day(ticker, day), self.closes(ticker), dte_max=10_000)
+        if day not in marks:
+            return {}
+        m = marks[day]
+        pairs = zip(m["mid"].astype(float), m["spread"].astype(float), strict=True)
+        return dict(zip(m["symbol"], pairs, strict=True))
 
     def closes(self, ticker: str) -> pd.Series:
         if ticker not in self._closes:
@@ -415,23 +480,6 @@ def pick_spread(
 # ---------------------------------------------------------------------------
 
 
-class ExitMark(BaseModel):
-    """What an exit rule sees at one session's close (per share, at mid)."""
-
-    model_config = _FORBID
-
-    day: dt.date
-    dte: int
-    entry_net_mid: float = Field(..., description="+ debit paid, - credit received")
-    value_mid: float
-    pnl_mid: float
-    width: float
-
-
-#: Returns the exit reason, or ``None`` to keep holding.
-ExitRule = Callable[[ExitMark], str | None]
-
-
 class _Closed(BaseModel):
     """How the position ended: per leg a (mid, spread) mark, or an intrinsic value."""
 
@@ -440,7 +488,7 @@ class _Closed(BaseModel):
     spot: float
     values: list[tuple[float, float]]
     settled: bool
-    unmarked: int = 0
+    marks: list[float]  # mid P&L in dollars at each close between entry and exit
 
 
 def _legs_at(picks: Sequence[pd.Series], x: float, cost: CostModel) -> list[TradeLeg]:
@@ -471,60 +519,42 @@ def _entry_fees(legs: Sequence[TradeLeg], cost: CostModel) -> float:
 
 def _find_close(
     data: IndexData,
-    ticker: str,
+    cell: Cell,
     legs: Sequence[TradeLeg],
     entry: dt.date,
     expiry: dt.date,
     settle_day: dt.date,
     settle_spot: float,
-    width: float,
-    rule: ExitRule | None,
 ) -> _Closed:
-    unmarked = 0
-    if rule is not None:
-        net = sum(lg.side * lg.mid for lg in legs)
-        for day in sessions_between(entry + dt.timedelta(days=1), settle_day):
-            if day >= settle_day:
-                break
-            spot = data.close(ticker, day)
-            raw = data.raw_day(ticker, day)
-            raw = raw[raw["symbol"].isin([lg.symbol for lg in legs])]
-            marks = quote_marks(raw, data.closes(ticker), dte_max=(expiry - day).days).get(day)
-            by_symbol = (
-                {}
-                if marks is None
-                else {str(m.symbol): (float(m.mid), float(m.spread)) for m in marks.itertuples()}
+    t = cell.underlying
+    net = sum(lg.side * lg.mid for lg in legs)
+    marks: list[float] = []
+    for day in sessions_between(entry + dt.timedelta(days=1), settle_day):
+        if day >= settle_day:
+            break
+        spot, quotes = data.close(t, day), data.quotes(t, day)
+        if spot is None or any(lg.symbol not in quotes for lg in legs):
+            marks.append(math.nan)
+            continue
+        pnl = sum(lg.side * quotes[lg.symbol][0] for lg in legs) - net
+        reason = cell.exit.reason(target=cell.dte, dte=(expiry - day).days, entry_net=net, pnl=pnl)
+        if reason is not None:
+            return _Closed(
+                day=day,
+                reason=reason,
+                spot=spot,
+                values=[quotes[lg.symbol] for lg in legs],
+                settled=False,
+                marks=marks,
             )
-            if spot is None or any(lg.symbol not in by_symbol for lg in legs):
-                unmarked += 1
-                continue
-            value = sum(lg.side * by_symbol[lg.symbol][0] for lg in legs)
-            reason = rule(
-                ExitMark(
-                    day=day,
-                    dte=(expiry - day).days,
-                    entry_net_mid=net,
-                    value_mid=value,
-                    pnl_mid=value - net,
-                    width=width,
-                )
-            )
-            if reason is not None:
-                return _Closed(
-                    day=day,
-                    reason=reason,
-                    spot=spot,
-                    values=[by_symbol[lg.symbol] for lg in legs],
-                    settled=False,
-                    unmarked=unmarked,
-                )
+        marks.append(pnl * MULT)
     return _Closed(
         day=settle_day,
         reason="expiry",
         spot=settle_spot,
         values=[(_intrinsic(lg.right, lg.strike, settle_spot), 0.0) for lg in legs],
         settled=True,
-        unmarked=unmarked,
+        marks=marks,
     )
 
 
@@ -596,7 +626,6 @@ def _simulate_entry(
     cell: Cell,
     spec: IndexSpec,
     cost: CostModel,
-    rule: ExitRule | None,
 ) -> list[dict[str, Any]] | str:
     """Trade rows (one per fill level) for one cell on one entry day, or the skip reason."""
     t, day = cell.underlying, ed.day
@@ -636,7 +665,7 @@ def _simulate_entry(
         return "no_settlement_close"
     spot = ed.spot
     assert spot is not None  # noqa: S101 - simulate() skips spot-less days
-    end = _find_close(data, t, worst, day, exp, settle_day, settle_spot, cell.width, rule)
+    end = _find_close(data, cell, worst, day, exp, settle_day, settle_spot)
 
     delta = sum(lg.side * lg.delta for lg in worst)
     shares = delta * MULT
@@ -656,7 +685,8 @@ def _simulate_entry(
         "dte": (exp - day).days,
         "exit_date": end.day,
         "exit_reason": end.reason,
-        "unmarked_sessions": end.unmarked,
+        "unmarked_sessions": sum(math.isnan(m) for m in end.marks),
+        "marks": end.marks,
         "legs": " ".join(f"{'+' if lg.side > 0 else '-'}{lg.symbol}" for lg in worst),
         "spot_entry": spot,
         "spot_exit": end.spot,
@@ -682,7 +712,6 @@ def simulate(
     entries: Sequence[dt.date],
     *,
     cost: CostModel,
-    exit_rule: ExitRule | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Every cell on every entry day: ``(trades, skips)``.
 
@@ -705,7 +734,7 @@ def simulate(
                 elif ed.spot is None:
                     got = "no_spot"
                 else:
-                    got = _simulate_entry(data, ed, c, spec, cost, exit_rule)
+                    got = _simulate_entry(data, ed, c, spec, cost)
                 if isinstance(got, str):
                     skips[ticker, c.strategy, got] += 1
                 else:
