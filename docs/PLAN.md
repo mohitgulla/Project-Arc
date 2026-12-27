@@ -567,10 +567,26 @@ IDs below are the card titles on the board. Dependencies are Kanban parent links
 - E29.6b Live store inputs: market data copied from paper, live runs its own personas; live scheduler script (D142) ← E29.5
 - E29.6 Live shadow soak ≥5 sessions (D142) ← E29.5, E29.6a, E29.6b
 - E29.8 Pre-restart mini audit, paper + live (D142) ← E29.6
-- E29.9 OPS · Owner: go-live ladder from 2027-01-04 (D142) ← E29.8
+- E29.9 OPS · Owner: go-live ladder from 2027-01-04 (D142) ← E29.8, E30.8
 - E29.10 Evaluate Robinhood data tools + data-pull simplification report (D143) ← E29.5
 - E29.11 Earnings-date cross-check: Robinhood next to Finnhub, alerts now, gate switch off until 20 sessions are logged (D143)
 - E29.12 Pause unread jobs `market_movers` and `retail_sentiment` (D143)
+
+**E30 Index options strategy (D146)**
+- E30.1 Strategy review → `docs/RESEARCH/strategy-review-2026-12.md` (D146)
+- E30.2 Index study harness: fixed-width SPY/QQQ/IWM spreads, delta-adjusted returns, benchmarks (D146)
+- E30.3 Baseline index structures, no filters (dev only) (D146) ← E30.2
+- E30.4 Index entry rules: four pre-set filters (dev only) (D146) ← E30.3, E31.1
+- E30.5 Index exit rules: hold, 50% profit, 21 DTE, both, 2x-credit stop (dev only) (D146) ← E30.3, E31.1
+- E30.6 SPY spread log by time of day (quotes only, no orders) (D146)
+- E30.7 One holdout read of the frozen index strategy (2024+) (D146) ← E30.4, E30.5, E30.6
+- E30.8 Index sleeve on paper, driven by triggers; stock opens off by config (D146) ← E30.7, E31.4
+
+**E31 Criteria-driven entry/exit triggers (D146)**
+- E31.1 Entry/exit rule contract: criteria in YAML, one evaluator for backtest and live (D146)
+- E31.2 Trigger watcher: streaming SPY/QQQ/IWM service, log only (D146) ← E31.1
+- E31.3 Triggers start the existing gate and order path (shadow), with a slow safety sweep (D146) ← E31.2
+- E31.4 Shadow comparison: triggers vs the 10-minute loop, 10 sessions (D146) ← E31.3, E30.6
 
 ---
 
@@ -633,6 +649,7 @@ IDs below are the card titles on the board. Dependencies are Kanban parent links
 | D143 | Evaluate Robinhood's other read tools and use them to simplify Arc's data pulls (E29.10; owner 2026-12-24) | Owner 2026-12-24 (#project-arc thread 1798130386.279119). E29.10 compares fundamentals, earnings, SEC filings, analyst ratings, index quotes, scanners, Level 2 and realized P&L with today's sources (Finnhub, EDGAR, Cboe, Alpaca) and rates each replace / fallback / add / skip. Report only: no source is switched and no tool joins the live allow-list until the owner picks. A source feeding a gate rule keeps a non-Robinhood fallback. **Owner 2026-12-26 (thread 1798131314.380539):** Robinhood data may be used for Alpaca paper trading; build the earnings-date cross-check (E29.11, gate switch off for the first 20 sessions, can only tighten) and pause `market_movers` and `retail_sentiment` (E29.12; the Tower loses its bull/bear ratio). |
 | D144 | CI: heavy backtest tests run on relevant changes and nightly, not on every PR; 4 test shards; superseded PR runs are cancelled (owner 2026-12-24; extends D134) | 72 full-menu backtest tests (`@pytest.mark.heavy`, `make test-heavy`) were a third of all test time and `check` had a median of 11 min (59 runs, slowest shard 9.7 min). They now run in four parallel jobs when a diff touches `scripts/ci_heavy_paths.py`'s paths (backtest, exits, pricing, scanner, structures, sizing, gate, ML, their inputs, config and tests, dependencies, CI) and every night on main. The other backtest tests stay on every PR because live code uses the backtest cost model. Fails safe: an unknown diff runs them, and `check` accepts a skipped `heavy` only when `changes` succeeded and said no. Local `make check` still runs everything. Accepted tradeoff: a break from outside those paths can show up a day late. | Owner 2026-12-24 (#project-arc thread 1798141295.113919): "We also may not need thorough backtests at the time of a build"; "Yes go with your pick" (relevant PRs plus nightly, over nightly only). |
 | D145 | CI reliability: red main reported in Slack, a nightly run with the clock 60 days ahead, `audit` only on dependency changes and nightly (owner 2026-12-24; extends D144) | In the 59 CI runs before D144, 15 failed, 7 of them on tests whose hard-coded expiry had passed and 5 on new security advisories (4 runs had both); main stayed red from Nov 6 to Dec 24 unnoticed. **Alert:** Hermes cron `arc-ci-watch` (hourly, no LLM, `hermes/ci/`) posts to #project-arc on a red or recovered main and when nightly runs stop. **Future clock:** `.github/workflows/future-clock.yml` runs the suite under `faketime -f +60d`; not a required check. **Audit:** runs when `pyproject.toml`, `uv.lock`, the Makefile or CI change, and nightly. Accepted tradeoff: a new advisory no longer blocks unrelated PRs, it is reported within a day. **Timing:** `test_tower_ml.py::test_response_time_on_fixture` (0.3 s limit) and `test_loop_parallel_branches.py::…test_min_remaining_uses_the_shared_deadline` (3 s budget, timed out in the first future-clock run) are now `serial`. | Owner 2026-12-24 (#project-arc thread 1798141295.113919): "Yes go with your pick", to PRs 1 and 2 of the CI audit. |
+| D146 | Index options first, stock-selection opens paused, live opens wait for a passing strategy, criteria-driven triggers replace the 10-minute loop if they prove better (E30, E31; owner 2026-12-26) | Owner 2026-12-26 (#project-arc thread 1798331294.448649), after the review in `docs/RESEARCH/strategy-review-2026-12.md`. **Why index:** lower trading cost; no edge is shown on either track. **Order:** plain structures, then at most four entry rules and five exit rules on 2020–23 data, then one 2024+ holdout read of one frozen strategy (E30.7). **Stop rule:** if nothing beats the benchmarks after costs, nothing goes live. **Live:** E29.9 also waits for E30.8, so 2027-01-04 is no longer a start date. **Triggers (E31):** one rule evaluator shared by backtest and live; a streaming watcher on the free Alpaca feed; the gate, approvals, halts and order budget are unchanged; a slow safety sweep stays. Shadow first; cutover is an owner decision after E31.4. Intraday history purchase deferred until after E30.5. |
 | Earnings blackout | no short premium through earnings unless Director flags "earnings play" and Risk concurs; still gated | evidence |
 | Max open positions | 10 (5 per DTE sleeve; every shipped profile since D128) | D97 (was 8) |
 | Approval TTL | 20 min | default |
