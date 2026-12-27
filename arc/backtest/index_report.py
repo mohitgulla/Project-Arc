@@ -44,7 +44,7 @@ if TYPE_CHECKING:
 __all__ = [
     "IndexLedgerEntry",
     "check_resamples",
-    "load_index_ledger",
+    "read_index_ledger",
     "month_bootstrap",
     "n_cells",
     "render_index_report",
@@ -74,7 +74,7 @@ class IndexLedgerEntry(BaseModel):
     inputs_sha256: str
 
 
-def load_index_ledger(path: Path) -> list[IndexLedgerEntry]:
+def read_index_ledger(path: Path) -> list[IndexLedgerEntry]:
     if not path.is_file():
         return []
     return [IndexLedgerEntry.model_validate_json(x) for x in path.read_text().splitlines() if x]
@@ -287,7 +287,7 @@ def run_index_study(
     """
     check_resamples(spec)
     ledger = out_dir / "ledger.jsonl"
-    done = [e for e in load_index_ledger(ledger) if e.phase == "holdout"]
+    done = [e for e in read_index_ledger(ledger) if e.phase == "holdout"]
     if holdout and done:
         msg = f"the index holdout was already read by {done[0].name!r} on {done[0].at:%Y-%m-%d}"
         raise StudyRefusedError(msg)

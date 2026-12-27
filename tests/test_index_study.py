@@ -15,9 +15,9 @@ from pydantic import ValidationError
 from arc.backtest.costs import CostModel, load_cost_model
 from arc.backtest.index_report import (
     check_resamples,
-    load_index_ledger,
     month_bootstrap,
     n_cells,
+    read_index_ledger,
     run_index_study,
     summarize_cells,
 )
@@ -29,9 +29,9 @@ from arc.backtest.index_study import (
     IndexStructure,
     check_entry_window,
     implied_forward,
-    load_index_spec,
     pick_expiry,
     pick_spread,
+    read_index_spec,
     simulate,
     spec_hash,
     weekly_entries,
@@ -371,7 +371,7 @@ def test_holdout_is_read_once_for_the_whole_track(tmp_path: Path) -> None:
     out = tmp_path / "out"
     spec = _spec(holdout_end=dt.date(2024, 1, 3))
     run_index_study(spec, root, out, cost=COST, now=NOW, git_sha="x", holdout=True)
-    assert [e.phase for e in load_index_ledger(out / "ledger.jsonl")] == ["holdout"]
+    assert [e.phase for e in read_index_ledger(out / "ledger.jsonl")] == ["holdout"]
     other = _spec(name="other", holdout_end=dt.date(2024, 1, 3))
     with pytest.raises(StudyRefusedError, match="already read by 't'"):
         run_index_study(other, root, out, cost=COST, now=NOW, git_sha="x", holdout=True)
@@ -440,7 +440,7 @@ def test_run_writes_a_reproducible_report(tmp_path: Path) -> None:
     summary = json.loads((a / "summary.json").read_text())
     assert (summary["cells"], summary["correction"]) == (1, "bonferroni")
     assert summary["spec_hash"] == spec_hash(spec)
-    assert len(load_index_ledger(tmp_path / "out" / "ledger.jsonl")) == 2
+    assert len(read_index_ledger(tmp_path / "out" / "ledger.jsonl")) == 2
 
 
 def test_missing_rate_or_dividend_inputs_fail_loudly(tmp_path: Path) -> None:
@@ -474,7 +474,7 @@ def test_committed_specs_load_and_have_enough_resamples() -> None:
     paths = sorted((REPO / "config" / "index_studies").glob("*.yaml"))
     assert paths
     for p in paths:
-        spec = load_index_spec(p)
+        spec = read_index_spec(p)
         assert spec.name == p.stem
         assert spec.dev_end < HOLDOUT_START
         check_resamples(spec)

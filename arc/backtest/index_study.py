@@ -80,7 +80,7 @@ __all__ = [
     "IndexStructure",
     "check_entry_window",
     "implied_forward",
-    "load_index_spec",
+    "read_index_spec",
     "pick_expiry",
     "pick_spread",
     "simulate",
@@ -203,7 +203,7 @@ class IndexSpec(BaseModel):
         ]
 
 
-def load_index_spec(path: Path | str) -> IndexSpec:
+def read_index_spec(path: Path | str) -> IndexSpec:
     return IndexSpec.model_validate(safe_load(Path(path).read_text()))
 
 

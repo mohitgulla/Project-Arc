@@ -538,13 +538,13 @@ def run_recon_cli(args: argparse.Namespace) -> int:
 def run_index_cli(args: argparse.Namespace) -> int:
     """E30.2: one index study run (offline; writes under ``--out`` only)."""
     from arc.backtest.index_report import run_index_study
-    from arc.backtest.index_study import load_index_spec
+    from arc.backtest.index_study import read_index_spec
     from arc.backtest.study import StudyRefusedError
     from arc.utils.calendar import now_et
 
     try:
         run_dir = run_index_study(
-            load_index_spec(args.spec),
+            read_index_spec(args.spec),
             args.data_dir,
             args.out,
             cost=load_cost_model(),
