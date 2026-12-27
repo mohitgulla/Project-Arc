@@ -733,6 +733,8 @@ _BRIEF_KIND_TO_CATALYST: dict[str, str] = {
 SCOUT_PROSE_MAX = 600
 SCOUT_THEMES_MAX = 8
 SCOUT_RISKS_MAX = 6
+# The ceiling of `funnel.scout.max_discovery`, which the prompt asks for (E29.6c).
+SCOUT_DISCOVERY_MAX = 25
 
 
 class ScoutOutput(ReplyModel):
@@ -744,7 +746,7 @@ class ScoutOutput(ReplyModel):
     ticker_calls: list[ScoutTickerCall] = Field(default_factory=list, max_length=30)
     discovery: list[str] = Field(
         default_factory=list,
-        max_length=20,
+        max_length=SCOUT_DISCOVERY_MAX,
         description="Ordered subset of ticker_calls tickers for the discovery tier, best first",
     )
     risks: list[str] = Field(default_factory=list, max_length=SCOUT_RISKS_MAX)
