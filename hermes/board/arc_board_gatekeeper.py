@@ -7,7 +7,9 @@
    blocked with an `[awaiting-merge]` reason. When all those PRs have merged,
    the card is unblocked, so its worker starts from the latest main.
 
-Stdout is delivered to Slack by cron; it stays empty unless something changed.
+Stdout is delivered to Slack by cron; it stays empty unless something changed. The gateway
+converts it from standard Markdown, so bold is `**text**` and links are `[text](url)` here,
+while the direct chat.postMessage/chat.update texts use Slack's own `*text*` and `<url|text>`.
 """
 
 from __future__ import annotations
@@ -88,6 +90,14 @@ def _permalink(ts: str) -> str:
     return f"{WORKSPACE_URL}/archives/{CHANNEL}/p{ts.replace('.', '')}"
 
 
+def _card(task_id: str, title: str) -> str:
+    return f"`{task_id}` **{title}**"
+
+
+def _pr_link(pr: dict) -> str:
+    return f"[PR #{pr['number']}]({pr['url']})"
+
+
 class GitHubUnavailable(RuntimeError):
     """Transient GitHub API failure (5xx, timeout, network). The next minute's run catches up."""
 
@@ -158,7 +168,7 @@ def ensure_threads(conn: sqlite3.Connection, state: dict, token: str) -> list[st
             raise RuntimeError(f"notify-subscribe {task_id}: {r.stderr.strip()[:200]}")
         threads[task_id] = ts
         _save_state(state)  # persist per card so a later failure never double-posts
-        notes.append(f"• thread created for `{task_id}` {title}")
+        notes.append(f"• :ticket: New card: {_card(task_id, title)} · [thread]({_permalink(ts)})")
         # Follow-up/fix card: point the parent's thread (where the issue was discussed) at the new thread.
         for (parent_id,) in conn.execute("SELECT parent_id FROM task_links WHERE child_id=?", (task_id,)).fetchall():
             parent_ts = threads.get(parent_id)
@@ -191,13 +201,17 @@ def mark_closed(conn: sqlite3.Connection, state: dict, token: str) -> list[str]:
                       "_Closed. Issues found after merge: discuss here, then a follow-up card gets its own thread._")
         checked.append(task_id)
         _save_state(state)
-        notes.append(f"• closed ✅ `{task_id}` {title}")
+        if pr:
+            notes.append(f"• :twisted_rightwards_arrows: {_pr_link(pr)} is merged for {title}")
+        notes.append(f"• :white_check_mark: Done: {_card(task_id, title)}")
     return notes
 
 
 def enforce_merge_order(conn: sqlite3.Connection) -> list[str]:
     notes = []
     open_prs = _open_prs()
+
+    links = {p["number"]: _pr_link(p) for p in open_prs}
 
     def open_pr_for(task_id: str) -> int | None:
         return next((p["number"] for p in open_prs if task_id in p["headRefName"]), None)
@@ -228,11 +242,12 @@ def enforce_merge_order(conn: sqlite3.Connection) -> list[str]:
                         os.kill(int(pid), signal.SIGTERM)
                     except (ProcessLookupError, ValueError):
                         pass
-                notes.append(f"• held `{task_id}` {title}: waiting on {', '.join(f'#{n}' for n in waiting)}")
+                notes.append(f"• :hourglass_flowing_sand: On hold: {_card(task_id, title)} · "
+                             f"waiting for {', '.join(links[n] for n in waiting)} to merge")
         elif gated and not waiting:
             if _hermes("unblock", task_id).returncode == 0:
                 _hermes("comment", task_id, "D17 gate cleared: all parent PRs merged. Rebase on origin/main before continuing.")
-                notes.append(f"• released `{task_id}` {title}: parent PRs merged")
+                notes.append(f"• :arrow_forward: Released: {_card(task_id, title)} · parent PRs merged")
     return notes
 
 
@@ -257,7 +272,7 @@ def main() -> None:
     finally:
         conn.close()
     if notes:
-        print("Arc board gatekeeper\n" + "\n".join(notes))
+        print("**Arc board**\n" + "\n".join(notes))
 
 
 if __name__ == "__main__":

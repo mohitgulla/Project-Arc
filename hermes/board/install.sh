@@ -32,4 +32,4 @@ for id in $existing; do
 done
 
 hermes cron create "$SCHEDULE" --name "$NAME" --script arc_board_gatekeeper.py --no-agent \
-  --deliver "$DELIVER"
+  --no-wrap-response --deliver "$DELIVER"
