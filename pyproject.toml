@@ -150,6 +150,29 @@ forbidden_modules = [
     "arc.slack",
 ]
 
+# E31.1 / D146: one rule evaluator for backtest and live; it decides from its arguments only.
+[[tool.importlinter.contracts]]
+name = "arc.rules evaluator is pure: no LLM, network, store, broker or execution"
+type = "forbidden"
+source_modules = ["arc.rules.inputs", "arc.rules.models", "arc.rules.evaluate"]
+forbidden_modules = [
+    "anthropic",
+    "openai",
+    "httpx",
+    "requests",
+    "websockets",
+    "alpaca",
+    "slack_sdk",
+    "sqlite3",
+    "arc.store",
+    "arc.broker",
+    "arc.data",
+    "arc.execution",
+    "arc.approvals",
+    "arc.personas",
+    "arc.slack",
+]
+
 # E4.8 / D46: Finnhub per-ticker context is context only; the gate never reads it.
 [[tool.importlinter.contracts]]
 name = "arc.gate never reads Finnhub context (D46): no Finnhub client, no context kinds"
