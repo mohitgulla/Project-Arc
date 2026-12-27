@@ -16,6 +16,8 @@ holdout discipline. It simulates and measures; it gives no verdict.
 * **Early exits**: each :class:`ExitPolicy` in the spec is its own cell; the default holds
   to expiry. A policy sees each later session's closing mids and fills at that same close. A
   session where any leg lacks a two-sided quote is not marked (counted, never filled in).
+* **Entry rules** (optional, :mod:`arc.backtest.index_entry`): each rule adds one filtered
+  copy of every cell, next to the unfiltered one.
 
 Deltas come from the parity-implied forward of the same expiry and session, discounted at
 that session's T-bill rate, so dividends and quote timing do not bias them.
@@ -56,6 +58,7 @@ import structlog
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from arc.backtest.engine import MULT, TradeLeg, _intrinsic, _max_loss
+from arc.backtest.market_index import index_path, read_index_closes
 from arc.backtest.marks import RateCurve, quoted_marks
 from arc.backtest.sim import quote_marks
 from arc.backtest.strategies import CREDIT_KINDS, SINGLE_KINDS, StrategyKind
@@ -63,6 +66,7 @@ from arc.backtest.study import StudyRefusedError
 from arc.backtest.underlying import UnderlyingStore
 from arc.data.history.store import ParquetHistoryStore
 from arc.experiments.models import document_hash
+from arc.rules.models import RuleBook  # noqa: TC001 - pydantic resolves it at runtime
 from arc.utils.calendar import sessions_between
 from arc.utils.yamlload import safe_load
 
@@ -186,6 +190,9 @@ class IndexSpec(BaseModel):
     widths: list[float] = Field(default_factory=lambda: [5.0], min_length=1)
     dte_targets: list[int] = Field(default_factory=lambda: [14, 30, 45], min_length=1)
     exits: list[ExitPolicy] = Field(default_factory=lambda: [ExitPolicy()], min_length=1)
+    entry_rules: RuleBook | None = Field(
+        None, description="Each rule is tested as a filter on every cell (E30.4)"
+    )
     dte_tol: int = Field(7, ge=0)
     delta_tol: float = Field(0.05, gt=0.0)
     fills: list[float] = Field(default_factory=lambda: [0.25, 0.5], min_length=1)
@@ -247,6 +254,15 @@ class IndexSpec(BaseModel):
                 raise ValueError(msg)
         return self
 
+    @model_validator(mode="after")
+    def _entry_rules(self) -> IndexSpec:
+        if self.entry_rules is not None:
+            bad = [n for n, rule in self.entry_rules.rules.items() if rule.side != "entry"]
+            if bad or not self.entry_rules.rules:
+                msg = f"entry_rules needs entry rules only, got {bad or 'none'}"
+                raise ValueError(msg)
+        return self
+
     def cells(self) -> list[Cell]:
         return [
             Cell(underlying=u, structure=s, width=w, dte=d, exit=p)
@@ -263,7 +279,10 @@ def read_index_spec(path: Path | str) -> IndexSpec:
 
 
 def spec_hash(spec: IndexSpec) -> str:
-    return document_hash(spec.model_dump(mode="json"))
+    doc = spec.model_dump(mode="json", by_alias=True)
+    if spec.entry_rules is None:  # keeps the hash of specs from before E30.4
+        del doc["entry_rules"]
+    return document_hash(doc)
 
 
 # ---------------------------------------------------------------------------
@@ -346,6 +365,23 @@ class IndexData:
                 s = s[pd.Index(s.index) < HOLDOUT_START]
             self._closes[ticker] = s
         return self._closes[ticker]
+
+    def index_closes(self, index: str) -> pd.Series:
+        """Closes from ``market_index/`` (inputs of the entry rules), 2024+ removed as above."""
+        key = f"index:{index}"
+        if key not in self._closes:
+            s = read_index_closes(self.data_dir, index)
+            if s is None:
+                msg = (
+                    f"no {index} closes in {self.data_dir}/market_index: run "
+                    "scripts/fetch_vix_history.py and scripts/fetch_index_rule_inputs.py"
+                )
+                raise FileNotFoundError(msg)
+            self._note(index_path(self.data_dir, index))
+            if not self.holdout:
+                s = s[pd.Index(s.index) < HOLDOUT_START]
+            self._closes[key] = s
+        return self._closes[key]
 
     def close(self, ticker: str, day: dt.date) -> float | None:
         self._guard(day)
