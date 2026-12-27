@@ -92,6 +92,8 @@ def _tp(v: Any) -> dict[str, Any]:
         "arc/personas/builders.py",
         "hermes/skills/arc-research/SKILL.md",
         "config/exits.yaml",
+        "config/rules.yaml",
+        "arc/rules/evaluate.py",
         "config/ranking.yaml",
         "config/account_profiles.yaml",
         "config/universe.yaml",

@@ -172,6 +172,7 @@ Project-Arc/
 |   +-- pricing/                BS + Greeks (py_vollib, QuantLib cross-check)
 |   +-- structures/             legs -> payoff, max gain/loss, breakevens, net Greeks
 |   +-- scanner/                chain filters, IVR, delta-targeted strikes
+|   +-- rules/                  entry/exit rules in YAML, one evaluator for backtest and live
 |   +-- ingest/                 RSS, EDGAR, earnings, YouTube -> Candidate
 |   +-- context/                shared context store: typed kinds, TTLs, snapshots (D16)
 |   +-- routines/               config-driven dispatcher: schedule, chains, triggers, locks,

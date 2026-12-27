@@ -304,6 +304,7 @@ class ReasonCode(StrEnum):
     EXIT_EXPIRY = "exit:expiry"
     EXIT_NOT_PROPOSED = "exit:not_proposed"
     EXIT_QUOTE_UNUSABLE = "exit:quote_unusable"  # E6.2a: close legs' quotes failed the check
+    EXIT_RULE_INPUT = "exit:rule_input"  # E31.1 (D146): an exit rule's input missing / stale
     EXIT_DNE = "exit:dne"  # E11.4 (D73): do-not-exercise instruction (sent or refused)
     EXIT_EXPIRY_GUARD = "exit:expiry_guard"  # E11.4: not flat by DTE 1 / expiry-day cutoff
     EXIT_CLOSED = "exit:closed"
@@ -588,6 +589,7 @@ REASON_LABELS: dict[ReasonCode, str] = {
     ReasonCode.EXIT_EXPIRY: "Exit: expiry",
     ReasonCode.EXIT_NOT_PROPOSED: "Exit not proposed",
     ReasonCode.EXIT_QUOTE_UNUSABLE: "Exit held: close quotes unusable",
+    ReasonCode.EXIT_RULE_INPUT: "Exit rule: an input was missing or stale",
     ReasonCode.EXIT_DNE: "Do-not-exercise instruction at expiry",
     ReasonCode.EXIT_EXPIRY_GUARD: "Expiry guard: not flat before expiry",
     ReasonCode.EXIT_CLOSED: "Position closed",

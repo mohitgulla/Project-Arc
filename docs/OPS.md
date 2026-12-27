@@ -4080,6 +4080,33 @@ reach it only through `arc.execution.submit()` (gate token + approval), and
 Intents are listed read-only from `robinhood_order_intents` on `data/arc-live.db`
 (`ref_id, mode, state, detail`).
 
+## E31.1 Entry/exit rules: `config/rules.yaml` (D146)
+
+One evaluator (`arc.rules.evaluate.decide`) serves the backtest (`BacktestRules`) and the
+live engine (`LiveRules`). Nothing calls it for trading yet; `rules:` ships empty.
+
+**Add a rule**: edit `config/rules.yaml` only. The file's header lists the fields and
+inputs. A typo, an unknown input or a non-numeric comparison fails at load. A new *input*
+needs code: one entry in `INPUTS` (`arc/rules/inputs.py`).
+
+| situation | entry rule | exit rule |
+|---|---|---|
+| conditions hold, all inputs usable | fires | fires |
+| conditions hold, but another input is missing or stale | unknown, never fires | fires, journaled and alerted |
+| a missing or stale input leaves the result open | unknown, never fires | unknown, journaled and alerted |
+| conditions hold, cooldown or session limit reached | `no_fire`, `held_by` set | same |
+
+- An input dated after the evaluation time counts as unusable, which blocks look-ahead in
+  a backtest. Daily series are cut to sessions that have closed.
+- FOMC / CPI inputs become unknown after the last date in the calendar the caller passes.
+  `config/backtest/macro_calendar_2020_2026.yaml` ends 2026-12-09 (FOMC) and 2026-10-14
+  (CPI), so a live caller must read the daily `macro_calendar` context instead. That one
+  looks 45 days ahead: with no event in the window the input is unknown and entries wait.
+- `daily_rule_intraday` flags a rule with `validated_on: daily_close` evaluated during the
+  session. `not_validated` flags a rule with no study. Flags do not change the result.
+- The alert (`exit_rule_input:<rule>:<structure>`, journal code `exit:rule_input`) is
+  raised once when the problem starts and closed when the inputs are readable again.
+
 ## E29.5 Live runbook: ARC_ENV=live on Robinhood (D142)
 
 > Robinhood: "You are ultimately responsible for the trades your AI agent places."

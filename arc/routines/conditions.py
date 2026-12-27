@@ -6,16 +6,21 @@ and only a whitelist of nodes is allowed: names, literals, comparisons,
 ``and``/``or``/``not`` and unary minus. No calls, attributes, subscripts or
 ``eval``. Unknown names evaluate to ``None`` so a condition on a metric a job
 did not report is simply false (``None > 0`` is treated as false).
+
+Entry/exit rules (:mod:`arc.rules`) use the same expressions with two differences:
+:func:`numeric_condition_names` accepts only comparisons of numbers, and
+:func:`evaluate_known` answers ``None`` (unknown) when a missing value decides the result.
 """
 
 from __future__ import annotations
 
 import ast
+import math
 import operator
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
 
 _CMP = {
     ast.Eq: operator.eq,
@@ -103,3 +108,93 @@ def evaluate_condition(expr: str | None, env: Mapping[str, Any]) -> bool:
     if not expr:
         return True
     return bool(_eval(parse_condition(expr), env))
+
+
+def numeric_condition_names(expr: str) -> frozenset[str]:
+    """The names *expr* compares; raise unless it is comparisons of numbers and names.
+
+    Rejects what :func:`evaluate_condition` would quietly read as true or false: a bare
+    name, a string constant, an expression without any name.
+    """
+    names: set[str] = set()
+
+    def operand(node: ast.AST, *, container: bool = False) -> None:
+        if isinstance(node, ast.Name):
+            names.add(node.id)
+        elif isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+            operand(node.operand)
+        elif container and isinstance(node, (ast.Tuple, ast.List)):
+            for e in node.elts:
+                operand(e)
+        elif not (
+            isinstance(node, ast.Constant)
+            and type(node.value) in (int, float)
+            and math.isfinite(node.value)
+        ):
+            msg = f"only names and finite numbers can be compared in condition {expr!r}"
+            raise ConditionError(msg)
+
+    def boolean(node: ast.AST) -> None:
+        if isinstance(node, ast.BoolOp):
+            for v in node.values:
+                boolean(v)
+        elif isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            boolean(node.operand)
+        elif isinstance(node, ast.Compare):
+            operand(node.left)
+            for op, right in zip(node.ops, node.comparators, strict=True):
+                is_in = isinstance(op, (ast.In, ast.NotIn))
+                if is_in and not isinstance(right, (ast.Tuple, ast.List)):
+                    msg = f"'in' needs a list of numbers in condition {expr!r}"
+                    raise ConditionError(msg)
+                operand(right, container=is_in)
+        else:
+            msg = f"condition {expr!r} is not a comparison"
+            raise ConditionError(msg)
+
+    boolean(parse_condition(expr).body)
+    if not names:
+        msg = f"condition {expr!r} reads no input"
+        raise ConditionError(msg)
+    return frozenset(names)
+
+
+def all_known(values: Iterable[bool | None]) -> bool | None:
+    """Three-valued ``and``: one false decides it, else one unknown leaves it unknown."""
+    seen = list(values)
+    return False if False in seen else None if None in seen else True
+
+
+def any_known(values: Iterable[bool | None]) -> bool | None:
+    """Three-valued ``or``: one true decides it, else one unknown leaves it unknown."""
+    seen = list(values)
+    return True if True in seen else None if None in seen else False
+
+
+def _compare_known(op: ast.cmpop, a: Any, b: Any) -> bool | None:
+    if a is None or b is None or (isinstance(b, tuple) and None in b):
+        return None
+    return bool(_CMP[type(op)](a, b))
+
+
+def _eval_known(node: ast.AST, env: Mapping[str, float | None]) -> bool | None:
+    if isinstance(node, ast.BoolOp):
+        combine = all_known if isinstance(node.op, ast.And) else any_known
+        return combine(_eval_known(v, env) for v in node.values)
+    if isinstance(node, ast.UnaryOp):  # ``not``: the only unary allowed around a comparison
+        val = _eval_known(node.operand, env)
+        return None if val is None else not val
+    if isinstance(node, ast.Compare):
+        values = [_eval(n, env) for n in (node.left, *node.comparators)]
+        return all_known(
+            _compare_known(op, a, b)
+            for op, a, b in zip(node.ops, values[:-1], values[1:], strict=True)
+        )
+    msg = f"unsupported node {type(node).__name__}"  # pragma: no cover - checked before
+    raise ConditionError(msg)
+
+
+def evaluate_known(expr: str, env: Mapping[str, float | None]) -> bool | None:
+    """Evaluate a numeric condition; ``None`` when a missing value decides the result."""
+    numeric_condition_names(expr)
+    return _eval_known(parse_condition(expr).body, env)

@@ -28,6 +28,7 @@
 
 strategy_paths:
   - arc/exits/*                       # exit policy + managed-exit model
+  - arc/rules/*                       # entry/exit rule evaluator (E31.1)
   - arc/scanner/*                     # chain scan, filters, ranking
   - arc/sizing.py
   - arc/pipeline/steps.py             # Research/Quant/Risk/propose selection + menu ranking
@@ -38,6 +39,7 @@ strategy_paths:
   - arc/personas/entry_window.py      # entry window / delta bands told to personas
   - hermes/skills/arc-*/SKILL.md      # persona skill prompts
   - config/exits.yaml
+  - config/rules.yaml
   - config/ranking.yaml
   - config/account_profiles.yaml
   - config/universe.yaml
