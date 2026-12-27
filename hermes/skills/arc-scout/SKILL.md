@@ -60,7 +60,7 @@ All output MUST be valid JSON matching the schema. No prose outside the JSON obj
   and the market reference are dropped; calls below `universe_floor_discovery` (0.6)
   are dropped (`confidence_floor_skipped`); every remaining name must pass the `loose`
   liquidity screen (`scout_discovery_screened_out`); the list is cut to
-  `funnel.scout.max_discovery` (20) and written as `universe_tier:discovery`, then the
+  `funnel.scout.max_discovery` (25) and written as `universe_tier:discovery`, then the
   active list is re-resolved.
 - Every ticker call at or above its tier's floor becomes a `candidate` with
   `feed=scout` for Research.
