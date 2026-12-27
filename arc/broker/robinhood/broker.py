@@ -51,6 +51,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 import structlog
 
 from arc.broker.base import (
+    APPROVAL_PREFIX,
     AccountInfo,
     BrokerOrderRef,
     BrokerOrderStatus,
@@ -83,9 +84,6 @@ __all__ = [
 ]
 
 log = structlog.get_logger(__name__)
-
-#: Broker-id prefix of an order that is still a pending trade approval.
-APPROVAL_PREFIX = "approval:"
 
 #: Robinhood order ``state`` → the status vocabulary the ladder/reconcile use.
 RH_ORDER_STATUS: dict[str, str] = {

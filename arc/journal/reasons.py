@@ -293,6 +293,7 @@ class ReasonCode(StrEnum):
     ORDER_SHADOW = "order:shadow"  # live-order gates closed: reviewed only
     ORDER_VENUE_REFUSED = "order:venue_refused"  # review order_checks / tick / multi-leg refusal
     ORDER_AMBIGUOUS = "order:ambiguous"  # place lost its answer, no match: opens halted
+    ORDER_APPROVAL_EXPIRED = "order:approval_expired"  # E29.4b: owner never approved it in the app
     # D69 (E15.3): opposite side of another arm on the shared account (pre-check or 403)
     CROSS_ARM_CONFLICT = "order:cross_arm_conflict"
     # exit (E6.2: E2.4 policy on open structures)
@@ -578,6 +579,7 @@ REASON_LABELS: dict[ReasonCode, str] = {
     ReasonCode.ORDER_SHADOW: "Shadow order: reviewed by the venue, not placed",
     ReasonCode.ORDER_VENUE_REFUSED: "Order refused by the venue's pre-trade checks",
     ReasonCode.ORDER_AMBIGUOUS: "Order state unknown after a lost answer (opens halted)",
+    ReasonCode.ORDER_APPROVAL_EXPIRED: "Order not approved in the Robinhood app",
     ReasonCode.CROSS_ARM_CONFLICT: "Order refused: opposite side of another experiment arm",
     ReasonCode.EXIT_TAKE_PROFIT: "Exit: profit target hit",
     ReasonCode.EXIT_STOP: "Exit: stop hit",

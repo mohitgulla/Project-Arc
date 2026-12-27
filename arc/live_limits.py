@@ -17,6 +17,8 @@ override (an override past a ceiling fails validation and is ignored).
 * ``equity_floor`` — below it new opens are blocked (closes never are).
 * ``expect_trade_approvals`` — the Robinhood "Trade approvals" setting the current
   E29.9 stage expects (``human_must_approve_trades``); a mismatch halts opens.
+* ``approval_wait_seconds`` — how long an order may wait for the owner's in-app
+  approval before Arc declines it (E29.4b); never past the proposal's own expiry.
 * ``account_equity_reference`` — the starting balance the caps were sized on
   (informational: reports and the OPS runbook).
 """
@@ -35,6 +37,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 __all__ = [
+    "DEFAULT_APPROVAL_WAIT_SECONDS",
     "DEFAULT_LIVE_LIMITS_PATH",
     "HARD_LIMITS",
     "LiveLimits",
@@ -42,6 +45,8 @@ __all__ = [
 ]
 
 DEFAULT_LIVE_LIMITS_PATH = Path(__file__).resolve().parent.parent / "config" / "live.yaml"
+
+DEFAULT_APPROVAL_WAIT_SECONDS = 900
 
 #: Code ceilings (floors for ``equity_floor``): no file edit or registry override
 #: may go past them. Pinned by tests and mirrored in the registry's hard ceilings.
@@ -67,6 +72,7 @@ class LiveLimits(BaseModel):
     daily_loss_halt_pct: Annotated[Decimal, Field(gt=0, le=HARD_LIMITS["daily_loss_halt_pct"])]
     equity_floor: Annotated[Decimal, Field(ge=HARD_LIMITS["equity_floor"])]
     expect_trade_approvals: bool = True
+    approval_wait_seconds: Annotated[int, Field(ge=60, le=1200)] = DEFAULT_APPROVAL_WAIT_SECONDS
     account_equity_reference: Annotated[Decimal, Field(gt=0)] = Decimal(5000)
 
 

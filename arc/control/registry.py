@@ -575,6 +575,16 @@ _STATIC: tuple[Tunable, ...] = (
         "the owner in the app). A different setting at Robinhood halts new opens.",
         Risk.FALSE,
     ),
+    _live(
+        "approval_wait_seconds",
+        _I,
+        "Seconds an order waits for the owner's approval in the Robinhood app before Arc declines "
+        "it and stops (never past the proposal's own expiry).",
+        Risk.NONE,
+        unit="s",
+        min=60,
+        max=1200,
+    ),
     _s(
         "auto_approve.slippage_tolerance",
         Group.ACCOUNT,
