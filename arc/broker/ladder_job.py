@@ -516,16 +516,22 @@ def approval_events(conn: sqlite3.Connection, proposal_hashes: Sequence[str]) ->
 
 
 def broker_command(
-    env: RunEnv, event_id: str, *, chain_run_id: str, parent_run_id: str
+    env: RunEnv,
+    event_id: str,
+    *,
+    chain_run_id: str | None = None,
+    parent_run_id: str | None = None,
 ) -> list[str]:
-    """The ``arc routines run broker --event`` argv a spawned ladder runs with."""
-    return arc_command(
-        env,
-        [
-            "routines", "run", "broker", "--event", event_id,
-            "--chain-run-id", chain_run_id, "--parent-run-id", parent_run_id,
-        ],
-    )  # fmt: skip
+    """The ``arc routines run broker --event`` argv a spawned ladder runs with.
+
+    A clicked live approval (E29.4c) belongs to no chain, so it passes no run ids.
+    """
+    args = ["routines", "run", "broker", "--event", event_id]
+    if chain_run_id:
+        args += ["--chain-run-id", chain_run_id]
+    if parent_run_id:
+        args += ["--parent-run-id", parent_run_id]
+    return arc_command(env, args)
 
 
 spawn_broker = spawn_detached  # D34 name (was spawn_investor), kept for callers and tests

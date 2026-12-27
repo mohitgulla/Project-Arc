@@ -562,6 +562,7 @@ IDs below are the card titles on the board. Dependencies are Kanban parent links
 - E29.4 RobinhoodBroker adapter: review/place/cancel/reconcile, date lock 2027-01-04 + `live.orders_enabled`, shadow mode (D142) ← E29.3
 - E29.4a Place safety: intent state `placing` (migration 044); a crash mid-place or an unreadable answer is unknown (looked up, opens halted), never absent or refused (D142) ← E29.4
 - E29.4b Ladder waits for the owner's in-app trade approval: the step clock starts when the approval becomes an order; declined once at `live.approval_wait_seconds` or the proposal expiry, then `order:approval_expired` (D142, D24) ← E29.4a, E29.5
+- E29.4c Clicked live approvals (entries and exits) run in a detached Broker process (D34 claim-then-spawn), so an in-app approval wait never holds the live tick; paper unchanged (D142, D34) ← E29.4b
 - E29.5 Live wiring + safety: ARC_ENV=live on Robinhood, `config/live.yaml` caps, kill switches, LIVE labels (D142) ← E29.4, E29.7
 - E29.5a Tower env switch: `?env=live` reads the live store read-only, header Paper / LIVE switch, red LIVE banner (D142) ← E29.5
 - E29.5b Live kill switches: foreign agent orders + local Robinhood client scan (D142) ← E29.5
