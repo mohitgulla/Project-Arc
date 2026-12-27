@@ -240,7 +240,13 @@ def _limit_of(conn: sqlite3.Connection, order_id: str) -> Decimal:
 def _ladder_bound_s(row: dict[str, Any], settings: ArcSettings) -> float:
     """Longest a healthy ladder can work one execution (every step + its cancel)."""
     per_step = settings.execution_step_seconds + settings.execution_cancel_confirm_seconds
-    return (int(row["max_steps"] or 0) + 1) * per_step + settings.execution_reattach_stale_s
+    steps = int(row["max_steps"] or 0) + 1
+    bound = steps * per_step + settings.execution_reattach_stale_s
+    if settings.live_limits is not None:
+        # E29.4b: a live step may wait for the owner; all waits end at the proposal's expiry.
+        waits = steps * settings.live_limits.approval_wait_seconds
+        bound += min(waits, settings.approval_ttl_seconds)
+    return bound
 
 
 def _lock_names(row: dict[str, Any]) -> list[str]:

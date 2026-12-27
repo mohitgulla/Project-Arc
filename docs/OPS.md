@@ -4043,6 +4043,18 @@ reach it only through `arc.execution.submit()` (gate token + approval), and
   budget, the ladder and reconcile. Approved resolves to the order whose
   `ref_id == approval_id`; declined → `cancelled`, expired → `expired`. Cancelling a
   pending approval declines it, and only one bound to an Arc intent row.
+- **Waiting for the owner (E29.4b).** While an order is `pending_approval` the ladder
+  only waits: it polls every 10 s or slower and sends no other step. The 60 s step
+  clock starts when the approval becomes an order, so approving late still gives the
+  order its full step. The wait ends at `live.approval_wait_seconds` (900 s) after the
+  send or at the proposal's expiry (20 min TTL), whichever is first; Arc then declines
+  the approval once. That, a decline in the app or an expiry there ends the execution:
+  journal `order:approval_expired`, card `expired`, `executions.status` stored as
+  `cancelled` with the reason in `detail`. Nothing is requested again. If the approved
+  order does not fill in its step, the next price step asks for a **new** approval as
+  long as Trade approvals are on; all waits together end at the proposal's expiry. A
+  clicked live approval runs inside the live tick, so until that moves to its own
+  process a wait also delays live exits, monitor and kill switches.
 - **Costs.** `config/costs.yaml` `venues.robinhood` overlays the base model
   (`load_cost_model(venue="robinhood")`): no commission or OCC fee, ORF only.
 
@@ -4073,6 +4085,7 @@ the code ceilings in `arc/live_limits.py:HARD_LIMITS` (an edit past them fails t
 | `daily_loss_halt_pct` | 10% | live daily-loss halt (`>=`); paper keeps `daily_loss_halt_pct` |
 | `equity_floor` | $2,000 | below it: gate `live_equity_floor` blocks opens + kill switch; closes never blocked |
 | `expect_trade_approvals` | on | the Robinhood setting this stage expects (E29.9 changes it) |
+| `approval_wait_seconds` | 900 | how long the ladder waits for the owner's in-app approval before it declines it (E29.4b; 60–1200) |
 
 **Start-of-day equity.** Robinhood has no previous close, so the broker records its
 own reading per ET day in `routine_state` `live_sod_equity:<date>` (baseline source
