@@ -461,7 +461,7 @@ from `python3 ~/.hermes/profiles/arc-analyst/scripts/arc_analyst.py backlog`.
 - `create A-<n>`: the ONE board write, only on this explicit command. Write `draft_card.body`
   (or draft it from the finding: Goal / Acceptance / Plan ref, "drafted by Analyst at create
   time") to a temp file, then
-  `hermes -p default kanban --board project-arc create "<title>" --body-file <file> --assignee default --workspace worktree --project project-arc --completion-contract local-only --skill project-arc-development --created-by arc-analyst --json`
+  `hermes -p default kanban --board project-arc create "<title>" --body-file <file> --assignee arc --workspace worktree --project project-arc --completion-contract local-only --skill project-arc-development --created-by arc-analyst --json`
   plus `--parent <card id>` per parent key (keys → ids via
   `~/.hermes/cache/scratch/project-arc-research/kanban-ids.json` or the board) and
   `--idempotency-key analyst-A-<n>-<finding key>`. Before creating, check the board for an
