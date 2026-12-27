@@ -91,9 +91,12 @@ OWN_TABLES: frozenset[str] = frozenset(
 )
 """The live store's own rows: its book, audit trail, runs, config and halts. Never copied."""
 
-UNUSED_TABLES: frozenset[str] = frozenset({"channel_briefs", "market_tape", "options_volume_daily"})
+UNUSED_TABLES: frozenset[str] = frozenset(
+    {"channel_briefs", "market_tape", "options_volume_daily", "rule_events"}
+)
 """Paper data no live job reads from the table (the ``channel_brief`` and tape context
-kinds are copied instead; ``market_tape`` feeds experiment replays only)."""
+kinds are copied instead; ``market_tape`` feeds experiment replays only; ``rule_events`` is
+the paper-only trigger watcher's log)."""
 
 
 class _Model(BaseModel):

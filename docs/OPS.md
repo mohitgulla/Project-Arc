@@ -4156,9 +4156,10 @@ and account. A second one to `v2/iex` got error 406 `connection limit exceeded`;
 stream is a separate endpoint and connected alongside it. No other Arc code opens an Alpaca
 stream, so nothing competes today. Do not run a second watcher on the production keys.
 
-**Known input gaps:** `iv_daily` has no IWM rows after 2026-10-09 because `iv.record` does not
-cover IWM, so `iv_minus_rv_pts` is stale for IWM. `sessions_to_cpi` is unknown until BLS lists
-its 2027 dates.
+**Known input gaps:** `iv_daily` has no IWM row after 2026-10-09. `iv.record` covers only the
+active list, open positions and the day's candidates, and IWM is in none of them, so
+`iv_minus_rv_pts` is stale for IWM. `sessions_to_cpi` is unknown until BLS lists its 2027
+dates.
 
 ## E29.5 Live runbook: ARC_ENV=live on Robinhood (D142)
 
