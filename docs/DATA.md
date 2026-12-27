@@ -181,6 +181,30 @@ No look-ahead is enforced by a test that multiplies every row after d by 3 and
 asserts the day-d view is unchanged. `data check` prints aggregates only (ThetaData
 retail terms: no raw rows leave the machine).
 
+### Index study harness (E30.2, D146)
+
+```
+python scripts/fetch_index_inputs.py [--data-dir data]     # T-bill rates + ETF dividends
+arc backtest index --spec config/index_studies/<name>.yaml [--data-dir data] \
+    [--out data/backtest/index] [--holdout]
+python scripts/index_study_reprice.py <run-dir> [--n 30]   # independent repricing check
+```
+
+Fixed-dollar-width SPY/QQQ/IWM spreads, one entry per week at the closing NBBO, held to
+expiry unless a caller passes an exit rule. `arc/backtest/index_study.py` documents the
+rules and the per-trade figures; `index_report.py` the CI (month-block bootstrap) and the
+Bonferroni correction. Each run writes `report.md`, `summary.json`, `trades.parquet` and
+`skips.csv`, and adds a line to `ledger.jsonl`. `trades.parquet` holds derived prices: keep
+it out of git.
+
+- Set `prior_cells` in a spec to the cells already viewed in earlier studies, so the
+  correction covers them. The harness does not add them up for you.
+- Data from 2024-01-01 on is refused without `--holdout`, and the ledger allows one holdout
+  run for the whole index track (E30.7). A different `--out` has its own ledger, so always
+  use the default one for real studies.
+- An entry whose exact width is not listed is skipped and counted. $2 and $3 condors lose
+  many days this way (SPY $3 at 30 DTE: 74 of 208), so compare widths on matching days.
+
 ```python
 from arc.data.history import ParquetHistoryStore
 
