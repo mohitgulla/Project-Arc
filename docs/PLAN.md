@@ -579,7 +579,7 @@ IDs below are the card titles on the board. Dependencies are Kanban parent links
 - E30.2 Index study harness: fixed-width SPY/QQQ/IWM spreads, delta-adjusted returns, benchmarks (D146)
 - E30.3 Baseline index structures, no filters (dev only) → `docs/RESEARCH/index-baseline.md` (D146) ← E30.2
 - E30.4 Index entry rules: four pre-set filters (dev only) → `docs/RESEARCH/index-entry-rules.md` (D146) ← E30.3, E31.1
-- E30.5 Index exit rules: hold, 50% profit, 21 DTE, both, 2x-credit stop (dev only) (D146) ← E30.3, E31.1
+- E30.5 Index exit rules: hold, 50% profit, 21 DTE, both, 2x-credit stop (dev only) → `docs/RESEARCH/index-exit-rules.md` (D146) ← E30.3, E31.1
 - E30.6 SPY spread log by time of day (quotes only, no orders): job `index.spreads`, `arc data spread-report` → `docs/RESEARCH/index-spread-cost.md` after 10 full sessions (D146; docs/OPS.md § E30.6)
 - E30.7 One holdout read of the frozen index strategy (2024+) (D146) ← E30.4, E30.5, E30.6
 - E30.8 Index sleeve on paper, driven by triggers; stock opens off by config (D146) ← E30.7, E31.4

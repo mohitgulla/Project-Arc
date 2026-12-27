@@ -203,6 +203,10 @@ it out of git.
   every cell (E30.4): one more cell per rule, plus fired against skipped entries and
   `decisions.csv`. It needs VIX, VIX3M and early SPY closes in `market_index/`: run
   `scripts/fetch_vix_history.py` and `scripts/fetch_index_rule_inputs.py` once.
+- `exit_rules` in a spec (same syntax) adds each rule as one more exit, decided at every close by
+  the live evaluator (E30.5). Credit structures only; the inputs are `structure_pnl_pct_credit`
+  and `dte`. The report then compares each exit with holding the same trades, and adds the
+  worst month. `scripts/index_exit_detail.py <run-dir>` prints the SPY detail.
 - Set `prior_cells` in a spec to the cells already viewed in earlier studies, so the
   correction covers them. The harness does not add them up for you.
 - Data from 2024-01-01 on is refused without `--holdout`, and the ledger allows one holdout
