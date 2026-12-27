@@ -1969,7 +1969,7 @@ class RoutinesConfig(BaseModel):
 
 
 #: E20.2 (D85): source jobs whose look-ahead is the required ``horizon_days:`` option.
-HORIZON_JOBS: frozenset[str] = frozenset({"macro_calendar", "ex_dividend"})
+HORIZON_JOBS: frozenset[str] = frozenset({"macro_calendar", "ex_dividend", "earnings.robinhood"})
 
 
 def horizon_days_option(job: str, options: Mapping[str, Any]) -> int:

@@ -69,7 +69,7 @@
     {
      "active": 0,
      "key": "sources",
-     "kinds": 18,
+     "kinds": 19,
      "label": "Sources"
     },
     {
@@ -604,6 +604,25 @@
      "ttl": "7d",
      "writers": [
       "Ex-dividend"
+     ]
+    },
+    {
+     "active": 0,
+     "expired_24h": 0,
+     "group": "sources",
+     "kind": "earnings_dates",
+     "latest_at": null,
+     "latest_by": null,
+     "latest_id": null,
+     "latest_subject": null,
+     "next_expiry": null,
+     "readers": [
+      "Quant propose"
+     ],
+     "remaining_fraction": null,
+     "ttl": "2 sessions",
+     "writers": [
+      "Earnings cross-check"
      ]
     },
     {

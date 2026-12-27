@@ -1,0 +1,129 @@
+{
+  "$defs": {
+    "EarningsDateRow": {
+      "additionalProperties": false,
+      "description": "One ticker's next report as each source had it (E29.11, D143).",
+      "properties": {
+        "finnhub": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What next_earnings() returned that day",
+          "title": "Finnhub"
+        },
+        "robinhood": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Robinhood"
+        },
+        "status": {
+          "enum": [
+            "agree",
+            "differ",
+            "robinhood_only",
+            "finnhub_only"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "ticker": {
+          "title": "Ticker",
+          "type": "string"
+        },
+        "timing": {
+          "anyOf": [
+            {
+              "enum": [
+                "bmo",
+                "amc"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Robinhood's report time",
+          "title": "Timing"
+        },
+        "verified": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Robinhood marks the date as verified",
+          "title": "Verified"
+        }
+      },
+      "required": [
+        "ticker",
+        "status"
+      ],
+      "title": "EarningsDateRow",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "E29.11 (D143): Robinhood's earnings calendar next to Finnhub's, one entry per day.\n\n``rows`` holds every asked ticker with a date from either source inside\n``[as_of, window_end]``; an asked ticker without a row had none. The gate reads the\nRobinhood dates only while ``earnings_robinhood_gate`` is on.",
+  "properties": {
+    "as_of": {
+      "format": "date",
+      "title": "As Of",
+      "type": "string"
+    },
+    "asked": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Asked",
+      "type": "array"
+    },
+    "fetched_at": {
+      "format": "date-time",
+      "title": "Fetched At",
+      "type": "string"
+    },
+    "rows": {
+      "items": {
+        "$ref": "#/$defs/EarningsDateRow"
+      },
+      "title": "Rows",
+      "type": "array"
+    },
+    "window_end": {
+      "format": "date",
+      "title": "Window End",
+      "type": "string"
+    }
+  },
+  "required": [
+    "as_of",
+    "window_end",
+    "fetched_at",
+    "asked",
+    "rows"
+  ],
+  "title": "EarningsDatesPayload",
+  "type": "object"
+}

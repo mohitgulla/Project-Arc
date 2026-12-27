@@ -30,6 +30,7 @@ from arc.broker.robinhood.account import (
     load_account_pin,
     pinned_account,
 )
+from arc.broker.robinhood.data_reads import DATA_LOCK_PATH, DATA_READS, check_data_schema
 from arc.broker.robinhood.oauth import (
     DEFAULT_HOME,
     ROBINHOOD_ENDPOINTS,
@@ -79,6 +80,11 @@ def add_robinhood_parser(sub: argparse._SubParsersAction) -> None:  # type: igno
     tl.add_argument("--snapshot", type=Path, help="write the full tools/list JSON here")
     tl.add_argument(
         "--write-lock", action="store_true", help=f"re-pin the schema hash in {LOCK_PATH.name}"
+    )
+    tl.add_argument(
+        "--write-data-lock",
+        action="store_true",
+        help=f"re-pin the read-only data tools in {DATA_LOCK_PATH.name} (D143)",
     )
 
 
@@ -201,6 +207,8 @@ def _tools(args: argparse.Namespace, **kw: Any) -> int:
         _out(f"  model drift: {line}")
     check = check_schema(tools)
     _out(f"schema sha256 {check.actual} ({'matches' if check.ok else 'DIFFERS FROM'} lock)")
+    verdict = "matches" if check_data_schema(tools).ok else "DIFFERS FROM"
+    _out(f"data tools ({', '.join(sorted(DATA_READS))}): schema {verdict} their own lock")
     if args.snapshot:
         doc = {
             "_source": f"arc robinhood tools --snapshot, {kw['now']().isoformat()}",
@@ -209,6 +217,14 @@ def _tools(args: argparse.Namespace, **kw: Any) -> int:
         args.snapshot.parent.mkdir(parents=True, exist_ok=True)
         args.snapshot.write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n")
         _out(f"snapshot written: {args.snapshot}")
+    if args.write_data_lock:
+        lock = {
+            "sha256": schema_hash(tools, DATA_READS),
+            "tools": sorted(n for n in DATA_READS if n in offered),
+            "source": f"live tools/list {kw['now']().date().isoformat()}",
+        }
+        DATA_LOCK_PATH.write_text(json.dumps(lock, indent=1, sort_keys=True) + "\n")
+        _out(f"data lock written: {DATA_LOCK_PATH}")
     if args.write_lock:
         lock = {
             "sha256": schema_hash(tools),

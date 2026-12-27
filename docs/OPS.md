@@ -1256,6 +1256,7 @@ and `arc context show --kind unusual_options` still lists them until then.
   | `vol_term` | Cboe VIX9D/VIX/VIX3M/VVIX daily history | `vol_term` (contango/backwardation) | `options_slow` | 18:30 + 08:00 catch-up (E14.2, D60; was 09:00/16:45, both stored the previous close; catch-up 08:15 → 08:00 per D96) |
   | `macro_calendar` | federalreserve.gov FOMC page + BLS release ICS + BEA release ICS | `macro_calendar` | reference | 05:45 |
   | `ex_dividend` | Alpaca corporate actions | `ex_dividend` per ticker | reference | 06:15 |
+  | `earnings.robinhood` | Robinhood MCP `get_earnings_calendar` (needs the owner's Robinhood login) | `earnings_dates`, subject `market` | reference | 06:20 (E29.11, see "Earnings-date cross-check") |
 
   BLS rejects a User-Agent without a contact email (403): it is sent
   `ARC_EDGAR_USER_AGENT`, same as EDGAR. The self-computed unusual options detector
@@ -3965,6 +3966,37 @@ Side-by-side check (read-only; `--db` only stores the instrument map):
       .venv/bin/arc data quotes --tickers SPY,AAPL,MSFT --source both [--dte 35] \
           [--strikes 2] [--db <scratch.db>] [--json]
           # per OCC: bid/ask, spread, quote age, IV (+ source), delta for each source
+
+
+## E29.11 Earnings-date cross-check: Robinhood next to Finnhub (D143)
+
+Job `earnings.robinhood` (06:20 ET, trading days; a missed slot runs until 09:20) asks
+Robinhood for the next 30 days of reports for the active list, core tier and open
+underlyings (ETFs left out) in one `get_earnings_calendar` call. It writes one
+`earnings_dates` context entry per run: per stock both dates, Robinhood's before-open /
+after-close time and verified flag, and `agree` / `differ` / `robinhood_only` /
+`finnhub_only`. Old entries are superseded, not deleted. Nothing goes to `raw_docs`,
+because `next_earnings()` reads every `earnings` row there.
+
+- **Posts (#project-arc):** at most one `[Ops] Earnings dates disagree` line a day, only
+  for a new or changed disagreement. After 20 logged sessions, one summary: which source
+  matched the 8-K Item 2.02 filing date, and which short-premium opens Robinhood's date
+  would have blocked.
+- **Gate switch:** `earnings_robinhood_gate`, default off (Finnhub alone). On,
+  `earnings_blackout` uses the earlier of the two dates. It can only block more: a stock
+  Finnhub has no date for stays unknown and blocked. Turn it on with
+  `!arc set earnings_robinhood_gate on`. It covers propose, the ladder re-gate, swap
+  opens and the ML shadow menu. Risk's prompt facts and the held-position display still
+  show Finnhub's date; neither decides the blackout. Backtests have no Robinhood history.
+- **Source alert `feed:earnings_robinhood`:** opens while the last run failed or the
+  newest entry (TTL 2 sessions) has expired. Check `arc robinhood status`; an expired
+  login needs `arc robinhood login`.
+- **Tool list:** `DATA_READS` in `arc/broker/robinhood/data_reads.py`, pinned in
+  `data_schema_lock.json`, apart from the live allow-list and `schema_lock.json`. Drift
+  stops this job only. After reviewing a change:
+  `arc robinhood tools --write-data-lock`.
+
+      .venv/bin/arc routines run earnings.robinhood --db <scratch.db> --no-slack
 
 
 ## E29.4 Robinhood broker adapter: review, shadow, place (D142)

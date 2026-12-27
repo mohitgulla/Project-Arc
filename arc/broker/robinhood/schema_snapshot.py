@@ -17,11 +17,14 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict
 
 from arc.broker.robinhood.tools import ALLOWED_TOOLS
+
+if TYPE_CHECKING:
+    from collections.abc import Collection
 
 __all__ = ["LOCK_PATH", "SchemaCheck", "SchemaLock", "check_schema", "load_lock", "schema_hash"]
 
@@ -46,16 +49,17 @@ def _strip_descriptions(node: Any) -> Any:
     return node
 
 
-def _allowed_schemas(tools: list[dict[str, Any]]) -> dict[str, Any]:
+def _schemas(tools: list[dict[str, Any]], names: Collection[str]) -> dict[str, Any]:
     return {
         str(t["name"]): _strip_descriptions(t.get("inputSchema") or {})
         for t in tools
-        if isinstance(t, dict) and t.get("name") in ALLOWED_TOOLS
+        if isinstance(t, dict) and t.get("name") in names
     }
 
 
-def schema_hash(tools: list[dict[str, Any]]) -> str:
-    canon = json.dumps(_allowed_schemas(tools), sort_keys=True, separators=(",", ":"))
+def schema_hash(tools: list[dict[str, Any]], names: Collection[str] = ALLOWED_TOOLS) -> str:
+    """The hash over the tools in *names* (default: the live allow-list)."""
+    canon = json.dumps(_schemas(tools, names), sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canon.encode("utf-8")).hexdigest()
 
 
@@ -81,11 +85,15 @@ class SchemaCheck(BaseModel):
     changed: bool  # hash differs
 
 
-def check_schema(tools: list[dict[str, Any]], lock: SchemaLock | None = None) -> SchemaCheck:
+def check_schema(
+    tools: list[dict[str, Any]],
+    lock: SchemaLock | None = None,
+    names: Collection[str] = ALLOWED_TOOLS,
+) -> SchemaCheck:
     lock = lock or load_lock()
-    actual = schema_hash(tools)
-    offered = set(_allowed_schemas(tools))
-    missing = sorted(set(ALLOWED_TOOLS) - offered)
+    actual = schema_hash(tools, names)
+    offered = set(_schemas(tools, names))
+    missing = sorted(set(names) - offered)
     changed = actual != lock.sha256
     return SchemaCheck(
         ok=not changed and not missing,

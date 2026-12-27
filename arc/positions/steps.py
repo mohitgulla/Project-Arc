@@ -589,12 +589,12 @@ def _open_leg(
     from arc.pipeline.market import (
         cluster_correlations,
         cluster_matrix,
+        gate_earnings,
         limit_price,
         live_loss_cap,
         live_size_cap,
         market_snapshot,
         market_trend,
-        next_earnings,
         portfolio_names,
         price_structure,
         proposal_betas,
@@ -635,7 +635,7 @@ def _open_leg(
         return f"swap {sw['id']} cancelled: open could not be re-priced"
     st = priced.structure
     now = ctx.clock()  # E5.2b: judge quote age against a clock read after the fetch
-    earnings = next_earnings(ctx.conn, [t], _today(ctx))
+    earnings = gate_earnings(ctx.conn, settings, [t], _today(ctx), now=now)
     market = market_snapshot(
         priced.contracts,
         earnings,
