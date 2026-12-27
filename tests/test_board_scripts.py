@@ -72,7 +72,9 @@ def test_ready_card_is_held_while_a_parent_pr_is_open(
     module, calls = gate
     _prs(module, monkeypatch, OPEN_PARENT)
     notes = module.enforce_merge_order(_board("ready"))
-    assert len(notes) == 1 and "held" in notes[0]
+    assert notes == [
+        "• :hourglass_flowing_sand: On hold: `t_child` **C** · waiting for [PR #7](u) to merge"
+    ]
     assert calls[0][:2] == ("block", "t_child") and "[awaiting-merge]" in calls[0][-1]
 
 
@@ -81,7 +83,8 @@ def test_gated_card_is_released_once_the_parent_pr_merged(
 ) -> None:
     module, calls = gate
     _prs(module, monkeypatch, [])
-    module.enforce_merge_order(_board("blocked", "[awaiting-merge] D17: waiting"))
+    notes = module.enforce_merge_order(_board("blocked", "[awaiting-merge] D17: waiting"))
+    assert notes == ["• :arrow_forward: Released: `t_child` **C** · parent PRs merged"]
     assert [c[0] for c in calls] == ["unblock", "comment"]
 
 
@@ -103,9 +106,24 @@ def test_new_card_thread_is_subscribed_as_the_arc_profile(
     conn = _board("blocked")
     conn.execute("ALTER TABLE tasks ADD COLUMN created_at REAL")
     conn.execute("CREATE TABLE kanban_notify_subs (task_id TEXT, platform TEXT, thread_id TEXT)")
-    module.ensure_threads(conn, {"threads": {}}, "token")
+    notes = module.ensure_threads(conn, {"threads": {}}, "token")
+    assert notes == [f"• :ticket: New card: `t_child` **C** · [thread]({module._permalink('1.2')})"]
     subscribe = next(c for c in calls if c[0] == "notify-subscribe")
     assert subscribe[subscribe.index("--notifier-profile") + 1] == "arc"
+
+
+@pytest.mark.parametrize("has_pr", [True, False])
+def test_closed_card_lists_its_merged_pr_then_done(
+    gate: tuple[ModuleType, list[tuple[str, ...]]], monkeypatch: pytest.MonkeyPatch, has_pr: bool
+) -> None:
+    module, _ = gate
+    _prs(module, monkeypatch, [])
+    monkeypatch.setattr(module, "_pr_list", lambda state: OPEN_PARENT if has_pr else [])
+    monkeypatch.setattr(module, "_slack_update", lambda token, ts, text: None)
+    monkeypatch.setattr(module, "_save_state", lambda state: None)
+    notes = module.mark_closed(_board("todo"), {"threads": {"t_parent": "1.2"}}, "token")
+    merged = ["• :twisted_rightwards_arrows: [PR #7](u) is merged for P"] if has_pr else []
+    assert notes == [*merged, "• :white_check_mark: Done: `t_parent` **P**"]
 
 
 def test_sync_vendors_shared_references_into_the_skill(tmp_path: Path) -> None:
