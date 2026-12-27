@@ -328,6 +328,10 @@ def _make_parser() -> argparse.ArgumentParser:
 
     add_health_parser(sub)
 
+    from arc.watcher.cli import add_watch_parser
+
+    add_watch_parser(sub)
+
     from arc.slack.render_cli import add_slack_parser
 
     add_slack_parser(sub)
@@ -1294,6 +1298,12 @@ def main(argv: list[str] | None = None) -> int:
         from arc.monitoring.cli import run_health
 
         return run_health(args)
+
+    if args.command == "watch":
+        from arc.watcher.cli import run_watch
+
+        _log_to_stderr()
+        return run_watch(args)
 
     if args.command == "context":
         from arc.routines.cli import run_context

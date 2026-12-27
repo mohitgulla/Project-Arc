@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import datetime as dt
 import os
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import structlog
 from alpaca.common.exceptions import APIError
@@ -22,6 +22,7 @@ from alpaca.data.historical.option import OptionHistoricalDataClient
 from alpaca.data.historical.stock import StockHistoricalDataClient
 from alpaca.data.requests import (
     OptionChainRequest,
+    OptionSnapshotRequest,
     StockBarsRequest,
     StockLatestQuoteRequest,
 )
@@ -42,8 +43,12 @@ from arc.utils.calendar import ET, now_et
 from arc.utils.http_retry import ReadRetryPolicy, install_read_retry
 from arc.utils.ratelimit import AccountRateBucket, bucket_path
 
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
 log = structlog.get_logger()
 
+SNAPSHOT_BATCH = 100  # Alpaca's limit of symbols per snapshot request
 _STALE_SECONDS = STALE_SECONDS  # 15 minutes (arc.data.quality)
 
 
@@ -111,6 +116,11 @@ def _get_keys(api_key: str | None = None, secret_key: str | None = None) -> tupl
         )
         raise RuntimeError(msg)
     return api_key, secret_key
+
+
+def alpaca_keys() -> tuple[str, str]:
+    """The production paper account's keys from the environment (E31.2 bar stream)."""
+    return _get_keys()
 
 
 def _as_date(v: object) -> dt.date | None:
@@ -365,6 +375,42 @@ class AlpacaMarketData:
             flagged=sum(1 for c in contracts if c.is_flagged),
         )
         return contracts
+
+    def option_quotes(self, occ_symbols: Iterable[str]) -> dict[str, OptionContract]:
+        """OCC symbol → quote and greeks from the snapshot endpoint (unquoted: absent)."""
+        symbols = list(dict.fromkeys(occ_symbols))
+        out: dict[str, OptionContract] = {}
+        for i in range(0, len(symbols), SNAPSHOT_BATCH):
+            req = OptionSnapshotRequest(
+                symbol_or_symbols=symbols[i : i + SNAPSHOT_BATCH], feed=self._options_feed
+            )
+            snapshots = self._option_client.get_option_snapshot(req)
+            now = now_et()
+            for symbol, snap in snapshots.items():
+                q, g = snap.latest_quote, snap.greeks
+                if q is None:
+                    continue
+                parsed = _parse_occ_symbol(symbol)
+                greeks = None
+                if g is not None:
+                    greeks = OptionGreeks(
+                        delta=g.delta, gamma=g.gamma, theta=g.theta, vega=g.vega, rho=g.rho
+                    )
+                out[symbol] = OptionContract(
+                    symbol=symbol,
+                    underlying=parsed["underlying"],
+                    expiration=parsed["expiration"],
+                    strike=parsed["strike"],
+                    option_type=parsed["option_type"],
+                    bid=q.bid_price,
+                    ask=q.ask_price,
+                    mid=(q.bid_price + q.ask_price) / 2.0,
+                    implied_volatility=snap.implied_volatility,
+                    greeks=greeks,
+                    quote_timestamp=q.timestamp,
+                    quality_flags=_check_quality(symbol, q.bid_price, greeks, q.timestamp, now),
+                )
+        return out
 
     def _contract_facts(
         self, underlying: str, exp_start: dt.date, exp_end: dt.date

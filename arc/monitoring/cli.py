@@ -133,6 +133,7 @@ def run_checks(
         checks.momentum_coverage(conn, routines, now, stale_after_days=_momentum_stale_days()),
         checks.scout_coverage(conn, routines, now),  # E13.7
         checks.stuck_runs(conn, ms, now),
+        checks.watcher_liveness(conn, ms, now),  # E31.2
         checks.stranded_events(conn, routines, now),
         checks.approvals_unposted(conn, routines, now),
         checks.iv_crosscheck(conn, routines, now),

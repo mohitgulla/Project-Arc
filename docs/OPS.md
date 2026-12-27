@@ -4107,6 +4107,59 @@ needs code: one entry in `INPUTS` (`arc/rules/inputs.py`).
 - The alert (`exit_rule_input:<rule>:<structure>`, journal code `exit:rule_input`) is
   raised once when the problem starts and closed when the inputs are readable again.
 
+## E31.2 Trigger watcher (D146)
+
+`arc watch run` holds one Alpaca stream open during market hours and evaluates the rules in
+`config/rules.yaml` as data arrives. **It only logs.** It never proposes or orders; an
+import-linter contract keeps the broker, execution, approvals, gate, pipeline and LLM
+clients out of `arc/watcher/`.
+
+| what wakes it | what it evaluates |
+|---|---|
+| each new 1-minute bar (SPY, QQQ, IWM; IEX) | every entry rule for that symbol |
+| leg quotes, every 30s, while a structure is open | every exit rule for each open structure |
+
+Bars are only the wake-up. The rule inputs are the last completed daily closes (Alpaca SIP),
+VIX/VIX3M (`vol_term`), 30-day IV (`iv_daily`), the `macro_calendar` context and leg quotes.
+Leg quotes come from the indicative feed: enough to log a trigger, never to price an order.
+
+**Install (owner, once, after merge):** `hermes/watcher/install.sh`. It loads the LaunchAgent
+`com.projectarc.watcher`, which starts the runner every 2 minutes. Outside market hours, or
+when a watcher already holds the `trigger-watcher` lock, the runner exits at once. In a
+session it runs from 10 minutes before the open to the close, so a crash costs about 2
+minutes. Re-run the installer after merging a change to `arc/watcher`, `arc/rules` or their
+config. To remove it, use `--uninstall` and set `monitoring.watcher.enabled: false`.
+
+**Read a session:** `arc watch log [--day YYYY-MM-DD] [--json]`. It shows bars received,
+duplicates, late bars, bar delay, leg quote age and every rule event. The process log is
+`data/logs/watcher.jsonl`; start-up failures go to `data/logs/watcher.launchd.log`.
+
+**Records (`rule_events`):** one row when a rule's state changes for a symbol or structure,
+and one per would-be trigger, with inputs, data time, arrival time and detection time. Fire
+times are read back from this table, so a restart does not fire twice. A rule with neither
+`cooldown` nor `max_fires_per_session` triggers once each time its conditions turn true.
+
+**Probes** in `config/watcher.yaml` exercise the service while `rules:` is empty. They are not
+strategies, raise no alerts and must never be wired to an order.
+
+| problem | what happens |
+|---|---|
+| disconnect or refused connection | reconnect after 1s, doubling to 30s; subscribe again |
+| connected but no bar for 150s | drop the connection and reconnect |
+| a symbol's newest bar is older than `freshness.minute_1` | its entry rules read unknown; one `watcher_bars` alert, one post when bars return |
+| an entry rule's input is missing or stale | one `watcher_input:<input>:<symbol or market>` alert |
+| an exit rule's input is missing or stale | E31.1's `exit_rule_input` alert |
+| no heartbeat for 5 minutes in market hours | `arc health check` raises `watcher_stale` |
+
+**Connection limit (checked 2026-12-26 on the test account):** one connection per endpoint
+and account. A second one to `v2/iex` got error 406 `connection limit exceeded`; the option
+stream is a separate endpoint and connected alongside it. No other Arc code opens an Alpaca
+stream, so nothing competes today. Do not run a second watcher on the production keys.
+
+**Known input gaps:** `iv_daily` has no IWM rows after 2026-10-09 because `iv.record` does not
+cover IWM, so `iv_minus_rv_pts` is stale for IWM. `sessions_to_cpi` is unknown until BLS lists
+its 2027 dates.
+
 ## E29.5 Live runbook: ARC_ENV=live on Robinhood (D142)
 
 > Robinhood: "You are ultimately responsible for the trades your AI agent places."

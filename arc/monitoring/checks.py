@@ -11,6 +11,7 @@
 - :func:`tick_slow`       E8.2a: ticks taking > ``tick_slow_after`` (E5.10
   ``tick_duration_ms``) or p90 spacing > 1.5 x ``tick.interval``.
 - :func:`tick_staleness`  no ``tick`` heartbeat for ``tick_stale_after``.
+- :func:`watcher_liveness` E31.2: no trigger-watcher heartbeat during market hours.
 - :func:`stuck_runs`      a ``routine_runs`` row still ``running`` after ``stuck_after``.
 - :func:`earnings_coverage` E4.1d: ``coverage:earnings`` while no earnings doc is
   newer than ``earnings_stale_after`` and the universe has a non-ETF ticker.
@@ -53,7 +54,7 @@ from arc.journal.legacy import cutovers as legacy_cutovers
 from arc.journal.legacy import legacy_names
 from arc.monitoring.store import HeartbeatRepo
 from arc.routines.schedule import catchup_deadline, slots_between
-from arc.utils.calendar import ET, is_session, previous_session, session_close
+from arc.utils.calendar import ET, is_session, previous_session, session_close, session_open
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -572,6 +573,35 @@ def tick_staleness(
         return CheckResult("tick", "failed", f"stale: {minutes} min", (f,))
     note = f"last tick {minutes} min ago ({tick_id}, {last.status})"
     return CheckResult("tick", "ok", note)
+
+
+def watcher_liveness(
+    conn: sqlite3.Connection, settings: MonitoringSettings, now: _dt.datetime
+) -> CheckResult:
+    """E31.2: judged only in market hours, and only once the watcher has ever run."""
+    cfg = settings.watcher
+    last = HeartbeatRepo(conn).latest("watcher")
+    if not cfg.enabled or last is None:
+        return CheckResult("watcher", "ok", "never started" if cfg.enabled else "off")
+    day = now.astimezone(ET).date()
+    if not is_session(day) or not session_open(day) + cfg.stale_after < now < session_close(day):
+        return CheckResult("watcher", "ok", "outside market hours")
+    minutes = int((now - last.at).total_seconds() // 60)
+    if now - last.at <= cfg.stale_after:
+        # Missing bars are alerted by the watcher itself.
+        severity: Severity = "ok" if last.status == "ok" else "degraded"
+        return CheckResult("watcher", severity, f"last heartbeat {minutes} min ago ({last.status})")
+    f = Finding(
+        key="watcher_stale",
+        kind="watcher_stale",
+        severity="failed",
+        message=(
+            f"trigger watcher: last heartbeat {last.at.astimezone(ET):%m-%d %H:%M %Z} "
+            f"({minutes} min ago); see data/logs/watcher.launchd.log"
+        ),
+        detail={"last_heartbeat": last.at.isoformat()},
+    )
+    return CheckResult("watcher", "failed", f"stale: {minutes} min", (f,))
 
 
 def stuck_runs(
