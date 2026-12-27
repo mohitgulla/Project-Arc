@@ -1,0 +1,23 @@
+# E30.9 part B (D146): the put spread only on a pullback inside an uptrend. Fixed before any result.
+# Run: arc backtest index --spec config/index_studies/two-way-pullback.yaml   (dev data only)
+# The 5% and the 252 sessions are the card's own numbers; nothing was tuned.
+# Pass rule: D146 unchanged, plus at least 30 trades. SPY decides.
+name: two-way-pullback
+question: Does the put spread earn more when SPY is in an uptrend but at least 5% off its high?
+underlyings: [SPY, QQQ, IWM]  # SPY decides; QQQ and IWM are sign checks
+structures:
+  - {kind: bull_put, delta: 0.16}
+widths: [5]
+dte_targets: [30]
+entry_rules:
+  freshness: {daily_close_sessions: 0, minute_1: 3m, quote: 1m}
+  rules:
+    pullback:
+      side: entry
+      description: SPY closed above its 200-session average, at least 5% below its 252-session high
+      when: {all: [spy_vs_sma200_pct > 0, spy_vs_high252_pct <= -5]}
+min_trades: 30
+block_months: 2
+# The same 328 cells as two-way-bear.yaml. This run has 8 rows, so 328 - 8 = 320.
+prior_cells: 320
+resamples: 70000

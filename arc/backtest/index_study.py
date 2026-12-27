@@ -222,6 +222,9 @@ class IndexSpec(BaseModel):
     prior_cells: int = Field(
         0, ge=0, description="Cells already viewed in earlier runs, added to the correction"
     )
+    min_trades: int | None = Field(
+        None, ge=1, description="Pass rule: a cell with fewer trades cannot pass (E30.9)"
+    )
 
     @field_validator("underlyings", "widths", "dte_targets", "fills", "structures")
     @classmethod
@@ -316,7 +319,8 @@ def read_index_spec(path: Path | str) -> IndexSpec:
 
 def spec_hash(spec: IndexSpec) -> str:
     doc = spec.model_dump(mode="json", by_alias=True)
-    for key in ("entry_rules", "exit_rules"):  # keeps the hash of specs from before them
+    # Fields added later are left out when unset, so older specs keep their hash.
+    for key in ("entry_rules", "exit_rules", "min_trades"):
         if doc[key] is None:
             del doc[key]
     return document_hash(doc)

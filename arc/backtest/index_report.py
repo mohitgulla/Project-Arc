@@ -69,6 +69,7 @@ __all__ = [
     "render_index_report",
     "run_index_study",
     "summarize_cells",
+    "take_trades",
     "worst_month",
 ]
 
@@ -170,16 +171,24 @@ def _ci(draws: np.ndarray, level: float) -> tuple[float, float]:
     return float(np.quantile(draws, a)), float(np.quantile(draws, 1.0 - a))
 
 
-def _live_equity(trades: pd.DataFrame) -> tuple[list[dt.date], np.ndarray, int]:
-    """``(sessions, cumulative P&L in dollars, trades taken)`` for one cell and fill level.
+def take_trades(trades: pd.DataFrame) -> list[Any]:
+    """The trades one account takes, in entry order (rows of *trades* as named tuples).
 
-    A trade is skipped while ``MAX_OPEN`` are open; one closing that day frees its slot. Open
-    trades count at mid less the entry slippage, and an unmarked close keeps the last mark.
+    A trade is skipped while ``MAX_OPEN`` are open; one closing that day frees its slot.
     """
     taken: list[Any] = []
     for tr in trades.sort_values("entry_date").itertuples():
         if sum(o.exit_date > tr.entry_date for o in taken) < MAX_OPEN:
             taken.append(tr)
+    return taken
+
+
+def _live_equity(trades: pd.DataFrame) -> tuple[list[dt.date], np.ndarray, int]:
+    """``(sessions, cumulative P&L in dollars, trades taken)`` for one cell and fill level.
+
+    Open trades count at mid less the entry slippage, and an unmarked close keeps the last mark.
+    """
+    taken = take_trades(trades)
     days = sessions_between(taken[0].entry_date, max(t.exit_date for t in taken))
     at = {d: i for i, d in enumerate(days)}
     pnl = np.zeros(len(days))
@@ -308,8 +317,11 @@ def compare_exits(trades: pd.DataFrame, spec: IndexSpec) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def pass_rule(cells: pd.DataFrame) -> pd.DataFrame:
+def pass_rule(cells: pd.DataFrame, *, min_trades: int | None = None) -> pd.DataFrame:
     """The dev conditions of D146 per cell; the largest fill level is the stress fill.
+
+    With *min_trades*, a cell with fewer trades does not pass, whatever its figures. A year
+    without a trade is not a positive year.
 
     Drawdown is a share of the starting account, never looser than of the running peak.
     Pooled rows have no single account, so they are not judged.
@@ -322,6 +334,7 @@ def pass_rule(cells: pd.DataFrame) -> pd.DataFrame:
         worst_fill = bool(stress["delta_adj"] > 0)
         years = sum(v > 0 for v in base["delta_adj_by_year"].values())
         dd = 100.0 * float(base["max_dd_usd"]) / ACCOUNT_USD
+        enough = min_trades is None or int(base["n"]) >= min_trades
         rows.append(
             {
                 "underlying": und,
@@ -330,7 +343,9 @@ def pass_rule(cells: pd.DataFrame) -> pd.DataFrame:
                 "positive_at_stress_fill": worst_fill,
                 "positive_years": years,
                 "drawdown_pct": dd,
-                "passes": ci
+                "enough_trades": enough,
+                "passes": enough
+                and ci
                 and worst_fill
                 and years >= MIN_POSITIVE_YEARS
                 and dd <= MAX_DRAWDOWN_PCT,
@@ -569,13 +584,15 @@ def render_index_report(
     ]
     lines += _table(head, rows) if rows else ["No trades."]
     if rows:
+        fewest = meta["spec"]["min_trades"]
         lines += [
             "",
             "## Pass rule (D146, dev part)",
             "",
             f"Delta-adjusted: corrected CI above 0, positive at the worst fill, "
             f"{MIN_POSITIVE_YEARS} positive years. Drawdown <= {MAX_DRAWDOWN_PCT:g}% of "
-            f"${ACCOUNT_USD:g} at one contract and {MAX_OPEN} positions.",
+            f"${ACCOUNT_USD:g} at one contract and {MAX_OPEN} positions."
+            + (f" At least {fewest} trades." if fewest else ""),
             "",
             *_table(
                 ["underlying", "strategy", "CI", "worst fill", "years > 0", "drawdown %", "passes"],
@@ -587,9 +604,9 @@ def render_index_report(
                         "yes" if p.positive_at_stress_fill else "no",
                         str(p.positive_years),
                         f"{p.drawdown_pct:.0f}",
-                        "**yes**" if p.passes else "no",
+                        "**yes**" if p.passes else "no" if p.enough_trades else "too few trades",
                     ]
-                    for p in pass_rule(cells).itertuples()
+                    for p in pass_rule(cells, min_trades=fewest).itertuples()
                 ],
             ),
         ]
