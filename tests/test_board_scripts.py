@@ -94,6 +94,20 @@ def test_card_blocked_for_another_reason_is_left_alone(
     assert calls == []
 
 
+def test_new_card_thread_is_subscribed_as_the_arc_profile(
+    gate: tuple[ModuleType, list[tuple[str, ...]]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module, calls = gate
+    monkeypatch.setattr(module, "_slack_post", lambda token, text: "1.2")
+    monkeypatch.setattr(module, "_save_state", lambda state: None)
+    conn = _board("blocked")
+    conn.execute("ALTER TABLE tasks ADD COLUMN created_at REAL")
+    conn.execute("CREATE TABLE kanban_notify_subs (task_id TEXT, platform TEXT, thread_id TEXT)")
+    module.ensure_threads(conn, {"threads": {}}, "token")
+    subscribe = next(c for c in calls if c[0] == "notify-subscribe")
+    assert subscribe[subscribe.index("--notifier-profile") + 1] == "arc"
+
+
 def test_sync_vendors_shared_references_into_the_skill(tmp_path: Path) -> None:
     sync = _load(SYNC)
     skill = tmp_path / "src" / "skills" / "demo"
