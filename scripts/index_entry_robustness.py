@@ -15,6 +15,9 @@ what the pre-set pass rule says; these checks say how far to trust it.
 4. **Other entry days**: the same cell and rules, entered on the 2nd to 5th session of each
    week instead of the 1st. This views new outcomes: 8 more cells (4 days, with and without
    the rules).
+5. **Yesterday's inputs** (added after seeing 1-4, before its own output): the study reads the
+   close it also fills at, which live cannot do. Same trades, with the three market rules read
+   at the previous session's close and the event rule on the entry day. One more cell.
 """
 
 from __future__ import annotations
@@ -37,7 +40,7 @@ if str(ROOT) not in sys.path:
 from scripts.index_study_reprice import black, chain  # noqa: E402
 
 RULE = "all_four"
-EXTRA_CELLS = 8
+EXTRA_CELLS = 9
 FULL_LOSS = -90.0  # net return, % of max loss
 out = sys.stdout.write
 
@@ -132,15 +135,19 @@ def main(argv: list[str] | None = None) -> int:
         live_drawdown,
         month_bootstrap,
     )
-    from arc.backtest.index_study import IndexData, IndexSpec, simulate
-    from arc.utils.calendar import sessions_between
+    from arc.backtest.index_study import IndexData, read_index_spec, simulate, spec_hash
+    from arc.utils.calendar import previous_session, sessions_between
 
     ap = argparse.ArgumentParser(description="Robustness of the E30.4 pass")
     ap.add_argument("run_dir", type=Path)
     ap.add_argument("--data-dir", type=Path, default=Path("data"))
     args = ap.parse_args(argv)
     meta = json.loads((args.run_dir / "summary.json").read_text())
-    spec = IndexSpec.model_validate(meta["spec"]).model_copy(update={"underlyings": ["SPY"]})
+    spec = read_index_spec(ROOT / "config" / "index_studies" / f"{meta['name']}.yaml")
+    if spec_hash(spec) != meta["spec_hash"]:
+        sys.stderr.write("the committed spec is not the one this run used\n")
+        return 1
+    spec = spec.model_copy(update={"underlyings": ["SPY"]})
     m = meta["cells"] + meta["prior_cells"]
     level, wider = (1 - 0.1 / n for n in (m, m + EXTRA_CELLS))
     decisions = pd.read_csv(args.run_dir / "decisions.csv")
@@ -224,6 +231,26 @@ def main(argv: list[str] | None = None) -> int:
     out(f"corrected {[round(x, 1) for x in _ci(draws, wider)]}\n")
     worst = p[p["net"] <= FULL_LOSS]
     out(f"   Full losses entered on: {', '.join(str(d) for d in sorted(worst['entry_date']))}\n")
+
+    before = {previous_session(d): d for d in sorted(set(base["entry_date"]))}
+    late = decide_entries(data, spec, list(before)).assign(
+        entry_date=lambda x: x["entry_date"].map(before)
+    )
+    late = late[late["rule"].isin(["uptrend", "contango", "iv_over_rv"])]
+    today = decisions[(decisions["rule"] == "no_event") & (decisions["underlying"] == "SPY")]
+    votes = pd.concat([late, today[today["entry_date"].isin(before.values())]])
+    ok = votes.groupby("entry_date")["outcome"].agg(lambda o: len(o) == 4 and (o == "fire").all())
+    a = base[base["entry_date"].isin(ok[ok].index)]
+    draws = month_bootstrap(
+        a["r"], a["entry_date"], block_months=2, resamples=spec.resamples, seed=spec.seed
+    )
+    year = a.groupby(pd.to_datetime(a["entry_date"]).dt.year)["r"].agg(["count", "mean"])
+    out(f"\n5. Yesterday's inputs: {len(a)} trades, {len(set(a['entry_date']) & fires)} shared, ")
+    out(f"{int((a['net'] <= FULL_LOSS).sum())} full losses, net {a['net'].mean():+.1f}, ")
+    out(f"delta-adj {a['r'].mean():+.1f}, 90% CI {[round(x, 1) for x in _ci(draws, 0.9)]}, ")
+    out(f"corrected {[round(x, 1) for x in _ci(draws, wider)]}, ")
+    out(f"drawdown {100 * live_drawdown(a)[0] / ACCOUNT_USD:.0f}%\n   by year (n, mean): ")
+    out(", ".join(f"{y}: {int(c)}, {v:+.1f}" for y, c, v in year.itertuples()) + "\n")
     return 0
 
 

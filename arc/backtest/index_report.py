@@ -361,8 +361,8 @@ def _rule_lines(meta: dict[str, Any], gaps: pd.DataFrame) -> list[str]:
                     f"{g.delta_adj_gap:+.1f}",
                     f"[{g.delta_adj_gap_lo:+.1f}, {g.delta_adj_gap_hi:+.1f}]",
                     f"[{g.delta_adj_gap_lo_corr:+.1f}, {g.delta_adj_gap_hi_corr:+.1f}]",
-                    f"{g.rot_return:.0%}",
-                    f"{g.rot_drawdown:.0%}",
+                    "-" if math.isnan(g.rot_return) else f"{g.rot_return:.0%}",
+                    "-" if math.isnan(g.rot_drawdown) else f"{g.rot_drawdown:.0%}",
                 ]
                 for g in gaps.itertuples()
             ],
