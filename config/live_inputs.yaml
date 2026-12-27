@@ -57,6 +57,7 @@ jobs:
     - backtest.recon
     - experiments.evaluate
     - history.topup
+    - index.spreads
     - ml.refresh
     - ml.retrain
 

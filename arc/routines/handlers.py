@@ -1121,6 +1121,103 @@ def history_topup_source(
     return JobResult(summary=res.summary(), metrics=res.metrics())
 
 
+INDEX_SPREADS_DOWN_DAY = "index_spreads:down_notice"
+
+
+def index_spreads_source(
+    ctx: JobContext,
+    alpaca: Any | None = None,
+    robinhood: Any | None = None,
+    sleep: Callable[[float], None] | None = None,
+) -> JobResult:
+    """E30.6 (D146): log quoted $5-wide SPY/QQQ/IWM spreads every 5 minutes. Never orders.
+
+    One 10-minute slot takes ``samples`` samples ``sample_gap_s`` apart, each only while
+    the market is open. A run that reads no spread at all is a skip with one notice per
+    day (an expired Robinhood login would otherwise alert every 10 minutes).
+    """
+    import datetime as _dt
+    import time as _time
+
+    from arc.data.spread_log import Record, SpreadLogSettings, append_records, sample
+    from arc.routines.runs import RoutineStateRepo
+    from arc.utils.calendar import is_open
+
+    # The generic source keys share the block with this job's own options.
+    cfg = SpreadLogSettings.model_validate(
+        {k: v for k, v in ctx.options.items() if k not in ("label", "about", "reference")}
+    )
+    data_dir = cfg.data_dir if cfg.data_dir.is_absolute() else _REPO_ROOT / cfg.data_dir
+    if not is_open(ctx.clock()):
+        msg = "market closed"
+        raise JobSkippedError(msg)
+    if alpaca is None:  # pragma: no cover - live Alpaca keys
+        from alpaca.data.historical.option import OptionHistoricalDataClient
+
+        from arc.data.alpaca import AlpacaMarketData, _get_keys
+
+        key, secret = _get_keys()
+        # An injected option client turns off the open-interest and volume requests:
+        # only the chain snapshot is read.
+        alpaca = AlpacaMarketData(
+            OptionHistoricalDataClient(api_key=key, secret_key=secret), options_feed="indicative"
+        )
+    if robinhood is None:  # pragma: no cover - live OAuth token store
+        from arc.data.source import robinhood_market
+
+        robinhood = robinhood_market(ctx.settings, conn=ctx.conn, now=ctx.clock)
+    records: list[Record] = []
+    taken = 0
+    for i in range(cfg.samples):
+        slot = ctx.scheduled_for + _dt.timedelta(seconds=i * cfg.sample_gap_s)
+        wait = (slot - ctx.clock()).total_seconds()
+        if wait > 0:
+            (sleep or _time.sleep)(wait)
+        if not is_open(ctx.clock()):
+            break
+        ctx.heartbeat()
+        got = sample(
+            alpaca,
+            robinhood,
+            tickers=cfg.tickers,
+            dte_targets=cfg.dte_targets,
+            slot=slot,
+            clock=ctx.clock,
+        )
+        append_records(data_dir, got)
+        records += got
+        taken += 1
+    rh = [r.robinhood.status if r.robinhood else "missed" for r in records]
+    al = [r.alpaca.status if r.alpaca else "missed" for r in records]
+    metrics = {
+        "samples": taken,
+        "spreads": len(records),
+        "robinhood_ok": rh.count("ok"),
+        "robinhood_stale": rh.count("stale"),
+        "alpaca_ok": al.count("ok"),
+        "alpaca_stale": al.count("stale"),
+        "missed": rh.count("missed"),
+    }
+    if not metrics["robinhood_ok"]:
+        why = next((r.miss for r in records if r.miss), "no usable Robinhood quote")
+        state = RoutineStateRepo(ctx.conn)
+        day = ctx.now.astimezone(ET).date().isoformat()
+        notice = ""
+        if state.get(INDEX_SPREADS_DOWN_DAY) != day:
+            state.set(INDEX_SPREADS_DOWN_DAY, day, now=ctx.now)
+            notice = f"index spread log has no usable quotes ({why}); today may not count"
+        msg = f"no usable quotes: {why}"
+        raise JobSkippedError(msg, notice=notice)
+    ctx.record_input("index_spreads", "robinhood+alpaca", metrics, count=len(records))
+    return JobResult(
+        summary=(
+            f"{taken} samples, {metrics['robinhood_ok']}/{len(records)} spreads quoted "
+            f"({metrics['robinhood_stale']} stale)"
+        ),
+        metrics=metrics,
+    )
+
+
 def _topup_running(conn: sqlite3.Connection) -> bool:
     """A ``history.topup`` run still ``running`` with a live pid (E26.3 yields to it)."""
     from arc.routines.runs import pid_alive
@@ -3645,6 +3742,7 @@ BUILTIN_HANDLERS: Mapping[str, str] = {
     "iv.record": "arc.routines.handlers:iv_record_source",  # E4.12 (D55) daily 30-DTE IV
     "iv.backfill": "arc.routines.handlers:iv_backfill_source",  # E16.1 (D76) / D81 pre-market
     "history.topup": "arc.routines.handlers:history_topup_source",  # E7.13 (D84) nightly Theta
+    "index.spreads": "arc.routines.handlers:index_spreads_source",  # E30.6 (D146) quotes only
     "backtest.studies": "arc.routines.handlers:backtest_studies_source",  # E26.3 (D121)
     "backtest.recon": "arc.routines.handlers:backtest_recon_source",  # E7.22 (D125) weekly
     "ml.refresh": "arc.routines.handlers:ml_refresh_source",  # E27.4 (D126) nightly
