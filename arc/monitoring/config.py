@@ -116,6 +116,20 @@ class BackupSettings(BaseModel):
         return _dur(v)
 
 
+class MacroDatesCheck(BaseModel):
+    """E32.3: the CPI and Fed dates the event rule reads."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    no_date_within: _dt.timedelta = _dt.timedelta(days=60)
+    file_min_left: _dt.timedelta = _dt.timedelta(days=90)
+
+    @field_validator("no_date_within", "file_min_left", mode="before")
+    @classmethod
+    def _durations(cls, v: Any) -> Any:
+        return _dur(v)
+
+
 class LogSettings(BaseModel):
     """Structured JSON-lines log written by unattended commands (tick, health)."""
 
@@ -160,6 +174,7 @@ class MonitoringSettings(BaseModel):
     remote_access: RemoteAccessCheck = Field(default_factory=RemoteAccessCheck)
     watcher: WatcherCheck = Field(default_factory=WatcherCheck)
     backup: BackupSettings = Field(default_factory=BackupSettings)
+    macro_dates: MacroDatesCheck = Field(default_factory=MacroDatesCheck)
     log: LogSettings = Field(default_factory=LogSettings)
 
     @field_validator(

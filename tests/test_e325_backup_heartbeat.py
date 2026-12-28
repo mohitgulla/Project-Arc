@@ -203,6 +203,7 @@ def _finding(key: str, severity: Any = "failed", **detail: Any) -> CheckResult:
         ("missed:vol_term:2026-12-28", {}, "degraded"),
         ("tick_slow", {}, "degraded"),
         ("feed:earnings_robinhood", {}, "degraded"),
+        ("feed:macro_dates:none:cpi", {}, "degraded"),
         ("remote_tower", {}, "degraded"),
     ],
 )

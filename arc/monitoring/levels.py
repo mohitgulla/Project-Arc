@@ -25,6 +25,7 @@ DEGRADED_PREFIXES: tuple[str, ...] = (
     "feed:tier:",
     "feed:symbol_master",
     "feed:earnings_robinhood",
+    "feed:macro_dates:",  # E32.3: entries wait while a date is unknown, exits do not
     "iv_crosscheck",
     "remote_hermes",  # a web page is down; trading and alerts are not
     "remote_tower",

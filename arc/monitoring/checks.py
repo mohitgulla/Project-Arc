@@ -27,6 +27,8 @@
 - :func:`oi_coverage`    E2.5c: open interest unknown for most names of the last run.
 - :func:`tier_admissions` E2.5c: trending / discovery admitted no name two sessions in a row.
 - :func:`symbol_master`  E2.5c: the symbol list has no optionable name, or old broker flags.
+- :func:`macro_dates`    E32.3: no CPI or Fed date close enough, sources that disagree
+  about one, or a committed date file that is about to run out.
 - :func:`stranded_events` E6.2e: a dispatched event with no run after ``tick.dispatch_grace``.
 - :func:`approvals_unposted` E6.1b: a pending approval request older than one tick
   with no Slack card (its post failed and keeps failing).
@@ -1174,6 +1176,98 @@ def symbol_master(master: SymbolMaster | None) -> CheckResult:
         detail={"optionable": master.optionable},
     )
     return CheckResult("symbol_master", severity, what, (f,))
+
+
+MACRO_JOB = "macro_calendar"
+MACRO_DATES = "feed:macro_dates:"
+
+
+def macro_dates(
+    conn: sqlite3.Connection,
+    routines: RoutinesConfig,
+    settings: MonitoringSettings,
+    now: _dt.datetime,
+    *,
+    dates_file: Path | None = None,
+) -> CheckResult:
+    """E32.3: the CPI and Fed dates the event rule reads, per kind.
+
+    - ``feed:macro_dates:none:<kind>``     no date within ``no_date_within``. Reads the same
+      entry as the rule inputs, so a job that stopped running shows here too.
+    - ``feed:macro_dates:dispute:<kind>``  sources disagree about a close date.
+    - ``feed:macro_dates:file:<kind>``     the committed file has less than ``file_min_left``.
+    """
+    from arc.context.kinds import MacroCalendarPayload
+    from arc.context.store import ContextStore
+    from arc.ingest.macro_dates import DATES_FILE, RULE_KINDS, load_macro_dates
+
+    name = "macro_dates"
+    if MACRO_JOB not in routines.jobs():
+        return CheckResult(name, "ok", "not judged: job disabled")
+    cfg = settings.macro_dates
+    today = now.astimezone(ET).date()
+    findings: list[Finding] = []
+    seen: list[str] = []
+
+    def add(what: str, severity: Severity, message: str) -> None:
+        key = f"{MACRO_DATES}{what}"
+        findings.append(Finding(key=key, kind="feed", severity=severity, message=message))
+
+    entries = ContextStore(conn).query(as_of=now, kinds=[MACRO_JOB])
+    ran = conn.execute(
+        """SELECT EXISTS (SELECT 1 FROM context_entries WHERE kind = ?)
+                  OR EXISTS (SELECT 1 FROM routine_runs WHERE job = ?)""",
+        (MACRO_JOB, MACRO_JOB),
+    ).fetchone()[0]
+    cal = MacroCalendarPayload.model_validate(entries[-1].payload) if entries else None
+    if not ran:
+        seen.append("dates not judged: job never ran")
+    for kind, label in RULE_KINDS.items() if ran else ():
+        nxt = next((d for d in (cal.days(kind) if cal else ()) if d >= today), None)
+        seen.append(f"next {label} {nxt or 'unknown'}")
+        if nxt is None or nxt > today + cfg.no_date_within:
+            add(
+                f"none:{kind}",
+                "failed",
+                f"no {label} date in the next {cfg.no_date_within.days} days (next known: "
+                f"{nxt or 'none'}). While the date is unknown the event rule blocks entries, "
+                "never exits. Check the macro_calendar job and "
+                "config/calendar/us_macro_dates.yaml",
+            )
+        disputed = [e for e in cal.events if e.kind == kind and e.dispute] if cal else []
+        if disputed:
+            views = "; ".join(
+                ", ".join(f"{s.source} says {s.date or 'no such date'}" for s in e.dispute)
+                + f" (using {e.date})"
+                for e in disputed
+            )
+            add(
+                f"dispute:{kind}",
+                "degraded",
+                f"sources disagree on the next {label}: {views}. Check the official page and "
+                "correct config/calendar/us_macro_dates.yaml if it is wrong",
+            )
+
+    try:
+        committed = load_macro_dates(dates_file or DATES_FILE)
+    except ValueError as exc:
+        add("file:unreadable", "failed", f"committed CPI and Fed dates unreadable: {exc}"[:300])
+    else:
+        for kind, label in RULE_KINDS.items():
+            last = committed.days(kind)[-1]
+            if last - today < cfg.file_min_left:
+                add(
+                    f"file:{kind}",
+                    "degraded",
+                    f"the committed {label} dates end {last} ({(last - today).days} days left, "
+                    f"limit {cfg.file_min_left.days}): add the next year to "
+                    "config/calendar/us_macro_dates.yaml",
+                )
+    severity: Severity = "ok"
+    if findings:
+        failed = any(f.severity == "failed" for f in findings)
+        severity = "failed" if failed else "degraded"
+    return CheckResult(name, severity, ", ".join(seen), tuple(findings))
 
 
 def stranded_events(

@@ -146,6 +146,7 @@ def run_checks(
         checks.tier_admissions(conn, routines, now),
         checks.symbol_master(_symbol_master(now)),
         checks.backup(conn, ms.backup, now),  # E32.5
+        checks.macro_dates(conn, routines, ms, now),  # E32.3
     ]
     if state := os.environ.get(checks.HEARTBEAT_STATE_ENV):  # only the launchd wrapper sets it
         results.append(checks.heartbeat_url(state))
