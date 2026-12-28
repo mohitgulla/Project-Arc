@@ -3283,7 +3283,7 @@ clears by itself; none halts anything:
 | `feed:oi:screen` / `feed:oi:scan` | OI unknown for more than half the names of the last run | a run knows most of them |
 | `feed:tier:trending` / `feed:tier:discovery` | the job's last two sessions admitted no new name (carried names do not count; halted runs are not judged) | a run admits a name |
 | `feed:symbol_master` | the symbol list has 0 optionable names (failed) or runs on kept flags (degraded) | Alpaca's list is fetched |
-| `feed:macro_dates:<what>:<kind>` | no CPI or Fed date in 60 days (failed), sources disagree on a close one, or the committed dates run out (degraded): §E32.3 | the dates are back, agree, or the file is extended |
+| `feed:macro_dates:<what>:<kind>` | no CPI date in 60 days or Fed decision in 70 (failed), sources disagree on a close one, or the committed dates run out (degraded): §E32.3 | the dates are back, agree, or the file is extended |
 
 **Symbol list:** when Alpaca's asset call fails or returns no optionable name,
 `symbols` keeps the last good option flags (`broker_as_of` dates them) and refetches on its
@@ -4365,13 +4365,15 @@ page whose layout changed counts as failed, and the next source fills in.
   counts and `dispute` lists what every source said. The other date still counts after the
   earlier one passes. Dates from different sources within 14 days of each other are the same
   event. Further out, the official page wins and nothing is raised yet.
+- **Fed strategy meetings** (October 26-27, 2027) have no rate decision, so they are not Fed
+  dates. The page labels them and the reader skips them.
 - **Unknown date:** entry rules never fire. Exit rules still do (§E31.1).
 
 `arc health check` raises these in `#project-arc`; each clears by itself once fixed:
 
 | alert | means | do |
 |---|---|---|
-| `feed:macro_dates:none:<cpi or fomc>` | no date in the next 60 days, or the job has not run for 7 days | `arc routines run macro_calendar`, then read its summary for `unavailable` sources |
+| `feed:macro_dates:none:<cpi or fomc>` | no CPI date in the next 60 days (Fed: 70), or the job has not run for 7 days | `arc routines run macro_calendar`, then read its summary for `unavailable` sources |
 | `feed:macro_dates:dispute:<cpi or fomc>` | sources disagree on a close date | open the official page; correct the committed file if it is wrong |
 | `feed:macro_dates:file:<cpi or fomc>` | the committed list has less than 90 days left | add the next year from both pages and update `checked` |
 

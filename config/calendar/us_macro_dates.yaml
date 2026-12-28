@@ -4,7 +4,8 @@
 #
 # Checked against the source pages on the `checked` day:
 #   fomc: https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
-#         (last day of each scheduled meeting, 14:00 ET)
+#         (last day of each scheduled meeting, 14:00 ET; not 2027-10-27, a strategy
+#         meeting with no rate decision)
 #   cpi:  https://www.bls.gov/schedule/news_release/cpi.htm (08:30 ET)
 #
 # `arc health check` alerts when a list has less than monitoring.macro_dates.file_min_left
@@ -20,7 +21,6 @@ fomc:
   - 2027-06-09
   - 2027-07-28
   - 2027-09-15
-  - 2027-10-27
   - 2027-11-17
 
 cpi:

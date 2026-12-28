@@ -66,7 +66,8 @@ monitoring:
   tick_slow_after: 8m          # D61: > the 7m loop budget, < the 10m tick; ... that took longer than this (or p90 spacing > 1.5 x tick.interval)
   earnings_stale_after: 7d     # E4.1d: coverage:earnings when no earnings doc is newer than this
   macro_dates:                 # E32.3: CPI and Fed dates for the event rule
-    no_date_within: 60d        # alert when no CPI / Fed date lies this close
+    no_cpi_within: 60d         # alert when no CPI date lies this close
+    no_fomc_within: 70d        # same for Fed decisions: up to 63 days apart in 2027
     file_min_left: 90d         # alert when config/calendar/us_macro_dates.yaml ends sooner than this
   alert_channel: project_arc
   gateway:

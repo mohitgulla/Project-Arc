@@ -1183,7 +1183,7 @@ def macro_dates(
 ) -> CheckResult:
     """E32.3: the CPI and Fed dates the event rule reads, per kind.
 
-    - ``feed:macro_dates:none:<kind>``     no date within ``no_date_within``. Reads the same
+    - ``feed:macro_dates:none:<kind>``     no date within ``no_<kind>_within``. Reads the same
       entry as the rule inputs, so a job that stopped running shows here too.
     - ``feed:macro_dates:dispute:<kind>``  sources disagree about a close date.
     - ``feed:macro_dates:file:<kind>``     the committed file has less than ``file_min_left``.
@@ -1196,6 +1196,7 @@ def macro_dates(
     if MACRO_JOB not in routines.jobs():
         return CheckResult(name, "ok", "not judged: job disabled")
     cfg = settings.macro_dates
+    within = {"fomc": cfg.no_fomc_within, "cpi": cfg.no_cpi_within}
     today = now.astimezone(ET).date()
     findings: list[Finding] = []
     seen: list[str] = []
@@ -1216,11 +1217,11 @@ def macro_dates(
     for kind, label in RULE_KINDS.items() if ran else ():
         nxt = next((d for d in (cal.days(kind) if cal else ()) if d >= today), None)
         seen.append(f"next {label} {nxt or 'unknown'}")
-        if nxt is None or nxt > today + cfg.no_date_within:
+        if nxt is None or nxt > today + within[kind]:
             add(
                 f"none:{kind}",
                 "failed",
-                f"no {label} date in the next {cfg.no_date_within.days} days (next known: "
+                f"no {label} date in the next {within[kind].days} days (next known: "
                 f"{nxt or 'none'}). While the date is unknown the event rule blocks entries, "
                 "never exits. Check the macro_calendar job and "
                 "config/calendar/us_macro_dates.yaml",

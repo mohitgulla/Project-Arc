@@ -83,10 +83,11 @@ class MacroDatesCheck(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    no_date_within: _dt.timedelta = _dt.timedelta(days=60)
+    no_cpi_within: _dt.timedelta = _dt.timedelta(days=60)
+    no_fomc_within: _dt.timedelta = _dt.timedelta(days=70)
     file_min_left: _dt.timedelta = _dt.timedelta(days=90)
 
-    @field_validator("no_date_within", "file_min_left", mode="before")
+    @field_validator("no_cpi_within", "no_fomc_within", "file_min_left", mode="before")
     @classmethod
     def _durations(cls, v: Any) -> Any:
         return _dur(v)
