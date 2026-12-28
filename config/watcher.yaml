@@ -1,0 +1,38 @@
+# Trigger watcher (PLAN D146, card E31.2; docs/OPS.md E31.2). Validated by arc.watcher.config.
+# Log only: it records would-be triggers and never proposes or orders.
+# Rules and their freshness limits live in config/rules.yaml.
+
+symbols: [SPY, QQQ, IWM]     # 1-minute bars; the free plan allows 30 symbols
+feed_url: wss://stream.data.alpaca.markets/v2/iex
+
+start_before_open: 10m       # connect this long before the open; exits at the close
+silence_after: 150s          # no bar from any symbol for this long: reconnect
+reconnect_min: 1s            # backoff doubles from here ...
+reconnect_max: 30s           # ... to here
+legs_every: 30s              # poll quotes of open structures' legs (exit rules)
+inputs_every: 5m             # re-read daily closes, VIX, IV and the macro calendar
+heartbeat_every: 60s
+
+# Rules that exercise the watcher while config/rules.yaml is empty. They are not
+# strategies, raise no alerts, and must never be wired to an order.
+probes:
+  probe_first_half_hour:
+    side: entry
+    description: Clock only; triggers once per symbol 30 minutes after the open
+    when: minutes_since_open >= 30
+    max_fires_per_session: 1
+  probe_uptrend_contango:
+    side: entry
+    description: Stored daily inputs; SPY above its 200-session average and VIX3M above VIX
+    when: {all: [spy_vs_sma200_pct > 0, vix_term_slope_pct > 0]}
+    max_fires_per_session: 1
+  probe_iv_over_rv:
+    side: entry
+    description: Per-symbol inputs; implied vol above realised, no Fed decision within two sessions
+    when: {all: [iv_minus_rv_pts > 0, sessions_to_fomc > 2]}
+    cooldown: 1h
+  probe_half_credit:
+    side: exit
+    description: Leg quotes; half the entry credit kept
+    when: structure_pnl_pct_credit >= 50
+    max_fires_per_session: 1

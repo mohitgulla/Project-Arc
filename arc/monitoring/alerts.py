@@ -63,6 +63,7 @@ CONDITION_PREFIXES = (
     "approvals_unposted",
     "iv_crosscheck",
     "feed:",
+    "watcher_stale",
 )
 # Conditions that make routine slots miss: while open they absorb missed-window
 # alerts and (E8.2a) newly opened coverage alerts.
@@ -77,6 +78,7 @@ _RESOLVED_BY = (
     ("tick_stale", "tick"),
     ("tick_slow", "tick_slow"),
     ("stuck:", "stuck_runs"),
+    ("watcher_stale", "watcher"),  # E31.2
     ("remote_", "remote_access"),
     (EARNINGS_COVERAGE, "earnings_coverage"),  # E4.1d (before the generic prefix)
     (MOMENTUM_COVERAGE, "momentum_coverage"),  # E12.2 (before the generic prefix)
@@ -281,6 +283,10 @@ def _resolve_line(alert: OpsAlert, results: dict[str, CheckResult]) -> str:
         return f"Hermes gateway healthy again{now}"
     if alert.key.startswith("stuck:"):
         return f"run {alert.key.removeprefix('stuck:')} is no longer stuck"
+    if alert.key == "watcher_stale":
+        wl = results.get("watcher")
+        now = f" ({wl.summary})" if wl else ""
+        return f"trigger watcher no longer overdue{now}"
     if alert.key == "approvals_unposted":
         return "every pending approval request has its Slack card (or expired)"
     if alert.key.startswith("remote_"):

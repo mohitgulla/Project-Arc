@@ -30,6 +30,7 @@ dependencies = [
     "matplotlib>=3.8",
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
+    "websockets>=15",  # E31.2: the trigger watcher's bar stream
 ]
 
 [project.scripts]
@@ -171,6 +172,24 @@ forbidden_modules = [
     "arc.approvals",
     "arc.personas",
     "arc.slack",
+]
+
+# E31.2 / D146: the trigger watcher only logs. Direct imports only: the store and
+# market-data layers it reads import some of these for other callers.
+[[tool.importlinter.contracts]]
+name = "arc.watcher only logs: no broker, execution, approvals, gate, pipeline or LLM"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["arc.watcher"]
+forbidden_modules = [
+    "anthropic",
+    "openai",
+    "arc.broker",
+    "arc.execution",
+    "arc.approvals",
+    "arc.gate",
+    "arc.pipeline",
+    "arc.personas",
 ]
 
 # E4.8 / D46: Finnhub per-ticker context is context only; the gate never reads it.

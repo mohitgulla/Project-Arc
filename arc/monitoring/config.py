@@ -64,6 +64,20 @@ class RemoteAccessCheck(BaseModel):
         return _dur(v)
 
 
+class WatcherCheck(BaseModel):
+    """E31.2: the trigger watcher must heartbeat during market hours."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    enabled: bool = True
+    stale_after: _dt.timedelta = _dt.timedelta(minutes=5)
+
+    @field_validator("stale_after", mode="before")
+    @classmethod
+    def _stale_after(cls, v: Any) -> Any:
+        return _dur(v)
+
+
 class LogSettings(BaseModel):
     """Structured JSON-lines log written by unattended commands (tick, health)."""
 
@@ -106,6 +120,7 @@ class MonitoringSettings(BaseModel):
     alert_channel: AlertChannel = AlertChannel.PROJECT_ARC
     gateway: GatewayCheck = Field(default_factory=GatewayCheck)
     remote_access: RemoteAccessCheck = Field(default_factory=RemoteAccessCheck)
+    watcher: WatcherCheck = Field(default_factory=WatcherCheck)
     log: LogSettings = Field(default_factory=LogSettings)
 
     @field_validator(
