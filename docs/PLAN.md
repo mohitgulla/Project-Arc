@@ -592,6 +592,77 @@ IDs below are the card titles on the board. Dependencies are Kanban parent links
 - E31.3 Triggers start the existing gate and order path (shadow), with a slow safety sweep (D146) ← E31.2
 - E31.4 Shadow comparison: triggers vs the 10-minute loop, 10 sessions (D146) ← E31.3, E30.6
 
+**E32-E38 SPY rebuild (D200)**
+These replace the open work in E24, E29.6, E30.8, E31.3 and E31.4. E30.6, E30.7, E29.8 and E29.9 stay, with updated card bodies: E30.7 ← E33.7; E29.8 ← E36.3, E34.15, E34.4, E34.14; E29.9 ← E38.2.
+
+**E32 Make it safe and clean (D200)**
+- E32.0 OPS · Owner: off-machine alert account, pause the Analyst
+- E32.1 Freeze the old system: tag, database and board backups, tested restore
+- E32.2 Pause every job the rebuild does not need ← E32.1, E31.2
+- E32.3 Fix CPI and Fed dates: BLS page, dates kept in the repo, alert when none ← E32.2
+- E32.4 Fix VIX timing and backup, IWM volatility, and the open-interest gap ← E32.2
+- E32.5 Off-machine alert, faster health check and nightly backup ← E32.0, E32.1, E32.2
+- E32.6 New short docs and decision list; archive the old ones ← E32.2
+- E32.7 Cut the Arc project skill to about 90 KB ← E32.6
+- E32.8 Board and cron cleanup: archive old cards, children before parents ← E32.1, E29.10, E31.2
+- E32.9 OPS · Owner: choose where the 40 GB data archive goes
+- E32.10 Copy the data archive with checksums, then remove what you approve ← E32.9, E32.1, E32.2
+
+**E33 Evidence (D200)**
+- E33.1 Research package: extract the index harness from the old backtester ← E32.1, E30.9
+- E33.2 Trial log: register every study before it runs and count every version ← E33.1
+- E33.3 Get SPY option history for 2008-2019 and check it against our own data ← E33.2
+- E33.4 Matching 2009-2019 inputs: SPY closes, dividends, rates, Fed and CPI dates ← E33.2
+- E33.5 Recheck 2020-2023: close before expiry, today's narrower width, cash settlement ← E33.2
+- E33.6 Freeze the 2010-2019 test: spec and pass rule, confirmed by the owner ← E33.3, E33.4, E33.5
+- E33.7 Read 2010-2019 once and report pass, fail or inconclusive (G2) ← E33.6
+- E33.8 Check the tracked chart indicators once on 2010-2019 ← E33.7
+
+**E34 New engine in shadow (D200)**
+- E34.1 Move shared helpers to neutral packages, part 1: time, rule syntax, HTTP, job types ← E33.1, E31.2
+- E34.2 Move shared helpers, part 2: account and quote readers out of the persona pipeline ← E34.1
+- E34.3 Exits need only the held legs, a quote and the account; replay the TXN case ← E34.2
+- E34.4 Reconcile false alarm, opens-only mismatch halts, and two halt commands ← E34.3
+- E34.5 New database: 15 tables, separate paper and live files, active halts copied in ← E34.2
+- E34.6 Strategy files: loader, version hash, separate stage file, and the CI rule ← E34.5, E33.2
+- E34.7 Order contract for the new engine: intents, and a hash that names the strategy ← E34.4, E34.6
+- E34.8 New gate rules: drop stock-only rules, change the limits, add three ← E34.7
+- E34.9 Daily and live inputs for the engine, each with source, time and age ← E34.5, E32.3, E32.4
+- E34.10 Engine service: evaluate every rule every minute and log it (no orders) ← E34.6, E34.9
+- E34.11 From rule to trade: signals, leg selection, and the gate for every shadow trade ← E34.8, E34.10
+- E34.12 Shadow book: fills at three prices, daily marks, exits and benchmarks ← E34.11
+- E34.13 Rule impact and daily scores: one module for Tower, Slack and CLI ← E34.12
+- E34.14 Parity checks: does live decide what the backtest would have decided? ← E34.12, E33.2
+- E34.15 The 12-job schedule: readiness check, closing reconcile, daily line ← E34.10, E32.5
+
+**E35 Tower and Slack (D200)**
+- E35.1 Tower: Rules page ← E34.10
+- E35.2 Tower: Home page, with every halt shown and a complete SPY line ← E35.1, E34.12
+- E35.3 Tower: Trades, Results and System pages ← E35.2, E34.13
+- E35.4 Slack: one thread a day, posts only when something changes ← E34.13, E34.15
+
+**E36 Paper orders (D200)**
+- E36.1 Paper opens: standing approval, order steps, fills and ledger ← E34.12
+- E36.2 Paper exits: close before expiry, assignment check, retries ← E36.1
+- E36.3 Order recovery and reconcile inside the engine ← E36.2
+- E36.4 OPS · Owner: clear the halts and start paper orders with S2 ← E29.8
+- E36.5 Failure drills on paper ← E36.4
+- E36.6 20 paper sessions and one full trade cycle, then the report (G5) ← E36.5, E34.14, E35.4
+
+**E37 Delete old code (D200)**
+- E37.1 Take the broker lookup out of the experiments package ← E36.3
+- E37.2 Delete ML ← E34.2, E35.3
+- E37.3 Delete the A/B experiments package, keep the statistics code ← E37.1, E37.2
+- E37.4 Delete the stock backtester and its CI jobs ← E37.3, E33.7
+- E37.5 Delete personas, the LLM pipeline and the old trading loop ← E37.4, E36.6
+- E37.6 Delete news, company data and the stock universe ← E37.5
+- E37.7 Delete the old Tower pages and old Slack code ← E37.6
+- E37.8 Delete the control panel and shrink what is left ← E37.7
+
+**E38 Live preparation (D200)**
+- E38.1 XSP: does Robinhood accept the spread in review, and what does it cost? ← E32.2, E30.9
+- E38.2 New engine in live shadow for 5 sessions (review only, no orders) ← E36.6, E30.7, E38.1, E37.1
+
 ---
 
 ## 5. Risk defaults (gate config, Phase 1)
@@ -655,6 +726,7 @@ IDs below are the card titles on the board. Dependencies are Kanban parent links
 | D145 | CI reliability: red main reported in Slack, a nightly run with the clock 60 days ahead, `audit` only on dependency changes and nightly (owner 2026-12-24; extends D144) | In the 59 CI runs before D144, 15 failed, 7 of them on tests whose hard-coded expiry had passed and 5 on new security advisories (4 runs had both); main stayed red from Nov 6 to Dec 24 unnoticed. **Alert:** Hermes cron `arc-ci-watch` (hourly, no LLM, `hermes/ci/`) posts to #project-arc on a red or recovered main and when nightly runs stop. **Future clock:** `.github/workflows/future-clock.yml` runs the suite under `faketime -f +60d`; not a required check. **Audit:** runs when `pyproject.toml`, `uv.lock`, the Makefile or CI change, and nightly. Accepted tradeoff: a new advisory no longer blocks unrelated PRs, it is reported within a day. **Timing:** `test_tower_ml.py::test_response_time_on_fixture` (0.3 s limit) and `test_loop_parallel_branches.py::…test_min_remaining_uses_the_shared_deadline` (3 s budget, timed out in the first future-clock run) are now `serial`. | Owner 2026-12-24 (#project-arc thread 1798141295.113919): "Yes go with your pick", to PRs 1 and 2 of the CI audit. |
 | D146 | Index options first, stock-selection opens paused, live opens wait for a passing strategy, criteria-driven triggers replace the 10-minute loop if they prove better (E30, E31; owner 2026-12-26) | Owner 2026-12-26 (#project-arc thread 1798331294.448649), after the review in `docs/RESEARCH/strategy-review-2026-12.md`. **Why index:** lower trading cost; no edge is shown on either track. **Order:** plain structures, then at most four entry rules and five exit rules on 2020–23 data, then one 2024+ holdout read of one frozen strategy (E30.7). **Stop rule:** if nothing beats the benchmarks after costs, nothing goes live. **Live:** E29.9 also waits for E30.8, so 2027-01-04 is no longer a start date. **Triggers (E31):** one rule evaluator shared by backtest and live; a streaming watcher on the free Alpaca feed; the gate, approvals, halts and order budget are unchanged; a slow safety sweep stays. Shadow first; cutover is an owner decision after E31.4. Intraday history purchase deferred until after E30.5. **Rule timing (owner 2026-12-27):** E30.7 freezes the entry rules reading the current close, as tested in E30.4; live would read them shortly before the close, and that gap is untested. The previous-close version did not pass on dev. **Both directions (owner 2026-12-27, thread 1798401812.582069):** the frozen bullish strategy is unchanged. E30.9 tests a bearish side (SPY bear call and bear put spreads, only when SPY is below its 200-session average), one pullback rule for the put spread, and a two-way book, on 2020–23 data only. A bearish cell that passes needs its own frozen spec and its own holdout approval before paper. E30.7 also reports the whole $5,000 account against $5,000 held in SPY; report only, the pass rule is unchanged. |
 | D147 | Project Arc gets its own Hermes profile, `arc` (owner, 2026-12-26) | `#project-arc` is routed to `arc`, and Arc cards are assigned to `arc` instead of `default`, so Arc work no longer loads the general profile's memory and skills. `default` keeps the Slack bot, `#arc-investor`, the Approve/Reject buttons and the trading crons until the owner moves them. The profile holds no trading keys: Arc's code still reads `~/.hermes/.env`. Sentinel and Analyst stay independent and now create cards with `--assignee arc`. |
+| D200 | Rebuild Arc around SPY, driven by rules (E32-E38; owner approved plan v3 on 2026-12-28) | A small new engine and a fresh database in this repo. The gate, the single order path and the broker adapters stay; personas, news, ML, A/B experiments, the stock universe and the stock backtester are archived, then deleted. **No LLM in the trading path.** Rules are checked and logged every minute; entries are decided at a fixed time. **Order of proof:** 2010-2019 test (E33.7), then one 2024+ holdout read (E30.7), shadow (E34.14), paper (E36.6), then live (E29.9). Shadow and paper may run before the history tests pass; live may not. **Exits:** SPY spreads close the session before expiry, and only a full stop may block a close. **Live start:** 1 open spread, one contract, every open approved by the owner. **Stop date:** if nothing has passed both history tests by 2027-06-30, strategy building stops. D201-D215 are reserved for the 15 approved decisions (written by E32.6); other new rows start at D216. Changes D24, D142 and D146 in part, and wins over older rows where they conflict. Paper-only rules, the 2027-01-04 date lock, the owner's live switch and owner-only halt clearing do not change. |
 | Earnings blackout | no short premium through earnings unless Director flags "earnings play" and Risk concurs; still gated | evidence |
 | Max open positions | 10 (5 per DTE sleeve; every shipped profile since D128) | D97 (was 8) |
 | Approval TTL | 20 min | default |
