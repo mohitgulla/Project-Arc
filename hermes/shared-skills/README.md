@@ -15,6 +15,8 @@ always wins: its fetch caps, primary-source rule and read-only limits apply to e
 
 Host tools they call (installed once per machine, outside the repo): `defuddle` (npm -g),
 `agent-reach` + `yt-dlp` (uv tool), `mcporter` with the `exa` server (npm -g, `~/.mcporter`).
+The updater is versioned here as `skills_upstream_sync.py` and installed by
+`hermes/board/install.sh --scripts-only`.
 Updates: the weekly Sentinel run checks every pin against upstream
 (`~/.hermes/scripts/skills_upstream_sync.py --check`, manifest
 `~/.hermes/scripts/state/skills_upstream.json`) and files a `deps:skills-upstream` card when one

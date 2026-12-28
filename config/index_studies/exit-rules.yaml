@@ -1,0 +1,42 @@
+# E30.5 (D146): five exits on the one cell E30.3 forwarded. All fixed before any result.
+# Run: arc backtest index --spec config/index_studies/exit-rules.yaml   (dev data only)
+#
+# Decided before the run:
+# - Exits are tested on every weekly entry, not on E30.4's filtered entries. That cell has no
+#   full loss, so exits on it would say little about losses and would add 16 cells.
+# - An exit replaces hold only if its own cell passes the D146 rule. Otherwise hold stays.
+# - "2x-credit stop" = close when buying the spread back costs twice the credit, so the loss
+#   equals the credit (P&L -100% of credit). A trade that never stops is held to expiry.
+name: exit-rules
+question: Does any of four pre-set exits do better than holding the SPY put spread to expiry?
+underlyings: [SPY, QQQ, IWM]  # SPY decides; QQQ and IWM are sign checks
+structures:
+  - {kind: bull_put, delta: 0.16}
+widths: [5]
+dte_targets: [30]
+exits:
+  - {name: hold}
+exit_rules:
+  freshness: {daily_close_sessions: 0, minute_1: 3m, quote: 1m}
+  rules:
+    profit50:
+      side: exit
+      description: Close at a gain of 50% of the credit
+      when: structure_pnl_pct_credit >= 50
+    dte21:
+      side: exit
+      description: Close at 21 days to expiry
+      when: dte <= 21
+    profit50dte21:
+      side: exit
+      description: Close at a gain of 50% of the credit or at 21 days to expiry
+      when: {any: [structure_pnl_pct_credit >= 50, dte <= 21]}
+    stop2x:
+      side: exit
+      description: Close when the spread costs twice the credit to buy back
+      when: structure_pnl_pct_credit <= -100
+block_months: 2
+# This run has 20 rows with a CI: 5 exits x (3 underlyings + pooled). Hold and the combined
+# exit (8 rows) were counted by E30.3; the total so far is 281. So 281 - 8 + 20 = 293.
+prior_cells: 273
+resamples: 60000

@@ -851,9 +851,15 @@ by exactly one path. `created` (the approval service writes it with the decision
 `dispatched_by` = its run id, *before* it spawns the Broker subprocess; the tick's event
 drain never fires a dispatched event, so no ladder runs inline and the tick never waits
 on one) → `consumed` (`consumed_at` / `consumed_by` = the one Broker run, keyed by the
-event id, so two approvals in the same second both execute). A click approval skips
-`dispatched`: the next tick's drain runs it. If the spawn fails the claim is released and
-the same tick's drain runs it instead.
+event id, so two approvals in the same second both execute). On paper a click
+approval skips `dispatched`: the next tick's drain runs it. If the spawn fails the claim is
+released and the same tick's drain runs it instead.
+
+Live (E29.4c): the drain never runs a ladder inline. It claims the approval
+(`dispatched_by` = the tick id) and spawns `arc routines run broker --event <id>`; the tick
+report shows the broker as `spawned`. Two clicked approvals are worked in parallel. If the
+spawn fails, the claim is released, a `FAILED: spawn failed` alert is posted and the next
+tick retries until the proposal's TTL, after which the approval lapses as below.
 
 Stranded dispatch (E6.2e): if the spawned Broker dies before it claims its run (no
 `routine_runs.event_id` row), the tick reclaims the event once `dispatched_at` is older
@@ -4071,9 +4077,9 @@ reach it only through `arc.execution.submit()` (gate token + approval), and
   journal `order:approval_expired`, card `expired`, `executions.status` stored as
   `cancelled` with the reason in `detail`. Nothing is requested again. If the approved
   order does not fill in its step, the next price step asks for a **new** approval as
-  long as Trade approvals are on; all waits together end at the proposal's expiry. A
-  clicked live approval runs inside the live tick, so until that moves to its own
-  process a wait also delays live exits, monitor and kill switches.
+  long as Trade approvals are on; all waits together end at the proposal's expiry.
+  Every live ladder, entry or exit, runs in its own Broker process (E29.4c), so a wait
+  never holds the live tick: exits, monitor and kill switches keep their cadence.
 - **Costs.** `config/costs.yaml` `venues.robinhood` overlays the base model
   (`load_cost_model(venue="robinhood")`): no commission or OCC fee, ORF only.
 

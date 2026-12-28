@@ -191,12 +191,22 @@ python scripts/index_study_reprice.py <run-dir> [--n 30]   # independent reprici
 ```
 
 Fixed-dollar-width SPY/QQQ/IWM spreads, one entry per week at the closing NBBO, held to
-expiry unless a caller passes an exit rule. `arc/backtest/index_study.py` documents the
-rules and the per-trade figures; `index_report.py` the CI (month-block bootstrap) and the
-Bonferroni correction. Each run writes `report.md`, `summary.json`, `trades.parquet` and
+expiry unless the spec lists other `exits` (profit target, days to expiry); each exit policy
+is its own cell. `arc/backtest/index_study.py` documents the rules and the per-trade figures;
+`index_report.py` the CI (month-block bootstrap), the Bonferroni correction, the drawdown at
+live sizing and the D146 pass rule. First results: `docs/RESEARCH/index-baseline.md`. Each run
+writes `report.md`, `summary.json`, `trades.parquet` and
 `skips.csv`, and adds a line to `ledger.jsonl`. `trades.parquet` holds derived prices: keep
 it out of git.
 
+- `entry_rules` in a spec (same syntax as `config/rules.yaml`) tests each rule as a filter on
+  every cell (E30.4): one more cell per rule, plus fired against skipped entries and
+  `decisions.csv`. It needs VIX, VIX3M and early SPY closes in `market_index/`: run
+  `scripts/fetch_vix_history.py` and `scripts/fetch_index_rule_inputs.py` once.
+- `exit_rules` in a spec (same syntax) adds each rule as one more exit, decided at every close by
+  the live evaluator (E30.5). Credit structures only; the inputs are `structure_pnl_pct_credit`
+  and `dte`. The report then compares each exit with holding the same trades, and adds the
+  worst month. `scripts/index_exit_detail.py <run-dir>` prints the SPY detail.
 - Set `prior_cells` in a spec to the cells already viewed in earlier studies, so the
   correction covers them. The harness does not add them up for you.
 - Data from 2024-01-01 on is refused without `--holdout`, and the ledger allows one holdout

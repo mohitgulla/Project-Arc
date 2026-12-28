@@ -1,0 +1,22 @@
+# E30.3 (D146): plain index structures, no entry filters. Cells fixed before any result.
+# Run: arc backtest index --spec config/index_studies/baseline.yaml   (dev data only)
+name: baseline
+question: Does any plain $5-wide index structure earn more than its market exposure after costs?
+underlyings: [SPY, QQQ, IWM]  # SPY decides; QQQ and IWM are sign checks
+structures:
+  - {kind: bull_put, delta: 0.16}
+  - {kind: bull_put, delta: 0.30}
+  - {kind: bull_call, delta: 0.50, anchor: long}
+  - {kind: iron_condor, delta: 0.16}  # control
+widths: [5]
+dte_targets: [14, 30, 45]
+exits:
+  - {name: hold}
+  # Half of the credit received, or a gain of half the debit paid.
+  - {name: managed, take_profit: 0.5, exit_dte: {14: 5, 30: 21, 45: 21}}
+# 45-DTE trades overlap across one-month blocks.
+block_months: 2
+# Already viewed: 72 of the 108 harness-check cells (the other 36 are repeated here) and the
+# pilot's 84 rows (7 structures x 2 DTE x 2 exits x index/stock/SPY). 96 here + 156 = 252.
+prior_cells: 156
+resamples: 60000
