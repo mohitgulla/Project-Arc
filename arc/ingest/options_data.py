@@ -210,12 +210,14 @@ _MEETING = re.compile(
     r"fomc-meeting__date[^>]*>([^<]+)</div>",
     re.DOTALL,
 )
+_NO_DECISION = re.compile(r"Monetary\s+Policy\s+Strategy\s+Meeting", re.IGNORECASE)
 
 
 def parse_fomc_calendar(html_text: str) -> list[MacroEvent]:
     """Scheduled FOMC **decision** days (the last day of each meeting, 14:00 ET).
 
-    Notation votes and unscheduled meetings are skipped; ``*`` (SEP meeting) kept.
+    Notation votes, unscheduled meetings and strategy meetings (no rate decision, e.g.
+    October 2027) are skipped; ``*`` (SEP meeting) kept.
     Raises ``ValueError`` when the page lists no meeting at all (its layout changed).
     """
     events: list[MacroEvent] = []
@@ -223,7 +225,11 @@ def parse_fomc_calendar(html_text: str) -> list[MacroEvent]:
     for i, head in enumerate(heads):
         year = int(head.group(1))
         end = heads[i + 1].start() if i + 1 < len(heads) else len(html_text)
-        for m in _MEETING.finditer(html_text, head.end(), end):
+        rows = list(_MEETING.finditer(html_text, head.end(), end))
+        for n, m in enumerate(rows):
+            row_end = rows[n + 1].start() if n + 1 < len(rows) else end
+            if _NO_DECISION.search(html_text, m.end(), row_end):
+                continue
             month_raw = m.group(1).strip().lower()
             dates = m.group(2).strip()
             if "notation" in dates.lower() or "unscheduled" in dates.lower():
