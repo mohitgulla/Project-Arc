@@ -168,3 +168,21 @@ def test_error_side() -> None:
     assert ev.error_side("2026-10-27", "2026-10-27") == "right"
     assert ev.error_side("2026-10-26", "2026-10-27") == "early_overblocks"
     assert ev.error_side("2026-10-28", "2026-10-27") == "late_leaks"
+
+
+def test_fundamentals_skips_null_rows(tmp_path: Path) -> None:
+    """Robinhood returns ``null`` for a name it has no financials for (seen 2026-12-28)."""
+
+    class Rh:
+        def call(self, tool: str, args: dict[str, Any] | None = None) -> Any:
+            if tool == "preview_scan":
+                return {}
+            return {"results": [{"symbol": "AAPL"}, None]}
+
+    cap = ev.Capture.__new__(ev.Capture)
+    cap.rh, cap.dir = Rh(), tmp_path
+    cap.tickers = cap.stocks = ["AAPL", "OR"]
+    cap.finnhub = lambda path, **params: {}
+    out = cap.fundamentals()
+    assert out["rh_coverage_pct"] == 50.0
+    assert out["financials_coverage_pct"] == 0.0

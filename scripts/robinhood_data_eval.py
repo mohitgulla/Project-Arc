@@ -405,7 +405,7 @@ class Capture:
         fin: dict[str, dict] = {}
         for i in range(0, len(self.stocks), 20):
             d = self.rh.call("get_financials", {"symbols": self.stocks[i : i + 20]}) or {}
-            fin |= {r["symbol"]: r for r in d.get("results") or []}
+            fin |= {r["symbol"]: r for r in d.get("results") or [] if r}
         scan = self.scan_columns()
         fh = {t: (self.finnhub("/stock/metric", symbol=t, metric="all") or {}) for t in self.stocks}
         self.raw("fundamentals", {"rh": rh, "financials": fin, "finnhub": fh})
