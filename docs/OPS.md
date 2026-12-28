@@ -4183,10 +4183,9 @@ stream, so nothing competes today. Do not run a second watcher on the production
 - **`freshness.quote` (1m) is still a guess.** No structure was open, so leg quote age was not
   measured, and the exit-rule path has not run on live quotes.
 
-**Known input gaps:** `iv_daily` has no IWM row after 2026-10-09. `iv.record` covers only the
-active list, open positions and the day's candidates, and IWM is in none of them, so
-`iv_minus_rv_pts` is stale for IWM. `sessions_to_cpi` is unknown until BLS lists its 2027
-dates.
+**Known input gaps:** `iv_daily` has no IWM row from 2026-10-10 until E32.2 merged: `iv.record`
+followed the stock active list, which holds no ETF. It now records SPY, QQQ and IWM (§E32.2).
+`sessions_to_cpi` is unknown until BLS lists its 2027 dates.
 
 ## E29.5 Live runbook: ARC_ENV=live on Robinhood (D142)
 
@@ -4325,3 +4324,26 @@ approved live card still ends as a shadow review.
 Safety Controls → turn **Trade approvals** ON (every order then waits for the owner),
 or disconnect the agent there to revoke its tokens. Decline any pending approval in
 the app. Then `!halt` and check the next `monitor` tick shows the kill switch.
+
+## E32.2 Paused jobs (SPY rebuild)
+
+28 jobs that cannot affect a SPY, QQQ or IWM trade have `enabled: false` in
+`config/routines.yaml`, each with its reason. Their code goes in E37.
+
+- **Still running:** `vol_term`, `macro_calendar`, `iv.record`, `iv.backfill`, `ex_dividend`,
+  `index.spreads`, `symbols`, `history.topup`, `monitor`, `positions.evaluate`, `broker`,
+  `broker.reattach`, `broker.reconcile`, `reconcile.intraday`, `scorecard`.
+- **ETF inputs:** `iv.record`, `iv.backfill` and `ex_dividend` carry
+  `tickers: [SPY, QQQ, IWM]`. `iv.record` and `ex_dividend` add open underlyings.
+- **Alerts:** a paused job is never planned and raises no missed-slot, coverage, open-interest
+  or stuck-run alert. An alert it already had open resolves at the next check.
+- **What goes stale:** `betas` and `correlations`. On paper a beta older than its limit counts
+  as 1.0, so the beta-weighted delta cap no longer scales QQQ up (its beta is about 1.4). The
+  SPY `regime` entry also stops, so with `regime_gate_enabled` on the gate refuses the
+  short-premium kinds it covers. Neither matters while the old loop is off; the rebuild must
+  bring its own inputs before it opens trades.
+- **Live store:** `config/live_inputs.yaml` still lists every job once. `arc-routines-tick-live`
+  must stay paused: its freshness check would stop new opens on the inputs that no longer arrive.
+- **Weekly scorecard:** written to `data/scorecards/`, so the main checkout stays clean.
+
+To resume one job: `!arc config set routines.<job>.enabled on`.

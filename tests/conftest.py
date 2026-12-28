@@ -11,6 +11,7 @@ import yaml
 from arc.universe.config import DEFAULT_UNIVERSE_CONFIG
 from tests.ci_shard import current_shard, shard_of
 from tests.hermes_env import refresh_alpaca_env
+from tests.old_loop import OLD_LOOP_MODULES, write_unpaused
 from tests.pre_d85_env import PRE_D85_ENV
 
 if TYPE_CHECKING:
@@ -63,6 +64,27 @@ def _pre_d85_defaults() -> Iterator[None]:
     with pytest.MonkeyPatch.context() as mp:
         for var, value in PRE_D85_ENV.items():
             mp.setenv(var, value)
+        yield
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _old_loop_jobs_on(
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[None]:
+    """E32.2: the paused stock loop's own test modules run with its jobs on."""
+    if request.module.__name__.rpartition(".")[2] not in OLD_LOOP_MODULES:
+        yield
+        return
+    from arc.control import effective
+    from arc.control.registry import Target
+    from arc.routines import config
+
+    path = write_unpaused(tmp_path_factory.mktemp("old_loop"))
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(config, "DEFAULT_ROUTINES_PATH", path)
+        mp.setitem(effective.YAML_PATHS, Target.ROUTINES, path)
+        if hasattr(request.module, "DEFAULT_ROUTINES_PATH"):  # imported by value
+            mp.setattr(request.module, "DEFAULT_ROUTINES_PATH", path)
         yield
 
 

@@ -11,7 +11,6 @@ import pytest
 from arc.context.ttl import to_db
 from arc.data.oi import OiHealth
 from arc.monitoring import alerts, checks
-from arc.routines.config import load_routines
 from arc.routines.runs import RoutineStateRepo
 from arc.store.db import connect
 from arc.store.migrate import migrate
@@ -20,6 +19,7 @@ from arc.universe.master import SymbolMaster, load_symbol_master, refresh_symbol
 from arc.universe.tiers import Tier, TierMember, UniverseTierPayload
 from arc.universe.trending import InputResult, _empty_reason, eligible
 from arc.utils.calendar import ET
+from tests.old_loop import load_unpaused
 
 if TYPE_CHECKING:
     import sqlite3
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 DAY1 = dt.date(2026, 12, 22)
 DAY2 = dt.date(2026, 12, 23)
 NOW = dt.datetime(2026, 12, 23, 17, 0, tzinfo=ET)  # after Wednesday's close
-ROUTINES = load_routines()
+ROUTINES = load_unpaused()
 
 
 @pytest.fixture

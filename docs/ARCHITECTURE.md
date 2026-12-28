@@ -87,7 +87,7 @@ shipped job and step to declare `writes`.
 | `propose` | `candidate`, `regime`, `shortlist`, `structures`, `risk_review` | `proposal` |
 | `monitor` | `proposal` | `proposal` (E6.2 exit proposals) |
 | `broker.reconcile` | all | `journal`, `note` |
-| `scorecard` | audit store (read-only) | nothing (writes the `docs/RESEARCH/weekly/<monday>.md` report, E7.3) |
+| `scorecard` | audit store (read-only) | nothing (writes the `data/scorecards/<monday>.md` report, E7.3) |
 | `broker` | all | `note` |
 
 - **`note` kind.** `NotePayload` holds persona, topic (`thesis`, `regime_view`,

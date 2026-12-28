@@ -132,14 +132,14 @@ def run_checks(
         checks.earnings_coverage(conn, routines, ms, now, _universe(conn, now)),
         checks.momentum_coverage(conn, routines, now, stale_after_days=_momentum_stale_days()),
         checks.scout_coverage(conn, routines, now),  # E13.7
-        checks.stuck_runs(conn, ms, now),
+        checks.stuck_runs(conn, ms, now, routines),
         checks.watcher_liveness(conn, ms, now),  # E31.2
         checks.stranded_events(conn, routines, now),
         checks.approvals_unposted(conn, routines, now),
         checks.iv_crosscheck(conn, routines, now),
         checks.source_parts(conn, routines, now),  # E2.5c, with the three below
         checks.earnings_robinhood(conn, routines, now),  # E29.11
-        checks.oi_coverage(conn, now),
+        checks.oi_coverage(conn, now, routines),
         checks.tier_admissions(conn, routines, now),
         checks.symbol_master(_symbol_master(now)),
     ]

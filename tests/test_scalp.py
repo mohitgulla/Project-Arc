@@ -707,7 +707,9 @@ def test_cli_scan_dry_run() -> None:
     assert result.returncode == 0, result.stderr
     report = json.loads(result.stdout)
     assert report["dry_run"] is True
-    assert report["docs_scalped"] == 10  # D54: the earnings doc is the slow feed
+    # D54 made the earnings doc slow feed (10 read); with the `earnings` job paused
+    # (E32.2) the shipped registry has no such feed, so this manual run reads it too.
+    assert report["docs_scalped"] == 11
     # seed mode (default): with no symbol master cached (tests are hermetic) non-seed
     # names fail closed as unknown_symbol. D51: PLTR is core now (admitted); SPY is
     # the market reference, not a trade name, so it fails closed like any non-seed.

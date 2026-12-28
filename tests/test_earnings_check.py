@@ -12,7 +12,6 @@ import datetime as dt
 import json
 import sqlite3
 from decimal import Decimal as D
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -34,17 +33,18 @@ from arc.ingest import earnings_check as ec
 from arc.ingest.store import RawDocRepo
 from arc.monitoring import checks
 from arc.pipeline import market as pm
-from arc.routines.config import load_routines
 from arc.routines.handlers import JobContext, earnings_robinhood_source
 from arc.store.migrate import migrate
 from arc.utils.calendar import ET
 from tests.fake_robinhood_mcp import FakeRobinhood, fixture_tools
+from tests.old_loop import load_unpaused
 from tests.test_robinhood_client import _client, _signed_in
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
 
-ROUTINES = load_routines(Path(__file__).resolve().parents[1] / "config" / "routines.yaml")
+ROUTINES = load_unpaused()
 JOB = "earnings.robinhood"
 NOW = dt.datetime(2026, 12, 28, 6, 20, tzinfo=ET)  # Monday
 TODAY = NOW.date()
