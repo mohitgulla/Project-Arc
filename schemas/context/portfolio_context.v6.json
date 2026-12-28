@@ -148,7 +148,8 @@
             {
               "enum": [
                 "arc_close",
-                "broker_last_equity"
+                "broker_last_equity",
+                "venue_sod"
               ],
               "type": "string"
             },
@@ -157,7 +158,7 @@
             }
           ],
           "default": null,
-          "description": "arc_close = Arc's prior EOD mark; broker_last_equity = fallback",
+          "description": "arc_close = Arc's prior EOD mark; broker_last_equity = fallback; venue_sod = the venue's own start-of-day reading (Robinhood)",
           "title": "Prev Close Source"
         }
       },
@@ -757,7 +758,7 @@
     }
   },
   "additionalProperties": false,
-  "description": "E5.9 (D33): Research's deterministic view of the open book (subject ``session``).\n\nv2 (E13.17, additive): each position may carry ``facts`` (exit path only).\nv3 (E3.5, D57): ``aggregates.delta`` is net dollar delta vs the dollar cap (None when\na spot is unknown); ``aggregates.delta_shares`` keeps the share-equivalent net.\nv4 (E3.6, D62, additive): ``aggregates.beta_delta`` (beta-weighted $\u0394 vs its cap),\n``aggregates.betas`` (\u03b2 used per underlying) and the ``beta_delta_near_cap`` flag.\nv5 (E3.8, D116, additive): both delta rows count debit verticals / long options at\nsign(\u0394) \u00d7 max loss (the gate's unit); ``net_raw`` keeps the plain \u03a3 \u0394 \u00d7 spot.",
+  "description": "E5.9 (D33): Research's deterministic view of the open book (subject ``session``).\n\nv2 (E13.17, additive): each position may carry ``facts`` (exit path only).\nv3 (E3.5, D57): ``aggregates.delta`` is net dollar delta vs the dollar cap (None when\na spot is unknown); ``aggregates.delta_shares`` keeps the share-equivalent net.\nv4 (E3.6, D62, additive): ``aggregates.beta_delta`` (beta-weighted $\u0394 vs its cap),\n``aggregates.betas`` (\u03b2 used per underlying) and the ``beta_delta_near_cap`` flag.\nv5 (E3.8, D116, additive): both delta rows count debit verticals / long options at\nsign(\u0394) \u00d7 max loss (the gate's unit); ``net_raw`` keeps the plain \u03a3 \u0394 \u00d7 spot.\nv6 (E29.5c, D142, additive): ``account.prev_close_source`` may be ``venue_sod``\n(Robinhood's start-of-day reading).",
   "properties": {
     "account": {
       "$ref": "#/$defs/PortfolioAccount"
