@@ -604,9 +604,21 @@ def watcher_liveness(
     return CheckResult("watcher", "failed", f"stale: {minutes} min", (f,))
 
 
+def _paused(routines: RoutinesConfig | None, job: str) -> bool:
+    """E32.2: *job* is in the config with ``enabled: false``."""
+    if routines is None:
+        return False
+    spec = routines.sources.get(job) or routines.personas.get(job)
+    return spec is not None and not spec.enabled
+
+
 def stuck_runs(
-    conn: sqlite3.Connection, settings: MonitoringSettings, now: _dt.datetime
+    conn: sqlite3.Connection,
+    settings: MonitoringSettings,
+    now: _dt.datetime,
+    routines: RoutinesConfig | None = None,
 ) -> CheckResult:
+    """Runs still ``running`` past their limit. A paused job's run is not judged (E32.2)."""
     # Per-job overrides (``stuck_after_jobs``) can only shorten or lengthen the
     # limit for their job: select with the shortest limit, then filter per job.
     shortest = min([settings.stuck_after, *settings.stuck_after_jobs.values()])
@@ -618,6 +630,7 @@ def stuck_runs(
             (to_db(now - shortest),),
         ).fetchall()
         if from_db(r["started_at"]) < now - settings.stuck_after_for(r["job"])
+        and not _paused(routines, r["job"])
     ]
     findings = tuple(
         Finding(
@@ -1001,11 +1014,21 @@ def earnings_robinhood(
     return CheckResult(name, "failed", why, (f,))
 
 
-def oi_coverage(conn: sqlite3.Connection, now: _dt.datetime) -> CheckResult:
+#: Jobs that write each :func:`oi_coverage` scope.
+OI_SCOPE_JOBS: dict[str, tuple[str, ...]] = {
+    "screen": ("universe.momentum", "universe.trending", "scout", "scout.rescreen"),
+    "scan": ("research",),
+}
+
+
+def oi_coverage(
+    conn: sqlite3.Connection, now: _dt.datetime, routines: RoutinesConfig | None = None
+) -> CheckResult:
     """E2.5c: ``feed:oi:<scope>`` while the last ``screen`` / ``scan`` run had no open
     interest for more than half of its names (:func:`arc.data.oi.record_oi_health`).
 
     Those names fail closed, so the tiers and the menus go empty; the message says why.
+    A scope whose jobs are all paused is not judged: its last result never updates (E32.2).
     """
     from arc.data.oi import OI_HEALTH_KEY, OiHealth
     from arc.routines.runs import RoutineStateRepo
@@ -1015,7 +1038,7 @@ def oi_coverage(conn: sqlite3.Connection, now: _dt.datetime) -> CheckResult:
     state = RoutineStateRepo(conn)
     for scope, what in (("screen", "universe screen"), ("scan", "option scan")):
         raw = state.get(f"{OI_HEALTH_KEY}{scope}")
-        if raw is None:
+        if raw is None or all(_paused(routines, j) for j in OI_SCOPE_JOBS[scope]):
             continue
         h = OiHealth.model_validate_json(raw)
         names, unknown = len(h.asked), h.unknown_names

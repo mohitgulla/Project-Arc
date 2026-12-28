@@ -242,6 +242,7 @@ backtest_studies:
 
 sources:                        # fetch-only jobs (no LLM), each with its own cadence; quiet heartbeats
   youtube.briefs:               # D45/E4.6: one pre-market brief run, newest video per channel
+    enabled: false  # PAUSED (E32.2): stock ideas for the paused Scout
     label: YouTube briefs
     about: "Newest video per channel (last 48 h) -> transcript -> one channel brief each; the newest video wins"
     schedule: ["02:00"]         # 23:00 PT; uploads land ~15:00-18:00 ET, captioned by now
@@ -263,6 +264,7 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
       - {slug: warrior, channel: UCBayuhgYpKNbhJxfExYkPfA, label: Warrior Trading, category: youtube_micro, skip_shorts: true}   # D60: weekday recap ~09:40 ET, 10-25 min; /streams lives excluded
       - {slug: ibd, channel: UC5fZv7bPcF5j2RsfO-9OiLA, label: IBD, category: youtube_micro, include_streams: true, title_exclude: ['MarketSurge', 'How To ']}   # D60: daily Stock Market Today is a post-live stream (~17:00 ET)
   rss:                          # owner pick 2026-09-28: broad market, single names, macro
+    enabled: false  # PAUSED (E32.2): news; no rule reads it
     label: RSS news
     about: "Polls the news feeds (WSJ, PR Newswire, Business Wire, Nasdaq, Seeking Alpha, Fed) and stores new articles for the Scalp"
     every: 15m                  # D31: at least as often as the 30-min Scalp
@@ -337,13 +339,15 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
           - '^(If (I|You|You''d|a Stock Market|the Fed)|History Says|What a \$|All It Takes|Warren Buffett( Says|''s))\b'
           - '\bSocial Security\b'
       - {name: fed, label: Fed, url: "https://www.federalreserve.gov/feeds/press_all.xml", category: market_news, feed: scalp}   # D56
-  edgar:    {every: 15m, window: "06:00-20:00", days: trading, category: company_data, label: EDGAR, writes: [raw_doc_ref], lane: background,
+  # PAUSED (E32.2): news; no rule reads it.
+  edgar:    {enabled: false, every: 15m, window: "06:00-20:00", days: trading, category: company_data, label: EDGAR, writes: [raw_doc_ref], lane: background,
              about: "SEC filings (8-K, 10-Q, 10-K) for the universe; stale filings are skipped"}   # D39: p90 75 s (377 s max on new filings); E14.2 (D60): no Form 4
   # E14.1 (D60): ticker-tagged news for the active list + open underlyings. Each input is
   # its own source (`ticker_news.<input>`, company_data, at the job's weight); an article
   # with no in-scope ticker is stored `filtered`. `type` picks the fetcher; `enabled_when:
   # primary_failed` = fallback only. No key -> skipped; 429 -> one retry, then rate_limited.
   ticker_news:
+    enabled: false  # PAUSED (E32.2): news; no rule reads it
     label: Ticker news
     about: "Alpaca/Benzinga news tagged by ticker for the active list (Finnhub company news as fallback)"
     every: 15m
@@ -372,6 +376,7 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
         timeout_s: 15
         retry_after_default_s: 30
   earnings:                     # Finnhub /calendar/earnings (ARC_FINNHUB_API_KEY; no key = skipped run)
+    enabled: false  # PAUSED (E32.2): SPY, QQQ and IWM report no earnings
     schedule: ["06:00", "18:00"]
     days: trading
     ttl: 6h
@@ -406,6 +411,7 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
   # 5.28) and feeds the 06:00 Scout; the 08:00 catch-up (D96; was 08:15) runs only when
   # 23:00 did not write that session (unpublished: skipped at 23:00, failed at 08:00).
   options_daily:                # Cboe daily options statistics: P/C x6 + volume/OI per product
+    enabled: false  # PAUSED (E32.2): prompt input of the paused Scout
     label: Cboe daily options
     about: "Cboe put/call ratios (total, index, ETP, equity, VIX, SPX) and volume + open interest per product"
     schedule: ["23:00", "08:00"]
@@ -420,6 +426,7 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
   # options_slow slot it reads; the 08:30 catch-up runs only when 23:30 did not write. Research
   # sees it with market_health_context on; switch + thresholds in config/strategy.yaml.
   market_health:
+    enabled: false  # PAUSED (E32.2): prompt input of the paused Research
     label: Market health
     about: "Daily market-health read: VIX vs its 50-day mean and 1-year percentile, VVIX, Cboe put/call 5-day percentile, active-list breadth"
     schedule: ["23:30", "08:30"]
@@ -430,6 +437,7 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
     feed: scout                 # once a day
     writes: [index_history, pc_history, market_health]
   vix_futures:                  # CFE VX futures settlement curve (monthlies + weeklies)
+    enabled: false  # PAUSED (E32.2): prompt input of the paused Scout
     label: VX futures curve
     about: "CFE VX futures settlements: front / second / back month, slope and contango or backwardation"
     schedule: ["23:00", "08:00"]
@@ -442,6 +450,7 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
   # E13.6 (D56): options_fast, the Scalp's 30-min Cboe tape: index vols, one delayed chain
   # per ticker (pace_s apart), symbol_data CSVs; each part isolated (ok if >= 1 wrote).
   options_fast:
+    enabled: false  # PAUSED (E32.2): prompt input of the paused Scalp
     label: Options tape
     about: "Near-ATM chain snapshot per active ticker (Alpaca, Robinhood open interest), Cboe exchange volume by underlying"
     every: 30m
@@ -493,6 +502,7 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
     feed: scout                 # D54: slow feed (once a day)
     writes: []                  # stores iv_daily rows; the regime step reads them (no context kind)
     lane: background            # one chain snapshot per ticker
+    tickers: [SPY, QQQ, IWM]    # E32.2: not the stock active list, which holds no ETF; open underlyings are added
   iv.backfill:                  # E16.1 (D76) / D81: pre-market top-up of alpaca_backfill rows for names short of IV rank
     label: IV backfill
     about: "Pre-market top-up of the 30-day IV history for active names and open underlyings still short of IV rank (Alpaca option bars)"
@@ -503,6 +513,7 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
     feed: scout                 # slow feed (once a day)
     writes: []                  # stores iv_daily / iv_skips rows; no context kind
     lane: background            # up to max_runtime_s (15 min) on the shared Alpaca data budget
+    tickers: [SPY, QQQ, IWM]    # E32.2: not the stock active list
   history.topup:                # E7.13 (D84): nightly ThetaData free-tier top-up of the C500 option-history cache + theta_backfill IV
     label: Option history top-up
     about: "Nightly ThetaData free-tier fetch of the closing option quotes (NBBO) for the C500 backtest names, their daily closes, and each new session's IV30 point"
@@ -529,6 +540,7 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
     sample_gap_s: 300
     data_dir: data/index_spreads
   ml.refresh:                   # E27.4 (D126): nightly ML live panel / M1 / drift / parity / ml_health
+    enabled: false  # PAUSED (E32.2): no ML in the rebuild
     label: ML refresh
     about: "Nightly ML upkeep: live feature panel, M1 next-day read, feature and score drift, live vs history parity, daily ml_health record"
     schedule: ["20:45"]         # after history.topup (20:30); parity extends the history store to the cache's last session
@@ -540,6 +552,7 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
     lane: background            # feature panels + parity for ~60 names (a few minutes)
     universe: c500              # history-store panels written for parity
   ml.retrain:                   # E27.4 (D140): monthly rolling-holdout retrain -> candidate only
+    enabled: false  # PAUSED (E32.2): no ML in the rebuild
     label: ML retrain
     about: "Monthly ML retrain: extend the ledger, retrain M1 + M2, gate on a rolling 6-month holdout, register as candidate only (owner promotes)"
     schedule: ["10:00"]         # first Saturday 10:00 ET (off-market, outside the 21:30-08:30 study window)
@@ -554,6 +567,7 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
     holdout_months: 6
     min_gap_days: 45
   backtest.studies:             # E26.3 (D121): nightly runner of the approved BT study queue
+    enabled: false  # PAUSED (E32.2): queue empty; its last run ended 2026-12-28
     label: Backtest studies
     about: "Nightly runner of the owner-approved backtest studies (BT-<n>): one rung at a time, C125 dev -> C500 dev -> holdout, 21:30-08:30 ET, resumable"
     schedule: ["21:30"]         # after history.topup; runs until backtest_studies.window_end (08:30 ET, Mon 08:30 over a weekend)
@@ -564,6 +578,7 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
     writes: []                  # queue.json / ledger.jsonl / run dirs; no context kind
     lane: background            # hours long; the routine lock keeps one runner at a time
   backtest.recon:               # E7.22 (D125): live <-> sim reconciliation by replay (report only)
+    enabled: false  # PAUSED (E32.2): compares the retired stock trades with the simulator
     label: Live-sim recon
     about: "Weekly replay of live fills, proposals, closed trades and stances through the EOD sim: slippage x per kind, menu overlap, exit timing"
     schedule: ["10:00"]         # Sat 10:00 ET (card E7.22): the week's EOD books have landed; outside the 21:30-08:30 study window
@@ -578,6 +593,7 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
     reconciliation: docs/RESEARCH/studies/reconciliation.json   # the Analyst's E7.14/E7.15 drift slot
     out_dir: data/backtest/recon
   betas:                        # E3.6 (D62): 1y daily beta vs SPY -> betas table (beta-weighted delta cap); E28.4 (D131): + 60-session pair correlations -> correlations table (cluster cap)
+    enabled: false  # PAUSED (E32.2): stock caps only; a missing beta counts as 1.0
     label: Betas
     about: "Daily 1y beta vs SPY per ticker + 60-session return correlation per pair (Alpaca adjusted closes) for the beta-weighted delta and cluster caps"
     schedule: ["07:10"]         # D90: after the final active list (symbols 05:30, trending 05:50 + ttl, Scout 06:00 + ttl 07:00); was 05:35
@@ -588,6 +604,7 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
     writes: []                  # stores betas rows; no context kind
     lane: background            # one daily-bars request per ticker
   levels:                       # E23.0 (D98): 20-session SIP volume profile + options OI walls per ticker
+    enabled: false  # PAUSED (E32.2): prompt input of the paused Research
     label: Levels
     about: "Pre-market support/resistance per active name: 20-session volume profile (POC, value area, HVNs) from SIP 15-min bars + options OI walls (swing expiries)"
     schedule: ["07:20"]         # after the final active list (symbols 05:30, trending 05:50, momentum + Scout 06:00, Scout ttl 07:00); knobs in strategy.yaml volume_profile:/oi_walls:
@@ -605,9 +622,11 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
     days: trading
     ttl: 12h
     horizon_days: 45
+    tickers: [SPY, QQQ, IWM]    # E32.2: not the stock active list, which holds no ETF; open underlyings are added
     reference: true             # D56: reference data (Risk: short-call early assignment)
     writes: [ex_dividend]
   earnings.robinhood:           # E29.11 (D143): Robinhood's earnings calendar next to Finnhub's
+    enabled: false  # PAUSED (E32.2): SPY, QQQ and IWM report no earnings
     label: Earnings cross-check
     about: "Robinhood's report dates for the next 30 days compared with Finnhub's; alerts when they disagree"
     schedule: ["06:20"]         # after the 06:00 Finnhub calendar and the final active list
@@ -621,6 +640,7 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
   # budget; scope open underlyings -> candidates -> core -> momentum -> discovery, ETFs
   # skipped, capped at finnhub_max_tickers. Options: tickers, max_tickers.
   finnhub.insider:              # /stock/insider-transactions: open-market P/S only
+    enabled: false  # PAUSED (E32.2): company data; no rule reads it
     label: Finnhub insider
     about: "Open-market insider buys and sells per ticker"
     schedule: ["06:30"]
@@ -630,6 +650,7 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
     reference: true             # D56: Finnhub per-ticker kinds are reference data
     writes: [insider_activity]
   finnhub.recs:                 # /stock/recommendation: monthly data, weekly fetch
+    enabled: false  # PAUSED (E32.2): company data; no rule reads it
     label: Finnhub analyst recs
     about: "Analyst recommendation trend per ticker (weekly fetch)"
     schedule: ["06:40"]
@@ -639,6 +660,7 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
     reference: true             # D56: Finnhub per-ticker kinds are reference data
     writes: [analyst_recs]
   finnhub.fundamentals:         # /stock/metric?metric=all, trimmed to the D46 field set
+    enabled: false  # PAUSED (E32.2): company data; no rule reads it
     label: Finnhub fundamentals
     about: "Trimmed fundamentals per ticker (weekly fetch)"
     schedule: ["06:50"]
@@ -648,6 +670,7 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
     reference: true             # D56: Finnhub per-ticker kinds are reference data
     writes: [fundamentals]
   finnhub.earnings_history:     # /stock/earnings: EPS surprises
+    enabled: false  # PAUSED (E32.2): company data; no rule reads it
     label: Finnhub EPS surprises
     about: "Past EPS surprises for tickers that just reported"
     schedule: ["07:00"]
@@ -669,6 +692,7 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
     refresh_days: [mon]         # symbol master refetch days (also when missing or stale)
     writes: [active_universe]   # data/symbol_master.json is a file, never context
   universe.momentum:            # E12.2: S&P 500 Momentum top 25 (SPMO holdings proxy); the tier takes the top 20
+    enabled: false  # PAUSED (E32.2): stock universe; the rebuild trades ETFs only
     label: Momentum tier
     about: "Monthly S&P 500 Momentum top 25 (SPMO holdings); retries each session until one run succeeds"
     group: universe
@@ -685,6 +709,7 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
   # (category retail_buzz, Scout slow feed), then a code ranking (no LLM) into the
   # trending tier: names in both inputs first, then the best single-input names.
   retail_buzz:
+    enabled: false  # PAUSED (E32.2): stock ideas for the paused trending tier
     label: Retail buzz
     about: "Reddit (ApeWisdom) + Stocktwits trending lists, once a day: raw rows for the trending tier and the Scout"
     schedule: ["05:40"]         # before universe.trending 05:50 and the 06:00 Scout
@@ -712,6 +737,7 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
         timeout_s: 15
         retries: 1
   universe.trending:            # E13.19 (D58): code-ranked trending tier from retail_buzz
+    enabled: false  # PAUSED (E32.2): stock universe; the rebuild trades ETFs only
     label: Trending tier
     about: "Daily trending tier (<= 25): Reddit + Stocktwits names in both inputs first, then single-input fill; loose screen"
     group: universe
@@ -752,6 +778,7 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
 
 personas:
   scout:                        # E13.7 (D56): once per trading day, after the 02:00 youtube.briefs + the previous evening's options_slow (18:30 vol_term, 23:00 options_daily/vix_futures; E14.2)
+    enabled: false  # PAUSED (E32.2): LLM role; no LLM in the trading path
     label: Scout
     about: "Daily read of the YouTube briefs + Cboe options stats; writes the discovery tier and Scout ideas"
     group: scout
@@ -768,6 +795,7 @@ personas:
     context_kinds:              # D64 (E14.7): discovery lives 48 h and merges the previous run (universe.yaml carryover)
       universe_tier: {ttl: 48h, supersede: latest}
   scout.rescreen:               # E13.7c (D138): RTH re-screen of the 06:00 Scout's liquidity-screen drops (no LLM)
+    enabled: false  # PAUSED (E32.2): follows the paused Scout
     label: Scout re-screen
     about: "Re-screens, in market hours, the Scout's discovery picks that failed only the 06:00 liquidity screen; adds the ones that pass"
     group: scout
@@ -782,6 +810,7 @@ personas:
     context_kinds:              # same policy as the Scout's entry; a revived name keeps the 06:00 entry's expiry
       universe_tier: {ttl: 48h, supersede: latest}
   scalp:                        # D31/D91: every 30 min 06:30-20:00 (28 runs), after the fast sources; one job (scalp.overnight dropped, D91)
+    enabled: false  # PAUSED (E32.2): LLM role; no LLM in the trading path
     label: Scalp
     about: "Reads fresh news and filings while the news sources run (06:30-20:00); writes candidate ideas and story digests"
     group: scalp
@@ -796,6 +825,7 @@ personas:
     writes: [candidate, note, story, active_universe]   # note: scan summary (D27); story: D30 stage-1 digests; active_universe: D51 resolve at start
     lane: background            # D39: p90 441 s; the tick never waits on the Scalp
   research:                     # D31/D52: the 10-min trading loop (see `loop:` above)
+    enabled: false  # PAUSED (E32.2): LLM role; the old trading loop stays off
     label: "Trade Loop"         # D94 (owner); the chain is spelled out in `about`
     about: "Every 10 min: Research → exits (mandatory floor, then Quant + Risk review) → opens (Quant prices, Risk reviews) → Propose → auto-approve → Execute"
     group: trading_loop
@@ -876,9 +906,9 @@ personas:
     llm: false                  # deterministic: local orders + broker status; never submits
     notify: quiet               # one notice per adopted execution posts at once
     writes: []
-  scorecard:                    # E7.3 weekly paper scorecard -> #arc-investor + docs/RESEARCH/weekly/
+  scorecard:                    # E7.3 weekly paper scorecard -> #arc-investor + data/scorecards/
     label: Weekly scorecard
-    about: "Weekly paper scorecard to #arc-investor and docs/RESEARCH/weekly"
+    about: "Weekly paper scorecard to #arc-investor and data/scorecards"
     group: post_market
     persona: ops                  # D56
     schedule: ["16:45"]
@@ -887,9 +917,10 @@ personas:
     halt_exempt: true
     ttl: 6h
     notify: card                # [Ops] Scorecard card
-    report_dir: docs/RESEARCH/weekly   # <monday>.md, relative to the repo root
+    report_dir: data/scorecards # <monday>.md, relative to the repo root; not in git (E32.2)
     writes: []                  # reads the audit store; writes the Markdown report, no context
   experiments.evaluate:         # E10.3 (D44): mSPRT CI, Sortino non-inferiority, auto-stop
+    enabled: false  # PAUSED (E32.2): no experiment runs
     label: Experiments
     about: "Daily A/B evaluation of running experiments (mSPRT CI, auto-stop)"
     group: post_market

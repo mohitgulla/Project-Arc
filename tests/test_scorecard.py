@@ -398,7 +398,7 @@ def test_card_layout(conn: sqlite3.Connection) -> None:
     sid, _ = open_filled(conn, contracts=1)
     close_early(conn, sid, Decimal("0.80"), qty=1, at=_at(25, 14))
     sc = build_scorecard(conn, start=START, end=END, now=FRI)
-    view = scorecard_card(sc, report_path="docs/RESEARCH/weekly/2026-09-21.md", run_id="run-1")
+    view = scorecard_card(sc, report_path="data/scorecards/2026-09-21.md", run_id="run-1")
     assert view.text.startswith("⚙️ [Ops] Scorecard: Sep 21 – Sep 27, 2026")
     assert len(view.blocks) <= MAX_BLOCKS
     text = json.dumps(view.blocks)
@@ -457,13 +457,13 @@ def test_routine_can_skip_the_report(conn: sqlite3.Connection) -> None:
 def test_routine_registered_and_configured() -> None:
     spec = load_routines().step("scorecard")[1]
     assert resolve_handler("scorecard", spec).__name__ == "scorecard_step"
-    assert spec.notify == "card" and spec.options["report_dir"] == "docs/RESEARCH/weekly"
+    assert spec.notify == "card" and spec.options["report_dir"] == "data/scorecards"
 
 
 def test_budget_limits_default_and_report_path() -> None:
     assert budget_limits(ArcSettings(_env_file=None)) == OrderBudgetLimits()  # type: ignore[call-arg]
-    assert report_path("docs/RESEARCH/weekly", _dt.date(2026, 9, 21)).name == "2026-09-21.md"
-    assert report_path("docs/RESEARCH/weekly", _dt.date(2026, 9, 21)).is_absolute()
+    assert report_path("data/scorecards", _dt.date(2026, 9, 21)).name == "2026-09-21.md"
+    assert report_path("data/scorecards", _dt.date(2026, 9, 21)).is_absolute()
 
 
 def test_cli_scorecard(conn: sqlite3.Connection, tmp_path: Path, capsys: Any) -> None:

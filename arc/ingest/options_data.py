@@ -495,22 +495,29 @@ def next_ex_dividends(
     return best
 
 
+#: Alpaca selects dividends by payment date, not ex-date. SPY pays about six weeks after
+#: its ex-date, so the query runs this far past the horizon (E32.2).
+EX_DIVIDEND_PAY_LAG = _dt.timedelta(days=75)
+
+
 def fetch_ex_dividends(
-    tickers: Sequence[str], today: _dt.date, horizon_days: int
-) -> dict[str, ExDividendPayload]:  # pragma: no cover - live Alpaca call (integration)
+    tickers: Sequence[str], today: _dt.date, horizon_days: int, client: Any | None = None
+) -> dict[str, ExDividendPayload]:
     from alpaca.data.enums import CorporateActionsType
-    from alpaca.data.historical.corporate_actions import CorporateActionsClient
     from alpaca.data.requests import CorporateActionsRequest
 
-    from arc.data.alpaca import _get_keys
+    if client is None:  # pragma: no cover - live Alpaca call (integration)
+        from alpaca.data.historical.corporate_actions import CorporateActionsClient
 
-    key, secret = _get_keys()
-    client = CorporateActionsClient(api_key=key, secret_key=secret)
+        from arc.data.alpaca import _get_keys
+
+        key, secret = _get_keys()
+        client = CorporateActionsClient(api_key=key, secret_key=secret)
     req = CorporateActionsRequest(
         symbols=list(tickers),
         types=[CorporateActionsType.CASH_DIVIDEND],
         start=today,
-        end=today + _dt.timedelta(days=horizon_days),
+        end=today + _dt.timedelta(days=horizon_days) + EX_DIVIDEND_PAY_LAG,
     )
     resp = client.get_corporate_actions(req)
     data = getattr(resp, "data", {}) or {}
