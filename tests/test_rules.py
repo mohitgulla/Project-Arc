@@ -238,8 +238,28 @@ def test_later_closes_never_leak_in() -> None:
 
 def test_short_history_is_missing() -> None:
     r = raw(spy_closes=closes(n=199), underlying_closes=closes(n=20))
-    got = derive(("spy_vs_sma200_pct", "iv_minus_rv_pts"), r, CLOSE)
-    assert [o.value for o in got.values()] == [None, None]
+    got = derive(("spy_vs_sma200_pct", "iv_minus_rv_pts", "spy_vs_high252_pct"), r, CLOSE)
+    assert [o.value for o in got.values()] == [None, None, None]
+
+
+def test_distance_from_the_252_session_high() -> None:
+    def value(s: pd.Series, now: dt.datetime = CLOSE) -> float | None:
+        return derive(("spy_vs_high252_pct",), raw(spy_closes=s), now)["spy_vs_high252_pct"].value
+
+    flat = closes(n=253) * 0 + 100.0
+    old, inside = flat.copy(), flat.copy()
+    old.iloc[0], inside.iloc[1] = 200.0, 200.0
+    assert value(flat) == 0.0  # today's close counts as the high
+    assert value(old) == 0.0  # 253 sessions back: outside the window
+    assert value(inside) == -50.0  # the oldest of the 252
+    assert value(flat.iloc[-252:]) == 0.0 and value(flat.iloc[-251:]) is None
+    fell = flat.copy()
+    fell.iloc[-1] = 95.0
+    assert value(fell) == -5.0
+    assert decide(
+        one("spy_vs_high252_pct <= -5"), "r", raw(spy_closes=fell), now=CLOSE
+    ).outcome is (Outcome.FIRE)
+    assert value(pd.concat([flat, pd.Series([300.0], index=[dt.date(2023, 6, 8)])])) == 0.0
 
 
 def test_undeclared_resolution_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:

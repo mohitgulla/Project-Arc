@@ -50,6 +50,7 @@ __all__ = [
 ]
 
 SMA_SESSIONS = 200
+HIGH_SESSIONS = 252
 RV_SESSIONS = 20
 #: Hides binary noise, so 0.83 of a 1.66 credit is exactly 50%.
 DECIMALS = 6
@@ -151,6 +152,15 @@ def _spy_vs_sma200(raw: RawInputs, now: dt.datetime) -> Observation:
     return _observe((last / average - 1.0) * 100.0, close_point(last, closes.index[-1]))
 
 
+def _spy_vs_high252(raw: RawInputs, now: dt.datetime) -> Observation:
+    closes = _completed(raw.spy_closes, now)
+    if closes is None or len(closes) < HIGH_SESSIONS:
+        return MISSING
+    last = float(closes.iloc[-1])
+    high = float(closes.iloc[-HIGH_SESSIONS:].max())
+    return _observe((last / high - 1.0) * 100.0, close_point(last, closes.index[-1]))
+
+
 def _vix_term_slope(raw: RawInputs, _now: dt.datetime) -> Observation:
     if raw.vix is None or raw.vix3m is None or raw.vix.value <= 0:
         return MISSING
@@ -219,6 +229,10 @@ INPUTS: dict[str, InputSpec] = {
     "spy_vs_sma200_pct": InputSpec(
         "SPY's last completed close above its 200-session average, %",
         Scope.MARKET, _DAILY, _spy_vs_sma200,
+    ),
+    "spy_vs_high252_pct": InputSpec(
+        "SPY's last completed close vs its highest close of the last 252 sessions, %; 0 = the high",
+        Scope.MARKET, _DAILY, _spy_vs_high252,
     ),
     "vix_term_slope_pct": InputSpec(
         "VIX3M above VIX, %; positive = contango",

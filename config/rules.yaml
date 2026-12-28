@@ -14,6 +14,8 @@
 #
 # Inputs (arc/rules/inputs.py):
 #   spy_vs_sma200_pct         SPY's last completed close vs its 200-session average, %
+#   spy_vs_high252_pct        SPY's last completed close vs its highest close of the last 252
+#                             sessions, %; 0 = at the high, -5 = 5% below it
 #   vix_term_slope_pct        VIX3M vs VIX, %; positive = contango
 #   iv_minus_rv_pts           30-day ATM implied minus 20-session realised vol, vol points
 #   sessions_to_fomc          sessions until the next Fed decision; 0 = today
