@@ -69,11 +69,11 @@ def _eq_at(eq: pd.Series, day: dt.date) -> float | None:
 
 
 def run(book: str, workers: int, out_root: Path) -> pd.DataFrame:
-    from arc.backtest.costs import load_cost_model
     from arc.backtest.ranking import load_ranking_file
     from arc.backtest.sim import run_sim
     from arc.backtest.sim_report import _write_run, build_sim, run_summary
     from arc.config import ArcSettings
+    from arc.costs import load_cost_model
     from arc.exits.policy import load_exit_config
     from arc.scanner.rank import Ranker
     from arc.universe.config import MomentumConfig

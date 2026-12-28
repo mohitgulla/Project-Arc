@@ -52,7 +52,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from arc.backtest.costs import CostModel
+from arc.costs import CostModel
 from arc.journal.attribution import MULTIPLIER, calibration, expiry_value, realised_pnl, slippage
 from arc.journal.reasons import Choice, ReasonCode, Stage
 from arc.journal.store import JournalStore

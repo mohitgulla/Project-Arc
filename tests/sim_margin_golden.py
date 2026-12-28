@@ -41,12 +41,12 @@ WINDOW = (20, 45)
 
 def trades_csv(root: Path) -> str:
     """Build the fixture under *root*, walk margin / credit_width, return trades.csv text."""
-    from arc.backtest.costs import load_cost_model
     from arc.backtest.data import DataSettings, HistoryView
     from arc.backtest.ranking import load_ranking_file
     from arc.backtest.sim import DayInfo, SimSettings, run_sim, sim_ticker_from_chains
     from arc.backtest.strategies import ExpiryMode
     from arc.config import ArcSettings
+    from arc.costs import load_cost_model
     from arc.exits.policy import load_exit_config
     from arc.scanner.rank import Ranker, RankFilters
 

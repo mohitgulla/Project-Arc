@@ -10,17 +10,17 @@ import pandas as pd
 import pytest
 from pydantic import ValidationError
 
-from arc.backtest.index_entry import atm_iv_30d, decide_entries, with_rules
-from arc.backtest.index_report import (
+from arc.research.closes import write_index_closes
+from arc.research.data import HOLDOUT_START, IndexData
+from arc.research.entry import atm_iv_30d, decide_entries, with_rules
+from arc.research.report import (
     compare_rules,
     live_drawdown,
     n_cells,
     run_index_study,
     summarize_cells,
 )
-from arc.backtest.index_study import (
-    HOLDOUT_START,
-    IndexData,
+from arc.research.simulate import (
     IndexSpec,
     _EntryDay,
     read_index_spec,
@@ -28,7 +28,6 @@ from arc.backtest.index_study import (
     spec_hash,
     weekly_entries,
 )
-from arc.backtest.market_index import write_index_closes
 from arc.utils.calendar import sessions_between
 from tests.test_index_study import COST, DAY, NOW, _spec, _write
 

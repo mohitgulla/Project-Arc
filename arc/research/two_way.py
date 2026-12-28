@@ -1,7 +1,7 @@
 """E30.9 (D146): entry counts, detail and the two-way book of the both-directions study.
 
-    .venv/bin/python scripts/index_two_way.py counts [--data-dir data]
-    .venv/bin/python scripts/index_two_way.py detail <bear-run> <pullback-run> <entry-rules-run>
+    arc research two-way counts [--data-dir data]
+    arc research two-way detail <bear-run> <pullback-run> <entry-rules-run>
 
 Committed with the specs, before any result. The verdict per cell is in each run's
 ``report.md``; nothing printed here can make a cell pass.
@@ -21,18 +21,28 @@ Committed with the specs, before any result. The verdict per cell is in each run
 
 from __future__ import annotations
 
-import argparse
 import datetime as dt
 import json
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pandas as pd
 
-ROOT = Path(__file__).resolve().parent.parent
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+from arc.costs import load_cost_model
+from arc.research.account import account_stats, spy_account, strategy_account
+from arc.research.data import IndexData
+from arc.research.entry import decide_entries, with_rules
+from arc.research.report import _ci, live_drawdown, month_bootstrap, take_trades, worst_month
+from arc.research.simulate import read_index_spec, simulate, spec_hash, weekly_entries
+from arc.utils.calendar import previous_session, sessions_between
 
+if TYPE_CHECKING:
+    import argparse
+
+__all__ = ["add_args", "counts", "detail", "run"]
+
+SPEC_DIR = Path(__file__).resolve().parents[2] / "config" / "index_studies"
 SPECS = ("two-way-bear", "two-way-pullback")
 FULL_LOSS = -90.0  # net return, % of max loss
 #: Low close -> high close of the rebound that followed.
@@ -52,13 +62,9 @@ def table(head: list[str], rows: list[list[str]]) -> None:
 
 
 def counts(data_dir: Path) -> int:
-    from arc.backtest.costs import load_cost_model
-    from arc.backtest.index_entry import decide_entries, with_rules
-    from arc.backtest.index_study import IndexData, read_index_spec, simulate, weekly_entries
-
     rows, unknown = [], 0
     for name in SPECS:
-        spec = read_index_spec(ROOT / "config" / "index_studies" / f"{name}.yaml")
+        spec = read_index_spec(SPEC_DIR / f"{name}.yaml")
         entries = weekly_entries(spec.dev_start, spec.dev_end)
         data = IndexData(data_dir)
         trades, _ = simulate(data, spec, entries, cost=load_cost_model())
@@ -79,10 +85,9 @@ def counts(data_dir: Path) -> int:
 
 def load(run_dir: Path) -> tuple[dict, pd.DataFrame, pd.DataFrame]:
     """``(summary, SPY trades with returns, SPY decisions)`` of the committed spec's run."""
-    from arc.backtest.index_study import read_index_spec, spec_hash
 
     meta = json.loads((run_dir / "summary.json").read_text())
-    spec = read_index_spec(ROOT / "config" / "index_studies" / f"{meta['name']}.yaml")
+    spec = read_index_spec(SPEC_DIR / f"{meta['name']}.yaml")
     if spec_hash(spec) != meta["spec_hash"] or meta["phase"] != "dev":
         msg = f"{run_dir}: not a dev run of the committed spec"
         raise SystemExit(msg)
@@ -101,18 +106,6 @@ def years(g: pd.DataFrame, col: str) -> str:
 
 
 def detail(bear_dir: Path, pull_dir: Path, bull_dir: Path, data_dir: Path) -> int:
-    from arc.backtest.index_account import account_stats, spy_account, strategy_account
-    from arc.backtest.index_entry import decide_entries, with_rules
-    from arc.backtest.index_report import (
-        _ci,
-        live_drawdown,
-        month_bootstrap,
-        take_trades,
-        worst_month,
-    )
-    from arc.backtest.index_study import IndexData, read_index_spec
-    from arc.utils.calendar import previous_session, sessions_between
-
     runs = [load(bear_dir), load(pull_dir)]
     _, bull, bull_votes = load(bull_dir)
     data = IndexData(data_dir)
@@ -190,7 +183,7 @@ def detail(bear_dir: Path, pull_dir: Path, bull_dir: Path, data_dir: Path) -> in
     out("\n## 4. Rules read at the previous close (robustness only)\n")
     rows = []
     for meta, t, _ in runs:
-        spec = read_index_spec(ROOT / "config" / "index_studies" / f"{meta['name']}.yaml")
+        spec = read_index_spec(SPEC_DIR / f"{meta['name']}.yaml")
         spec = spec.model_copy(update={"underlyings": ["SPY"]})
         before = {previous_session(d): d for d in sorted(set(t["entry_date"]))}
         late = decide_entries(data, spec, list(before))
@@ -292,20 +285,17 @@ def detail(bear_dir: Path, pull_dir: Path, bull_dir: Path, data_dir: Path) -> in
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Both-directions study: counts and detail (E30.9)")
-    sub = ap.add_subparsers(dest="command", required=True)
+def add_args(p: argparse.ArgumentParser) -> None:
+    sub = p.add_subparsers(dest="two_way_command", required=True)
     c = sub.add_parser("counts")
     d = sub.add_parser("detail")
     for name in ("bear_run", "pullback_run", "entry_rules_run"):
         d.add_argument(name, type=Path)
-    for p in (c, d):
-        p.add_argument("--data-dir", type=Path, default=Path("data"))
-    args = ap.parse_args(argv)
-    if args.command == "counts":
+    for q in (c, d):
+        q.add_argument("--data-dir", type=Path, default=Path("data"))
+
+
+def run(args: argparse.Namespace) -> int:
+    if args.two_way_command == "counts":
         return counts(args.data_dir)
     return detail(args.bear_run, args.pullback_run, args.entry_rules_run, args.data_dir)
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

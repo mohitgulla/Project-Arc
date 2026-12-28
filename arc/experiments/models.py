@@ -33,13 +33,13 @@ and any edit needs a new experiment id.
 from __future__ import annotations
 
 import datetime as _dt  # noqa: TC003 - pydantic resolves field annotations
-import hashlib
-import json
 import re
 from enum import StrEnum
 from typing import Any, Literal
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from arc.utils.hashing import canonical_dumps, document_hash
 
 __all__ = [
     "ACTIVE_STATUSES",
@@ -473,16 +473,6 @@ def _canonical_doc(spec: ExperimentSpec) -> dict[str, Any]:
             LEGACY_TREATMENT: arms["treatments"][FIRST_TREATMENT],
         }
     return doc
-
-
-def canonical_dumps(doc: Any) -> str:
-    """*doc* as canonical JSON: sorted keys, no whitespace, non-ASCII kept."""
-    return json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-
-
-def document_hash(doc: Any) -> str:
-    """SHA-256 hex of :func:`canonical_dumps` (also locks E7.12 backtest study specs)."""
-    return hashlib.sha256(canonical_dumps(doc).encode()).hexdigest()
 
 
 def canonical_json(spec: ExperimentSpec) -> str:

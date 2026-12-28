@@ -42,7 +42,7 @@ def load(run_dir: Path) -> pd.DataFrame:
 
 
 def main(argv: list[str] | None = None) -> int:
-    from arc.backtest.index_report import live_drawdown, worst_month
+    from arc.research.report import live_drawdown, worst_month
 
     ap = argparse.ArgumentParser(description="SPY detail of the E30.5 exit study")
     ap.add_argument("run_dir", type=Path)

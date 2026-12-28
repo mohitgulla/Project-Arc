@@ -35,7 +35,7 @@ from typing import TYPE_CHECKING, Literal
 
 import pandas as pd
 import structlog
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict
 
 from arc.backtest.chain import prepare_chain
 from arc.backtest.regime import BacktestRegimeModel, regime_labels
@@ -43,14 +43,14 @@ from arc.backtest.strategies import (
     LegPick,
     StrategyKind,
     StrategySpec,
-    nan_if_none,
     pick_expirations,
     select_legs,
 )
 from arc.exits.policy import ExitReason, ResolvedRules, check_rules, resolve_rules
 from arc.models import Leg, LegIntent, StructureKind
 from arc.pricing.bs import OptionKind
-from arc.structures import analyze, format_occ, is_defined_risk, max_gain_loss
+from arc.research.legs import MULT, TradeLeg, intrinsic, max_loss
+from arc.structures import analyze, format_occ
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
@@ -74,8 +74,6 @@ __all__ = [
     "trades_frame",
 ]
 
-MULT = 100.0
-
 ExitPolicyMode = Literal["hold_to_expiry", "policy", "d19_rules"]
 # "d19_rules" (E6.4 card name) = "policy": the same config/exits.yaml rules the live
 # position evaluator (arc.positions) and the Quant exit step use.
@@ -91,22 +89,6 @@ STRUCTURE_KIND: dict[str, StructureKind] = {
     StrategyKind.BEAR_CALL: StructureKind.VERTICAL_CREDIT,
     StrategyKind.IRON_CONDOR: StructureKind.IRON_CONDOR,
 }
-
-
-class TradeLeg(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    symbol: str
-    right: str
-    strike: float
-    side: int
-    mid: float
-    spread: float
-    fill: float
-    delta: float
-    iv: float
-
-    _nan_greeks = field_validator("delta", "iv", mode="before")(nan_if_none)  # see LegPick
 
 
 class Trade(BaseModel):
@@ -168,32 +150,6 @@ def prepare_chains(
     return out
 
 
-def _intrinsic(right: str, strike: float, spot: float) -> float:
-    return max(spot - strike, 0.0) if right == "call" else max(strike - spot, 0.0)
-
-
-def _max_loss(legs: Sequence[TradeLeg], underlying: str, expiration: dt.date) -> float | None:
-    mleg = [
-        Leg(
-            occ_symbol=format_occ(
-                underlying,
-                expiration,
-                OptionKind.CALL if lg.right == "call" else OptionKind.PUT,
-                Decimal(str(lg.strike)),
-            ),
-            side=LegIntent.LONG if lg.side > 0 else LegIntent.SHORT,
-            ratio=1,
-            intent="",
-            premium=Decimal(str(round(lg.fill, 6))),
-        )
-        for lg in legs
-    ]
-    if not is_defined_risk(mleg):  # e.g. a naked short put has bounded but undefined risk
-        return None
-    ml = max_gain_loss(mleg)[1]
-    return None if ml is None else float(ml)
-
-
 class _Open(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -235,7 +191,7 @@ def open_trade(
     ]
     expiration = picks[0].expiration
     fees = cost.fees(len(legs))
-    ml = _max_loss(legs, underlying, expiration)
+    ml = max_loss(legs, underlying, expiration)
     if ml is None:
         msg = f"{spec.label}: selected legs are not defined-risk"
         raise ValueError(msg)
@@ -260,8 +216,8 @@ def settle(o: _Open, spot_exit: float, cost: CostModel) -> Trade:
     """Close *o* at expiry intrinsic value."""
     entry_net = sum(lg.side * lg.fill for lg in o.legs)
     entry_net_mid = sum(lg.side * lg.mid for lg in o.legs)
-    value = sum(lg.side * _intrinsic(lg.right, lg.strike, spot_exit) for lg in o.legs)
-    itm = sum(1 for lg in o.legs if _intrinsic(lg.right, lg.strike, spot_exit) > 0)
+    value = sum(lg.side * intrinsic(lg.right, lg.strike, spot_exit) for lg in o.legs)
+    itm = sum(1 for lg in o.legs if intrinsic(lg.right, lg.strike, spot_exit) > 0)
     fees = o.open_fees + cost.fees(itm)
     return Trade(
         underlying=o.underlying,

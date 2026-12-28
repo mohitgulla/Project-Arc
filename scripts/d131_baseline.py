@@ -81,12 +81,12 @@ def _group(t: pd.DataFrame, col: str, cell: str) -> pd.DataFrame:
 
 
 def run(book: str, workers: int, out_root: Path) -> pd.DataFrame:
-    from arc.backtest.costs import load_cost_model
     from arc.backtest.ranking import CreditWings, load_ranking_file
     from arc.backtest.sim import run_sim
     from arc.backtest.sim_config import SimGateOverrides
     from arc.backtest.sim_report import _write_run, build_sim, run_summary
     from arc.config import ArcSettings
+    from arc.costs import load_cost_model
     from arc.exits.policy import load_exit_config
     from arc.universe.config import MomentumConfig
 

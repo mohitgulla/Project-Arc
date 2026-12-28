@@ -6,12 +6,11 @@ report of an unusable exit input come from.
 
 from __future__ import annotations
 
-from collections import defaultdict
 from typing import TYPE_CHECKING
 
 from arc.rules.alerts import report_exit_inputs
-from arc.rules.evaluate import Decision, Outcome, decide
-from arc.utils.calendar import session_close
+from arc.rules.backtest import BacktestRules  # re-export
+from arc.rules.evaluate import Decision, decide
 
 if TYPE_CHECKING:
     import datetime as dt
@@ -23,21 +22,6 @@ if TYPE_CHECKING:
     from arc.rules.models import RuleBook
 
 __all__ = ["BacktestRules", "LiveRules"]
-
-
-class BacktestRules:
-    """Evaluates at each session's close and remembers its own fires for one simulation."""
-
-    def __init__(self, book: RuleBook) -> None:
-        self.book = book
-        self._fires: defaultdict[tuple[str, str], list[dt.datetime]] = defaultdict(list)
-
-    def decide(self, name: str, raw: RawInputs, day: dt.date, *, subject: str) -> Decision:
-        fires = self._fires[name, subject]
-        d = decide(self.book, name, raw, now=session_close(day), fires=fires, subject=subject)
-        if d.outcome is Outcome.FIRE:
-            fires.append(d.at)
-        return d
 
 
 class LiveRules:

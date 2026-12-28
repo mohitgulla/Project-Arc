@@ -19,9 +19,9 @@ from hypothesis import given, settings
 from hypothesis import strategies as hst
 from pydantic import ValidationError
 
-from arc.backtest.costs import CostModel
 from arc.context.store import ContextStore
 from arc.control.registry import TunableError, format_value, lookup, parse_value
+from arc.costs import CostModel
 from arc.exits import (
     ExitModelConfig,
     ExitPolicy,

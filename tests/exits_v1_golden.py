@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from arc.backtest.costs import CostModel
+from arc.costs import CostModel
 from arc.exits import (
     ExitModelConfig,
     ExitPolicy,

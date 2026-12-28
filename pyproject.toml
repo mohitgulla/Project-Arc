@@ -174,6 +174,23 @@ forbidden_modules = [
     "arc.slack",
 ]
 
+# E33.1 / D200: research runs without the old backtester, so E37 can delete that.
+[[tool.importlinter.contracts]]
+name = "arc.research stands alone: no old backtester, ML, experiments, personas, pipeline or broker"
+type = "forbidden"
+source_modules = ["arc.research"]
+forbidden_modules = [
+    "arc.backtest",
+    "arc.ml",
+    "arc.experiments",
+    "arc.personas",
+    "arc.pipeline",
+    "arc.universe",
+    "arc.slack",
+    "arc.broker",
+    "arc.execution",
+]
+
 # E31.2 / D146: the trigger watcher only logs. Direct imports only: the store and
 # market-data layers it reads import some of these for other callers.
 [[tool.importlinter.contracts]]

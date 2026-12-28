@@ -18,12 +18,12 @@ import pandas as pd
 import pytest
 
 from arc.backtest import recon as R
-from arc.backtest.costs import load_cost_model
 from arc.backtest.data import DataSettings, HistoryView
 from arc.backtest.ranking import load_ranking_file
 from arc.backtest.regime import label_trend_v2
 from arc.backtest.strategies import StrategyKind
 from arc.config import ArcSettings
+from arc.costs import load_cost_model
 from arc.exits.policy import load_exit_config
 from arc.scanner.rank import RankFilters
 from arc.utils.calendar import ET

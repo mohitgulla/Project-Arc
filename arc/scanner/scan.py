@@ -39,7 +39,7 @@ Scores (per one unit of the structure):
   drift ``r`` and vol = ATM IV, over the structure's breakevens.
 - ``ev_proxy`` — dollars: flat-vol (ATM IV) BSM value of the position minus
   what it costs at mid, minus ``cost``: the **entry** cost under the shared
-  :class:`~arc.backtest.costs.CostModel` (``config/costs.yaml``): every leg's
+  :class:`~arc.costs.CostModel` (``config/costs.yaml``): every leg's
   slippage from mid (``slippage_frac`` × its quoted spread) plus the entry fees
   (commission, ORF, OCC, CAT; TAF + SEC on the legs sold). Positive means the
   chain's skew pays more for the short strikes than a flat-vol model says they
@@ -68,7 +68,7 @@ from pydantic import (
 )
 from scipy.stats import norm
 
-from arc.backtest.costs import CostModel, load_cost_model
+from arc.costs import CostModel, load_cost_model
 from arc.data.volume import today_min_volume, volume_basis
 from arc.models import Liquidity, Structure
 from arc.pricing.bs import BSMInputs, price

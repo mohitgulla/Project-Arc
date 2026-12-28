@@ -24,10 +24,10 @@ from typing import TYPE_CHECKING, Any
 import structlog
 
 from arc.account_profiles import DEFAULT_PROFILES_PATH, load_account_profiles
-from arc.backtest.costs import DEFAULT_COSTS_PATH, load_cost_model
 from arc.config import ArcSettings
 from arc.control.registry import Target, TunableError, lookup, write_raw
 from arc.control.store import ConfigChange, ConfigChangeRepo
+from arc.costs import DEFAULT_COSTS_PATH, load_cost_model
 from arc.exits.policy import DEFAULT_EXITS_PATH, load_exit_config
 from arc.experiments.config import DEFAULT_EXPERIMENTS_PATH, load_experiments_config
 from arc.live_limits import DEFAULT_LIVE_LIMITS_PATH, load_live_limits
@@ -39,7 +39,7 @@ from arc.universe.config import DEFAULT_UNIVERSE_CONFIG
 from arc.utils.yamlload import safe_load
 
 if TYPE_CHECKING:
-    from arc.backtest.costs import CostModel
+    from arc.costs import CostModel
     from arc.exits.policy import ExitConfig
     from arc.experiments.config import ExperimentsConfig
     from arc.routines.config import RoutinesConfig

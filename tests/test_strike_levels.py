@@ -230,7 +230,7 @@ def test_registry_key() -> None:
 
 
 def test_analytics_without_levels_dumps_like_before() -> None:
-    from arc.backtest.costs import load_cost_model
+    from arc.costs import load_cost_model
     from arc.pipeline.analytics import build_analytics
     from tests.test_card_v2 import _debit_vertical
 
@@ -250,7 +250,7 @@ def test_analytics_without_levels_dumps_like_before() -> None:
 def test_card_levels_fact() -> None:
     from arc.approvals.card import render_card
     from arc.approvals.trail import DecisionTrail
-    from arc.backtest.costs import load_cost_model
+    from arc.costs import load_cost_model
     from arc.pipeline.analytics import build_analytics
     from tests.test_card_v2 import _debit_vertical, _field
 
@@ -381,7 +381,7 @@ def test_tower_trade_detail_levels_text() -> None:
         "dte": 30,
         "legs": [],
         "cost_model": json.loads(
-            __import__("arc.backtest.costs", fromlist=["x"]).load_cost_model().model_dump_json()
+            __import__("arc.costs", fromlist=["x"]).load_cost_model().model_dump_json()
         ),
         "entry_slippage": 0.0,
         "levels": [

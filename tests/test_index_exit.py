@@ -10,9 +10,10 @@ import pandas as pd
 import pytest
 from pydantic import ValidationError
 
-from arc.backtest.costs import load_cost_model
-from arc.backtest.index_report import compare_exits, run_index_study, worst_month
-from arc.backtest.index_study import IndexData, read_index_spec, simulate, spec_hash
+from arc.costs import load_cost_model
+from arc.research.data import IndexData
+from arc.research.report import compare_exits, run_index_study, worst_month
+from arc.research.simulate import read_index_spec, simulate, spec_hash
 from tests.test_index_study import COST, DAY, NOW, _edit_quotes, _position, _spec, _write
 
 REPO = Path(__file__).resolve().parent.parent

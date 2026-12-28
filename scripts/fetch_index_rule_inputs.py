@@ -25,10 +25,9 @@ START, END = dt.date(2018, 6, 1), dt.date(2019, 12, 31)
 
 
 def main(argv: list[str] | None = None) -> int:
-    from arc.backtest.market_index import write_index_closes
-    from arc.backtest.underlying import AlpacaBarsSource, UnderlyingStore
     from arc.data.history.cli import _load_alpaca_env
     from arc.ingest.options_data import fetch_index_closes
+    from arc.research.closes import AlpacaBarsSource, UnderlyingStore, write_index_closes
 
     ap = argparse.ArgumentParser(description="Fetch VIX3M and early SPY closes (E30.4)")
     ap.add_argument("--data-dir", type=Path, default=Path("data"))

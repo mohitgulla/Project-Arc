@@ -789,7 +789,7 @@ def test_cli_round_trip(
 
 def test_yaml_files_still_load_without_overrides() -> None:
     from arc.account_profiles import load_account_profiles
-    from arc.backtest.costs import load_cost_model
+    from arc.costs import load_cost_model
     from arc.exits.policy import load_exit_config
     from arc.routines.config import load_routines
     from arc.scanner.rank import load_ranking_config

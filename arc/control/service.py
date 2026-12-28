@@ -417,7 +417,7 @@ class ControlService:
 
                 load_exit_config(overrides=ov.get("exits"))
             elif t.target is Target.COSTS:
-                from arc.backtest.costs import load_cost_model
+                from arc.costs import load_cost_model
 
                 load_cost_model(overrides=ov.get("costs"))
             elif t.target is Target.RANKING:

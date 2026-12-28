@@ -13,9 +13,9 @@ from typing import Any
 
 import pytest
 
-from arc.backtest.costs import load_cost_model
 from arc.backtest.strategies import LegPick
 from arc.config import ArcSettings
+from arc.costs import load_cost_model
 from arc.store.db import connect, connect_ro
 from arc.store.migrate import migrate
 

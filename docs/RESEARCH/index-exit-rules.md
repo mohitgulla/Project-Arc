@@ -165,7 +165,7 @@ about 0.2 points, and they are not extra cells.
 ## 8. Reproduce
 
 ```
-arc backtest index --spec config/index_studies/exit-rules.yaml
+arc research index --spec config/index_studies/exit-rules.yaml
 python scripts/index_study_reprice.py <run-dir> --n 4000
 python scripts/index_exit_detail.py <run-dir>
 ```

@@ -24,6 +24,8 @@ def jobs() -> dict[str, Any]:
     "path",
     [
         "arc/backtest/sim.py",
+        "arc/costs.py",
+        "arc/research/quotes.py",
         "arc/pricing/bs.py",
         "arc/gate/rules.py",
         "config/ranking.yaml",

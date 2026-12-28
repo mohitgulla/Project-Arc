@@ -21,7 +21,14 @@ from typing import TYPE_CHECKING, Any
 import structlog
 
 from arc.data.base import OptionContract, market_spot
-from arc.features.vol import TARGET_DTE, atm_term_points, bracketing_points, constant_maturity_iv
+from arc.features.vol import (
+    CHAIN_DTE_MAX,
+    CHAIN_DTE_MIN,
+    TARGET_DTE,
+    atm_term_points,
+    bracketing_points,
+    constant_maturity_iv,
+)
 from arc.iv.store import FORWARD, IvRow, IvStore
 
 if TYPE_CHECKING:
@@ -31,8 +38,6 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
-CHAIN_DTE_MIN = 7
-CHAIN_DTE_MAX = 75
 #: Always cross-checked (index ETFs: liquid, stable IV).
 CROSSCHECK_ALWAYS = ("SPY", "QQQ")
 #: The reference source stored on a cross-checked row (``detail.ref_source``).

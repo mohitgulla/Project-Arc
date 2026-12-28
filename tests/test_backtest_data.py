@@ -18,7 +18,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from arc.backtest.costs import load_cost_model
 from arc.backtest.data import DataSettings, HistoryView, quarter_start
 from arc.backtest.earnings_hist import (
     EarningsEvent,
@@ -37,6 +36,7 @@ from arc.backtest.marks import (
     remark_chains,
 )
 from arc.backtest.menucache import MenuCache, MenuCacheContext, MenuCacheKey, config_hash
+from arc.costs import load_cost_model
 from arc.features.vol import (
     atm_iv_from_chain,
     iv_percentile,

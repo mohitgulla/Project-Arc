@@ -86,7 +86,6 @@ def run_paths(b: SimBuild, run: SimRun) -> pd.DataFrame:
 
 
 def _run_book(name: str, workers: int, intraday_proxy: str | None = None) -> None:
-    from arc.backtest.costs import load_cost_model
     from arc.backtest.ranking import load_ranking_file
     from arc.backtest.sim import (
         GATE_RULES_APPLIED,
@@ -107,6 +106,7 @@ def _run_book(name: str, workers: int, intraday_proxy: str | None = None) -> Non
         walk,
     )
     from arc.config import ArcSettings
+    from arc.costs import load_cost_model
     from arc.exits.policy import load_exit_config
 
     t0 = time.monotonic()

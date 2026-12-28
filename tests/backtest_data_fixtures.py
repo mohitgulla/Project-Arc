@@ -193,8 +193,8 @@ def marks_golden_payload(remark: Callable[..., object], clean: Callable[..., obj
 
     *remark* / *clean* are ``remark_chains`` / ``clean_chains`` (from wherever they live).
     """
-    from arc.backtest.costs import load_cost_model
     from arc.backtest.engine import prepare_chains
+    from arc.costs import load_cost_model
 
     days = sessions(dt.date(2024, 4, 15), 3)
     spots = [100.0, 101.3, 99.2]

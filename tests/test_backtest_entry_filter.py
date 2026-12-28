@@ -15,7 +15,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from arc.backtest.costs import load_cost_model
 from arc.backtest.entry_filter import (
     EntryFilterRule,
     OhlcStore,
@@ -33,6 +32,7 @@ from arc.backtest.ranking import (
     load_ranking_file,
 )
 from arc.config import ArcSettings
+from arc.costs import load_cost_model
 from arc.features.technicals import AntiChaseRule
 from arc.scanner.rank import Ranker
 from arc.utils.calendar import sessions_between

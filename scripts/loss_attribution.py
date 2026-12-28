@@ -142,10 +142,10 @@ def _walks(names: list[str], workers: int) -> int:
 
     import structlog
 
-    from arc.backtest.costs import load_cost_model
     from arc.backtest.ranking import load_ranking_file
     from arc.backtest.sim_report import _write_run, build_sim, run_summary, walk
     from arc.config import ArcSettings
+    from arc.costs import load_cost_model
     from arc.exits.policy import load_exit_config
 
     log = structlog.get_logger()
