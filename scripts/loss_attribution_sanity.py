@@ -28,7 +28,6 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pandas as pd
 
-from arc.backtest.costs import load_cost_model
 from arc.backtest.engine import MULT, STRUCTURE_KIND
 from arc.backtest.entry_filter import OhlcStore
 from arc.backtest.ranking import _legs
@@ -36,6 +35,7 @@ from arc.backtest.sim import split_ratios, spread_ok
 from arc.backtest.strategies import StrategyKind
 from arc.backtest.underlying import UnderlyingStore
 from arc.config import ArcSettings
+from arc.costs import load_cost_model
 from arc.data.history.store import ParquetHistoryStore
 from arc.exits.policy import check_rules, load_exit_config, resolve_rules
 from arc.structures import analyze

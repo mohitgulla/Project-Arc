@@ -10,7 +10,6 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from arc.backtest.costs import load_cost_model
 from arc.backtest.data import DataSettings, HistoryView
 from arc.backtest.ranking import (
     picked_outcomes,
@@ -33,6 +32,7 @@ from arc.backtest.sim import (
     spread_ok,
 )
 from arc.config import ArcSettings
+from arc.costs import load_cost_model
 from arc.exits.policy import load_exit_config
 from arc.scanner.rank import Ranker, RankFilters
 from tests.backtest_data_fixtures import (

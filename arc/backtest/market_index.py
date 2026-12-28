@@ -15,51 +15,25 @@ session's value reads closes on or before that session only.
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING
 
-import pandas as pd
-
 from arc.features.market_health import percentile_prior
+from arc.research.closes import (  # noqa: F401 - remove in E37.4
+    index_path,
+    read_index_closes,
+    write_index_closes,
+)
 
 if TYPE_CHECKING:
     import datetime as dt
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Sequence
+
+    import pandas as pd
 
 __all__ = [
-    "index_path",
-    "read_index_closes",
     "vix_high_days",
     "vix_percentiles",
-    "write_index_closes",
 ]
-
-
-def index_path(data_dir: Path | str, index: str) -> Path:
-    return Path(data_dir) / "market_index" / f"{index.upper()}.parquet"
-
-
-def write_index_closes(data_dir: Path | str, index: str, closes: Mapping[dt.date, float]) -> Path:
-    """Write ``{date: close}`` (sorted, positive closes only); returns the path."""
-    p = index_path(data_dir, index)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    rows = sorted((d, float(v)) for d, v in closes.items() if v and v > 0)
-    pd.DataFrame(rows, columns=["date", "close"]).to_parquet(p, index=False)
-    return p
-
-
-def read_index_closes(data_dir: Path | str, index: str) -> pd.Series | None:
-    """The stored closes as a date-indexed series, or ``None`` when no file exists."""
-    p = index_path(data_dir, index)
-    if not p.is_file():
-        return None
-    df = pd.read_parquet(p)
-    s = pd.Series(
-        pd.to_numeric(df["close"], errors="coerce").to_numpy(dtype=float),
-        index=[pd.Timestamp(d).date() for d in df["date"]],
-        name="close",
-    )
-    return s.dropna().sort_index()
 
 
 def vix_percentiles(closes: pd.Series, sessions: Sequence[dt.date]) -> dict[dt.date, float | None]:

@@ -14,7 +14,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from pydantic import ValidationError
 
-from arc.backtest.costs import CostModel
+from arc.costs import CostModel
 from arc.exits import (
     DEFAULT_EXITS_PATH,
     HOLD_TO_EXPIRY,

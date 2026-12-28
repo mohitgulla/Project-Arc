@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from arc.backtest.costs import CostModel, FeeBreakdown  # noqa: TC001 - pydantic fields
+from arc.costs import CostModel, FeeBreakdown  # noqa: TC001 - pydantic fields
 from arc.exits.model import ExitModelResult  # noqa: TC001 - pydantic fields
 
 if TYPE_CHECKING:

@@ -53,7 +53,7 @@ def _validator(target: str) -> Callable[[dict[str, Any]], object]:
 
         return ExitConfig.model_validate
     if target == "costs":
-        from arc.backtest.costs import CostModel
+        from arc.costs import CostModel
 
         return lambda d: CostModel.model_validate(d.get("costs", d))
     if target == "account_profiles":

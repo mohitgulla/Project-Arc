@@ -34,9 +34,9 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from arc.backtest.costs import load_cost_model  # noqa: E402
 from arc.backtest.data import HistoryView  # noqa: E402
 from arc.backtest.ranking import load_ranking_file  # noqa: E402
+from arc.costs import load_cost_model  # noqa: E402
 from arc.exits.policy import check_rules, load_exit_config, resolve_rules  # noqa: E402
 from arc.models import Structure  # noqa: E402
 from arc.utils.calendar import ET  # noqa: E402

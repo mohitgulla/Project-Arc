@@ -19,7 +19,6 @@ import pandas as pd
 import pytest
 
 from arc.backtest import regime as bt_regime
-from arc.backtest.costs import load_cost_model
 from arc.backtest.rank_report import run_rank_report
 from arc.backtest.ranking import (
     BootstrapSpec,
@@ -31,6 +30,7 @@ from arc.backtest.report import label_closes_for
 from arc.backtest.strategies import StrategyKind
 from arc.backtest.underlying import UnderlyingStore
 from arc.config import ArcSettings
+from arc.costs import load_cost_model
 from arc.features.regime import label_regimes_v2, label_vol_v2
 from arc.scanner.rank import Ranker, RankFilters
 from tests.test_ranking import _rows  # synthetic BSM chain rows (flat vol)

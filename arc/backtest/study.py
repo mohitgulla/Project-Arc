@@ -20,7 +20,7 @@ run. :func:`run_study` runs it through the E7.11 live-shaped simulator
    applied to the holdout and printed verbatim with its bootstrap CI. A verdict only
    recommends; live changes go through D44 (``Experiment: XP-<n>``) or an owner waiver.
 
-Hashing reuses the E10.1 pre-registration lock (:func:`arc.experiments.models.document_hash`,
+Hashing reuses the E10.1 pre-registration lock (:func:`arc.utils.hashing.document_hash`,
 the canonical-JSON SHA-256 of ``spec_hash``), and arm overlays are validated by the
 same per-file validators as ``arc experiment`` (:func:`arc.experiments.overlay.validate_target`)
 and merged with the same :func:`arc.utils.yamlpatch.deep_merge` as ``--experiment``.
@@ -56,8 +56,9 @@ from arc.backtest.ranking import (
     summarize,
 )
 from arc.backtest.stance import CONTROL_PROXY, StanceProxy, labels_needed
-from arc.experiments.models import document_hash
+from arc.research.data import StudyRefusedError
 from arc.scanner.rank import Ranker, applicable, incumbent_for
+from arc.utils.hashing import document_hash
 from arc.utils.yamlload import safe_load
 from arc.utils.yamlpatch import deep_merge
 
@@ -145,10 +146,6 @@ NOT_REPLAYABLE = (
     "paths (EOD marks only; exits fire on closes)."
 )
 PrimaryMetric = Literal["net_pnl", "sharpe", "sortino", "cagr", "return_pct", "profit_factor"]
-
-
-class StudyRefusedError(RuntimeError):
-    """The protocol refuses this run (second holdout, too many variants, bad universe)."""
 
 
 # ---------------------------------------------------------------------------

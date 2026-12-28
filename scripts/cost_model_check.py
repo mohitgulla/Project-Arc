@@ -35,10 +35,10 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from arc.backtest.costs import load_cost_model  # noqa: E402
 from arc.backtest.study import LIQUIDITY_BUCKETS  # noqa: E402
 from arc.backtest.underlying import UnderlyingStore  # noqa: E402
 from arc.backtest.universe import checkpoint_symbols, load_universe  # noqa: E402
+from arc.costs import load_cost_model  # noqa: E402
 from arc.data.history.store import ParquetHistoryStore  # noqa: E402
 
 MONEY = (

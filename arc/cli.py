@@ -340,6 +340,10 @@ def _make_parser() -> argparse.ArgumentParser:
 
     add_backtest_parser(sub)
 
+    from arc.research.cli import add_research_parser
+
+    add_research_parser(sub)
+
     from arc.exits.cli import add_exits_parser
 
     add_exits_parser(sub)
@@ -1319,6 +1323,11 @@ def main(argv: list[str] | None = None) -> int:
         from arc.backtest.cli import run_backtest_cli
 
         return run_backtest_cli(args)
+
+    if args.command == "research":
+        from arc.research.cli import run_research
+
+        return run_research(args)
 
     if args.command == "exits":
         from arc.exits.cli import run_exits

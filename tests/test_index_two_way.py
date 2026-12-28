@@ -9,9 +9,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from arc.backtest.index_account import account_stats, spy_account, strategy_account
-from arc.backtest.index_report import n_cells, pass_rule, run_index_study
-from arc.backtest.index_study import IndexData, read_index_spec, spec_hash
+from arc.research.account import account_stats, spy_account, strategy_account
+from arc.research.data import IndexData
+from arc.research.report import n_cells, pass_rule, run_index_study
+from arc.research.simulate import read_index_spec, spec_hash
 from arc.utils.calendar import sessions_between
 from tests.test_index_study import COST, DAY, DIVIDEND, NOW, RATE, _spec, _write
 

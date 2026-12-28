@@ -194,7 +194,7 @@ def _providers(
 
 
 def _spread_report(args: argparse.Namespace) -> int:
-    from arc.backtest.costs import load_cost_model
+    from arc.costs import load_cost_model
     from arc.data.spread_log import SpreadLogSettings, read_records
     from arc.data.spread_report import render_report
 

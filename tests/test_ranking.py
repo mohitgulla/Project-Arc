@@ -17,7 +17,6 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from arc.backtest.costs import load_cost_model
 from arc.backtest.engine import prepare_chains
 from arc.backtest.rank_report import root_cause, run_rank_report
 from arc.backtest.ranking import (
@@ -40,6 +39,7 @@ from arc.backtest.ranking import (
 )
 from arc.backtest.strategies import StrategyKind, StrategySpec
 from arc.config import ArcSettings
+from arc.costs import load_cost_model
 from arc.data.history.base import OptionEodRow, OptionRight, occ_symbol
 from arc.data.history.store import ParquetHistoryStore
 from arc.exits.policy import load_exit_config

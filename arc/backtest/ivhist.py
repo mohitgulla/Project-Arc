@@ -17,8 +17,7 @@ Each day's IV reads only that day's chain; the rank reads only days ≤ d.
 
 from __future__ import annotations
 
-import datetime as dt
-from dataclasses import dataclass
+import datetime as dt  # noqa: TC003 - pydantic field
 from typing import TYPE_CHECKING
 
 import pandas as pd
@@ -26,15 +25,16 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from arc.features._series import InsufficientHistoryError
 from arc.features.vol import (
+    CHAIN_DTE_MAX,
+    CHAIN_DTE_MIN,
     IV_LOOKBACK,
     MIN_IV_HISTORY,
     TARGET_DTE,
-    atm_term_points,
     constant_maturity_iv,
     iv_percentile,
     iv_rank,
 )
-from arc.iv.record import CHAIN_DTE_MAX, CHAIN_DTE_MIN
+from arc.research.quotes import TermPoint, term_points
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -49,16 +49,6 @@ __all__ = [
 ]
 
 
-class TermPoint(BaseModel):
-    """ATM IV of one expiry on one session."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    expiration: dt.date
-    dte: int
-    iv: float
-
-
 class IvPoint(BaseModel):
     """IV30 and its rank/percentile for one ticker-day (``None`` = not computable)."""
 
@@ -71,29 +61,6 @@ class IvPoint(BaseModel):
     iv_percentile: float | None = Field(None, ge=0.0, le=1.0)
     n_obs: int = Field(0, description="IV30 observations in the trailing lookback window")
     expiries: int = Field(0, description="Expiries with an ATM IV inside 7-75 DTE")
-
-
-@dataclass(frozen=True)
-class _Contract:
-    """The ``ChainContractLike`` view of one marked-chain row."""
-
-    expiration: dt.date
-    strike: float
-    implied_volatility: float | None
-
-
-def term_points(chain: pd.DataFrame, spot: float, day: dt.date) -> list[TermPoint]:
-    """Per-expiry ATM IV of one session's marked chain (live ``atm_term_points``)."""
-    if chain.empty or spot <= 0:
-        return []
-    contracts = [
-        _Contract(e, float(k), None if pd.isna(v) else float(v))
-        for e, k, v in zip(chain["expiration"], chain["strike"], chain["iv"], strict=True)
-    ]
-    return [
-        TermPoint(expiration=day + dt.timedelta(days=d), dte=d, iv=v)
-        for d, v in atm_term_points(contracts, spot, day)
-    ]
 
 
 def term_points_by_day(

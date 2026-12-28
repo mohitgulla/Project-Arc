@@ -196,8 +196,8 @@ def test_wing_dollars_dump_and_label() -> None:
 
 @pytest.mark.parametrize("kind", ["bull_put", "bear_call", "iron_condor"])
 def test_wing_dollars_picks_the_dollar_wing(kind: str) -> None:
-    from arc.backtest.costs import CostModel
     from arc.backtest.strategies import StrategyKind, pick_expirations, select_legs
+    from arc.costs import CostModel
     from tests.test_backtest import R, prepare_chain, synth_rows
 
     rows = pd.DataFrame([r.model_dump() for r in synth_rows(dt.date(2024, 3, 1), 100.0)])

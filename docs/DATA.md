@@ -185,15 +185,15 @@ retail terms: no raw rows leave the machine).
 
 ```
 python scripts/fetch_index_inputs.py [--data-dir data]     # T-bill rates + ETF dividends
-arc backtest index --spec config/index_studies/<name>.yaml [--data-dir data] \
-    [--out data/backtest/index] [--holdout]
+arc research index --spec config/index_studies/<name>.yaml [--data-dir data] \
+    [--out data/backtest/index] [--holdout]     # or: python -m arc.research.cli index ...
 python scripts/index_study_reprice.py <run-dir> [--n 30]   # independent repricing check
 ```
 
 Fixed-dollar-width SPY/QQQ/IWM spreads, one entry per week at the closing NBBO, held to
 expiry unless the spec lists other `exits` (profit target, days to expiry); each exit policy
-is its own cell. `arc/backtest/index_study.py` documents the rules and the per-trade figures;
-`index_report.py` the CI (month-block bootstrap), the Bonferroni correction, the drawdown at
+is its own cell. `arc/research/simulate.py` documents the rules and the per-trade figures;
+`report.py` the CI (month-block bootstrap), the Bonferroni correction, the drawdown at
 live sizing and the D146 pass rule. First results: `docs/RESEARCH/index-baseline.md`. Each run
 writes `report.md`, `summary.json`, `trades.parquet` and
 `skips.csv`, and adds a line to `ledger.jsonl`. `trades.parquet` holds derived prices: keep
@@ -208,8 +208,8 @@ it out of git.
   and `dte`. The report then compares each exit with holding the same trades, and adds the
   worst month. `scripts/index_exit_detail.py <run-dir>` prints the SPY detail.
 - Set `min_trades` in a spec to stop a cell with fewer trades from passing.
-- `arc/backtest/index_account.py` turns a run's trades into one $5,000 account and compares it with
-  $5,000 held in SPY (dividends reinvested, T-bill interest on cash). `scripts/index_two_way.py`
+- `arc/research/account.py` turns a run's trades into one $5,000 account and compares it with
+  $5,000 held in SPY (dividends reinvested, T-bill interest on cash). `arc research two-way`
   uses it for the both-directions study (E30.9, `docs/RESEARCH/index-two-way.md`).
 - Set `prior_cells` in a spec to the cells already viewed in earlier studies, so the
   correction covers them. The harness does not add them up for you.

@@ -216,10 +216,10 @@ if TYPE_CHECKING:
     import pandas as pd
 
     from arc.account_profiles import DteSleeve, SleeveSlots
-    from arc.backtest.costs import CostModel
     from arc.broker.base import AccountInfo, BrokerPosition
     from arc.config import ArcSettings
     from arc.context.store import ContextEntry, ContextSnapshot
+    from arc.costs import CostModel
     from arc.exits import ExitConfig, ExitModelResult
     from arc.gate.band import PriceBand
     from arc.gate.inputs import AccountSnapshot, MarketTrend, Portfolio

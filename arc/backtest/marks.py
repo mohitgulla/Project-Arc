@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import datetime as dt  # noqa: TC003 - runtime in signatures pydantic never sees
 import math
-from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 import numpy as np
@@ -35,8 +34,9 @@ import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field
 from scipy.stats import norm
 
-from arc.backtest.chain import _delta_vec, implied_vol_vec
 from arc.pricing.bs import price_vectorized
+from arc.research.data import RateCurve
+from arc.research.quotes import DROP_REASONS, quote_rows
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -59,15 +59,6 @@ __all__ = [
 
 MarksMode = Literal["quoted", "smile", "close"]
 QuotedFallback = Literal["drop", "smile"]
-DROP_REASONS: tuple[str, ...] = (
-    "no_quote",
-    "ask_le_zero",
-    "crossed_locked",
-    "zero_bid",
-    "wide_spread",
-)
-#: ``<data-dir>/rates/treasury_3m.parquet`` (``date``, ``rate`` as a decimal).
-TREASURY_FILE = Path("rates") / "treasury_3m.parquet"
 
 
 class DropCounts(BaseModel):
@@ -93,41 +84,6 @@ class DropCounts(BaseModel):
         return 0.0 if self.contracts == 0 else 100.0 * getattr(self, reason) / self.contracts
 
 
-class RateCurve:
-    """Risk-free rate per session: the cached 3-month T-bill when present, else flat.
-
-    ``rate_source: treasury`` reads ``<data-dir>/rates/treasury_3m.parquet`` (ThetaData's
-    free daily treasury series, when a pull caches it) and uses the latest value dated
-    on or before the session (never a later one). Sessions before the first cached
-    value, or ``rate_source: flat``, use the flat rate.
-    """
-
-    def __init__(self, flat: float, series: pd.Series | None = None) -> None:
-        self.flat = float(flat)
-        self.series = None if series is None or series.empty else series.sort_index()
-
-    @classmethod
-    def load(
-        cls, data_dir: Path | str, *, flat: float, source: Literal["flat", "treasury"]
-    ) -> RateCurve:
-        path = Path(data_dir) / TREASURY_FILE
-        if source == "flat" or not path.is_file():
-            return cls(flat)
-        df = pd.read_parquet(path)
-        s = pd.Series(df["rate"].to_numpy(dtype=float), index=list(df["date"]))
-        return cls(flat, s)
-
-    @property
-    def source(self) -> str:
-        return "flat" if self.series is None else "treasury"
-
-    def rate(self, day: dt.date) -> float:
-        if self.series is None:
-            return self.flat
-        past = self.series[pd.Index(self.series.index) <= day]
-        return self.flat if past.empty else float(past.iloc[-1])
-
-
 def quoted_marks(
     rows: pd.DataFrame,
     spot: float,
@@ -146,42 +102,9 @@ def quoted_marks(
     if rows.empty:
         empty = rows.assign(mid=[], spread=[], dte=[], iv=[], delta=[], quoted=[], sellable=[])
         return empty, DropCounts()
-    df = rows.copy()
-    df["dte"] = (pd.to_datetime(df["expiration"]) - pd.to_datetime(df["date"])).dt.days.astype(int)
-    df = df[df["dte"] > 0].reset_index(drop=True)
-    bid = df["bid"].to_numpy(dtype=float) if "bid" in df else np.full(len(df), np.nan)
-    ask = df["ask"].to_numpy(dtype=float) if "ask" in df else np.full(len(df), np.nan)
-    with np.errstate(invalid="ignore", divide="ignore"):
-        mid = (bid + ask) / 2.0
-        spread = ask - bid
-        wide = ~(spread / mid <= max_spread_pct)
-    no_quote = ~(np.isfinite(bid) & np.isfinite(ask))
-    ask_le_zero = ~no_quote & (ask <= 0)
-    crossed = ~no_quote & ~ask_le_zero & (bid >= ask)
-    ok_so_far = ~(no_quote | ask_le_zero | crossed)
-    zero_bid = ok_so_far & (bid <= 0) & wide
-    wide_spread = ok_so_far & ~zero_bid & wide
-    drop = no_quote | ask_le_zero | crossed | zero_bid | wide_spread
-    counts = {
-        "contracts": len(df),
-        "no_quote": int(no_quote.sum()),
-        "ask_le_zero": int(ask_le_zero.sum()),
-        "crossed_locked": int(crossed.sum()),
-        "zero_bid": int(zero_bid.sum()),
-        "wide_spread": int(wide_spread.sum()),
-    }
-    df["mid"] = mid
-    df["spread"] = spread
-    df["quoted"] = ~drop
-    df["sellable"] = ~drop & (bid > 0)
-    t = df["dte"].to_numpy(dtype=float) / 365.0
-    k = df["strike"].to_numpy(dtype=float)
-    is_call = (df["right"].astype(str) == "call").to_numpy()
-    flag = np.where(is_call, "c", "p")
-    price = np.where(drop, np.nan, mid)
-    iv = implied_vol_vec(price, spot, k, t, r, q, flag)
-    df["iv"] = iv
-    df["delta"] = _delta_vec(spot, k, t, r, q, iv, is_call)
+    df, reasons = quote_rows(rows, spot, r=r, q=q, max_spread_pct=max_spread_pct)
+    counts = {"contracts": len(df), **{k: int(m.sum()) for k, m in reasons.items()}}
+    drop = ~df["quoted"]
     kept = df[~drop]
     filled = 0
     if fallback == "smile" and drop.any():

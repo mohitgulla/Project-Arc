@@ -127,15 +127,16 @@ def check_inputs(data: Path, decisions: pd.DataFrame) -> None:
 def main(argv: list[str] | None = None) -> int:
     from scipy.stats import beta
 
-    from arc.backtest.costs import load_cost_model
-    from arc.backtest.index_entry import decide_entries, with_rules
-    from arc.backtest.index_report import (
+    from arc.costs import load_cost_model
+    from arc.research.data import IndexData
+    from arc.research.entry import decide_entries, with_rules
+    from arc.research.report import (
         ACCOUNT_USD,
         _ci,
         live_drawdown,
         month_bootstrap,
     )
-    from arc.backtest.index_study import IndexData, read_index_spec, simulate, spec_hash
+    from arc.research.simulate import read_index_spec, simulate, spec_hash
     from arc.utils.calendar import previous_session, sessions_between
 
     ap = argparse.ArgumentParser(description="Robustness of the E30.4 pass")

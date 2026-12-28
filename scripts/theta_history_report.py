@@ -36,10 +36,10 @@ import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 
-from arc.backtest.costs import load_cost_model
 from arc.backtest.pull import optliq_path, pull_status, read_checkpoints, would_move
 from arc.backtest.underlying import UnderlyingStore
 from arc.backtest.universe import checkpoint_symbols, load_universe
+from arc.costs import load_cost_model
 from arc.data.history.store import ParquetHistoryStore
 from arc.utils.calendar import ET, sessions_between
 

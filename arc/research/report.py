@@ -35,26 +35,17 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel, ConfigDict
 
-from arc.backtest.engine import MULT
-from arc.backtest.index_entry import decide_entries, filtered_strategy, with_rules
-from arc.backtest.index_study import (
-    HOLDOUT_START,
-    ExitPolicy,
-    IndexData,
-    IndexSpec,
-    check_entry_window,
-    simulate,
-    spec_hash,
-    weekly_entries,
-)
-from arc.backtest.study import StudyRefusedError
+from arc.research.data import HOLDOUT_START, IndexData, StudyRefusedError, check_entry_window
+from arc.research.entry import decide_entries, filtered_strategy, with_rules
+from arc.research.legs import MULT
+from arc.research.simulate import ExitPolicy, IndexSpec, simulate, spec_hash, weekly_entries
 from arc.utils.calendar import sessions_between
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
-    from arc.backtest.costs import CostModel
+    from arc.costs import CostModel
 
 __all__ = [
     "IndexLedgerEntry",

@@ -184,7 +184,7 @@ Neither point changes the rule. They mean that a "no pass" in E30.4 and E30.5 is
 ## 9. Reproduce
 
 ```
-arc backtest index --spec config/index_studies/baseline.yaml
+arc research index --spec config/index_studies/baseline.yaml
 python scripts/index_study_reprice.py <run-dir> --n 60
 ```
 

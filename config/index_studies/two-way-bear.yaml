@@ -1,6 +1,6 @@
 # E30.9 part A (D146): bearish spreads, alone and only in downtrends. Fixed before any result.
 # Run: arc backtest index --spec config/index_studies/two-way-bear.yaml   (dev data only)
-# Part B is two-way-pullback.yaml. Part C, the two-way book, is scripts/index_two_way.py: it
+# Part B is two-way-pullback.yaml. Part C, the two-way book, is `arc research two-way`: it
 # reads the finished runs, describes them, and cannot make anything pass.
 #
 # Decided before the run:

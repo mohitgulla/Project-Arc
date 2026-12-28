@@ -22,7 +22,7 @@ import math
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from arc.backtest.costs import CostModel, load_cost_model
+from arc.costs import CostModel, load_cost_model
 from arc.exits.model import MULT, sim_legs, simulate
 from arc.exits.policy import (
     ExitModelConfig,

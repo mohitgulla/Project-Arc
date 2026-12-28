@@ -12,8 +12,10 @@ import pandas as pd
 import pytest
 from pydantic import ValidationError
 
-from arc.backtest.costs import CostModel, load_cost_model
-from arc.backtest.index_report import (
+from arc.costs import CostModel, load_cost_model
+from arc.data.history.store import ParquetHistoryStore
+from arc.research.data import HOLDOUT_START, IndexData, StudyRefusedError, check_entry_window
+from arc.research.report import (
     check_resamples,
     live_drawdown,
     month_bootstrap,
@@ -23,13 +25,10 @@ from arc.backtest.index_report import (
     run_index_study,
     summarize_cells,
 )
-from arc.backtest.index_study import (
-    HOLDOUT_START,
+from arc.research.simulate import (
     ExitPolicy,
-    IndexData,
     IndexSpec,
     IndexStructure,
-    check_entry_window,
     implied_forward,
     pick_expiry,
     pick_spread,
@@ -38,8 +37,6 @@ from arc.backtest.index_study import (
     spec_hash,
     weekly_entries,
 )
-from arc.backtest.study import StudyRefusedError
-from arc.data.history.store import ParquetHistoryStore
 from arc.utils.calendar import ET, sessions_between
 from tests.backtest_data_fixtures import synth_rows, write_history, write_underlying
 
@@ -583,7 +580,7 @@ def test_committed_specs_load_and_have_enough_resamples() -> None:
 
 
 def test_cli_runs_and_reports_a_refusal(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    from arc.backtest.cli import run_index_cli
+    from arc.research.cli import run_index as run_index_cli
 
     root = _write(tmp_path / "d")
     path = tmp_path / "t.yaml"

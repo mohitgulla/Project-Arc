@@ -164,7 +164,7 @@ stays between +1.2 and +2.9 across seeds and block lengths of 1 to 6 months.
 
 ```
 python scripts/fetch_index_rule_inputs.py
-arc backtest index --spec config/index_studies/entry-rules.yaml
+arc research index --spec config/index_studies/entry-rules.yaml
 python scripts/index_study_reprice.py <run-dir> --n 120
 python scripts/index_entry_robustness.py <run-dir>
 ```

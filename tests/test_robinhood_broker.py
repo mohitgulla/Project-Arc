@@ -16,7 +16,6 @@ from unittest import mock
 
 import pytest
 
-from arc.backtest.costs import load_cost_model
 from arc.broker.base import (
     MlegLeg,
     MlegOrder,
@@ -33,6 +32,7 @@ from arc.broker.robinhood.mcp_client import McpClient
 from arc.broker.robinhood.oauth import TokenProvider, TokenStore, login
 from arc.broker.robinhood.tools import ALLOWED_TOOLS, NEVER_ALLOWED, ToolNotAllowed
 from arc.config import ArcSettings
+from arc.costs import load_cost_model
 from arc.data.robinhood import InstrumentMap, InstrumentRecord
 from arc.experiments.conflict import OPEN_ORDER_STATUSES
 from arc.journal.reasons import REASON_LABELS, ReasonCode

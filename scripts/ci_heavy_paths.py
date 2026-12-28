@@ -28,6 +28,8 @@ if TYPE_CHECKING:
 HEAVY_PATHS = (
     # What the simulator runs on.
     "arc/backtest/*",
+    "arc/costs.py",
+    "arc/research/*",
     "arc/exits/*",
     "arc/pricing/*",
     "arc/scanner/*",

@@ -40,6 +40,9 @@ IV_LOOKBACK = 252
 #: E4.12 (D55): a 20-observation rank is noise; ArcSettings.iv_min_obs_rank overrides.
 MIN_IV_HISTORY = 120
 TARGET_DTE = 30
+#: Expiries read for the 30-day IV, live and in history (E4.12).
+CHAIN_DTE_MIN = 7
+CHAIN_DTE_MAX = 75
 
 
 # ---------------------------------------------------------------------------

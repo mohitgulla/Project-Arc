@@ -196,11 +196,11 @@ Trade P&L by leg and entry year (number of trades), 0.25 fill:
 ## 11. Reproduce
 
 ```
-python scripts/index_two_way.py counts
-arc backtest index --spec config/index_studies/two-way-bear.yaml
-arc backtest index --spec config/index_studies/two-way-pullback.yaml
+arc research two-way counts
+arc research index --spec config/index_studies/two-way-bear.yaml
+arc research index --spec config/index_studies/two-way-pullback.yaml
 python scripts/index_study_reprice.py <run-dir> --n 5000
-python scripts/index_two_way.py detail <bear-run> <pullback-run> <entry-rules-run>
+arc research two-way detail <bear-run> <pullback-run> <entry-rules-run>
 ```
 
 Runs `two-way-bear-dev-1ecf6e5dc663-20261227T153548` and

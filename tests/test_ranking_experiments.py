@@ -20,7 +20,6 @@ from hypothesis import strategies as st
 from pydantic import ValidationError
 
 from arc.backtest.cli import add_backtest_parser, run_rank_compare_cli
-from arc.backtest.costs import load_cost_model
 from arc.backtest.experiments import compare_dirs, load_runs
 from arc.backtest.rank_report import run_rank_report
 from arc.backtest.ranking import (
@@ -31,6 +30,7 @@ from arc.backtest.ranking import (
 )
 from arc.backtest.strategies import StrategyKind, StrategySpec
 from arc.config import ArcSettings
+from arc.costs import load_cost_model
 from arc.journal.scorecard import KindSlippage
 from arc.models import StructureKind
 from arc.scanner.rank import (

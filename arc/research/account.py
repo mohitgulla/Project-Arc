@@ -1,10 +1,10 @@
 """One $5,000 account trading index study trades, next to the same money in SPY (E30.9, D146).
 
-:func:`arc.backtest.index_report.pass_rule` judges a cell per trade. This describes the whole
+:func:`arc.research.report.pass_rule` judges a cell per trade. This describes the whole
 account instead; nothing here can make a cell pass.
 
 * **Strategy account**: one contract per trade, at most ``MAX_OPEN`` open over all legs
-  together, first come first served (:func:`~arc.backtest.index_report.take_trades`). Marked at
+  together, first come first served (:func:`~arc.research.report.take_trades`). Marked at
   every close: open trades at mid less the entry slippage, an unmarked close at the last mark.
 * **Interest**: all cash earns the T-bill rate, credit-spread collateral included. A debit
   paid is not cash until the trade ends. Fees are charged when a trade ends (cents).
@@ -24,12 +24,12 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel, ConfigDict
 
-from arc.backtest.engine import MULT
-from arc.backtest.index_report import ACCOUNT_USD, take_trades
+from arc.research.legs import MULT
+from arc.research.report import ACCOUNT_USD, take_trades
 from arc.utils.calendar import sessions_between
 
 if TYPE_CHECKING:
-    from arc.backtest.index_study import IndexData
+    from arc.research.data import IndexData
 
 __all__ = ["AccountStats", "account_stats", "spy_account", "strategy_account"]
 

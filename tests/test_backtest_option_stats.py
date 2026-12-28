@@ -17,7 +17,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from arc.backtest.costs import load_cost_model
 from arc.backtest.data import DataSettings, HistoryView
 from arc.backtest.option_stats import (
     DAILY_COLUMNS,
@@ -37,6 +36,7 @@ from arc.backtest.option_stats import (
     ticker_stats,
 )
 from arc.backtest.universe import Stage2Config, load_universe
+from arc.costs import load_cost_model
 from arc.features.vol import rolling_historical_vol
 from tests.backtest_data_fixtures import (
     R,

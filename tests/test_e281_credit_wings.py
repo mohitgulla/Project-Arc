@@ -11,8 +11,8 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from arc.backtest.costs import load_cost_model
 from arc.config import ArcSettings
+from arc.costs import load_cost_model
 from arc.data.base import OptionContract, OptionGreeks
 from arc.data.recorded import SPY_CHAIN_FIXTURE, RecordedMarketData
 from arc.scanner import ScanParams, ScanStrategy, scan, select_wing
@@ -277,7 +277,7 @@ class TestCli:
 def chain_100() -> Any:
     import pandas as pd
 
-    from arc.backtest.costs import CostModel
+    from arc.costs import CostModel
     from tests.test_backtest import R, prepare_chain, synth_rows
 
     day = dt.date(2024, 3, 1)
