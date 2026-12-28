@@ -592,6 +592,12 @@ def test_shipped_config_loads_and_probes_are_valid_rules() -> None:
     assert all(name.startswith("probe_") for name in book.rules)
 
 
+def test_shipped_bar_limit_allows_two_empty_minutes_not_three() -> None:
+    limit = load_rules().freshness.minute_1
+    worst_delay = dt.timedelta(seconds=1.6)  # measured 2026-12-28
+    assert 3 * MIN + worst_delay < limit < 4 * MIN
+
+
 def test_config_rejects_bad_values() -> None:
     with pytest.raises(ValidationError, match="reconnect_max"):
         _cfg(reconnect_min="10s", reconnect_max="1s")

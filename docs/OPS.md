@@ -4162,6 +4162,27 @@ and account. A second one to `v2/iex` got error 406 `connection limit exceeded`;
 stream is a separate endpoint and connected alongside it. No other Arc code opens an Alpaca
 stream, so nothing competes today. Do not run a second watcher on the production keys.
 
+**First live session (2026-12-28, scratch store, test-account keys):** one connection from
+09:21 to 16:00 ET, no errors, 396 heartbeats, 3,432 evaluations.
+
+| | SPY | QQQ | IWM |
+|---|---|---|---|
+| market-hours bars Alpaca has for IEX, of 390 minutes | 389 | 370 | 388 |
+| of those, received by the watcher | 388 | 369 | 388 |
+| delay after the minute ended, p95 / max (s) | 0.29 / 1.59 | 0.29 / 0.88 | 0.29 / 1.59 |
+
+- **Minutes without a bar are normal.** Alpaca builds a bar only from trades of a full round
+  lot. In all 23 empty minutes IEX had only odd lots or no trade; every other minute had a
+  round lot and a bar. The consolidated feed (SIP) had all 390 for each symbol.
+- **The bar that ends at 16:00 can be missed.** It arrives after the close, when the watcher
+  is stopping. SPY and QQQ missed it, IWM did not. No rule is evaluated at the close.
+- **`freshness.minute_1` is 185s.** QQQ had no bar for 11:14 and 11:15. At the old limit of 3
+  minutes that read as stale 0.01s before the next bar came in, and raised a false alert.
+  Three empty minutes in a row still read as stale. This rests on one quiet holiday-week
+  session; check it again once more sessions are logged.
+- **`freshness.quote` (1m) is still a guess.** No structure was open, so leg quote age was not
+  measured, and the exit-rule path has not run on live quotes.
+
 **Known input gaps:** `iv_daily` has no IWM row after 2026-10-09. `iv.record` covers only the
 active list, open positions and the day's candidates, and IWM is in none of them, so
 `iv_minus_rv_pts` is stale for IWM. `sessions_to_cpi` is unknown until BLS lists its 2027
