@@ -142,6 +142,7 @@ def run_checks(
         checks.oi_coverage(conn, now, routines),
         checks.tier_admissions(conn, routines, now),
         checks.symbol_master(_symbol_master(now)),
+        checks.macro_dates(conn, routines, ms, now),  # E32.3
     ]
     if ms.gateway.enabled and not args.no_gateway:
         if gateway_runner is None:

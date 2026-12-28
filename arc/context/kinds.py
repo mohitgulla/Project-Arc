@@ -802,6 +802,15 @@ class ExchangeVolumePayload(BaseModel):
     source: Literal["cboe_symbol_data"] = "cboe_symbol_data"
 
 
+class SourcedDate(BaseModel):
+    """What one source says about an event; ``date`` null = it does not list it."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    source: str
+    date: str | None
+
+
 class MacroEvent(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -810,16 +819,36 @@ class MacroEvent(BaseModel):
     kind: Literal["fomc", "cpi", "ppi", "nfp", "jolts", "eci", "pce", "gdp", "other"]
     name: str = Field(..., max_length=120)
     source: str
+    fetched_at: str | None = Field(None, description="ISO-8601 time the source was read")
+    dispute: list[SourcedDate] = Field(
+        default_factory=list,
+        description="Every source's date when they disagree; empty = they agree",
+    )
 
 
 class MacroCalendarPayload(BaseModel):
-    """Upcoming scheduled macro events (FOMC decisions, BLS releases): IV-crush/event risk."""
+    """Upcoming scheduled macro events (FOMC decisions, BLS releases): IV-crush/event risk.
+
+    v2 (E32.3): events carry ``fetched_at`` and ``dispute`` (both defaulted; v1 rows load).
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     as_of: str
     horizon_days: int = Field(..., ge=1)
     events: list[MacroEvent] = Field(default_factory=list)
+
+    def days(self, kind: str) -> tuple[_dt.date, ...]:
+        """Every day *kind* may fall on, ascending. A disputed event counts on each of its
+        dates, so it is still ahead after the earlier one passes."""
+        found = {
+            d
+            for e in self.events
+            if e.kind == kind
+            for d in (e.date, *(s.date for s in e.dispute))
+            if d is not None
+        }
+        return tuple(_dt.date.fromisoformat(d) for d in sorted(found))
 
 
 class ExDividendPayload(BaseModel):
@@ -1076,7 +1105,7 @@ KINDS: Mapping[str, KindSpec] = _registry(
     KindSpec("retail_buzz", RetailBuzzPayload, schema_version=2),
     # E14.6 (D60): Stocktwits per-ticker bull/bear counts (subject = ticker)
     KindSpec("retail_sentiment", RetailSentimentPayload),
-    KindSpec("macro_calendar", MacroCalendarPayload),
+    KindSpec("macro_calendar", MacroCalendarPayload, schema_version=2),  # E32.3: dispute
     KindSpec("ex_dividend", ExDividendPayload),
     # E29.11 (D143): Robinhood vs Finnhub report dates; subject = "market"
     KindSpec("earnings_dates", EarningsDatesPayload),
