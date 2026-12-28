@@ -137,9 +137,9 @@ class LiveInputs:
                 self._iv[ticker] = close_point(series[day], day)
         self._load_vix()
         entries = ContextStore(self.conn).query(as_of=now, kinds=["macro_calendar"])
-        events = MacroCalendarPayload.model_validate(entries[-1].payload).events if entries else []
-        self._fomc = tuple(dt.date.fromisoformat(e.date) for e in events if e.kind == "fomc")
-        self._cpi = tuple(dt.date.fromisoformat(e.date) for e in events if e.kind == "cpi")
+        cal = MacroCalendarPayload.model_validate(entries[-1].payload) if entries else None
+        self._fomc = cal.days("fomc") if cal else ()
+        self._cpi = cal.days("cpi") if cal else ()
 
     def _load_closes(self, ticker: str, done: dt.date) -> None:
         have = self._closes.get(ticker)

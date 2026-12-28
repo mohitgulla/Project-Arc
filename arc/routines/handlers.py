@@ -885,7 +885,11 @@ def market_movers_source(
 
 
 def macro_calendar_source(ctx: JobContext) -> JobResult:
-    """E4.5/E4.10: FOMC + BLS (CPI/PPI/NFP/JOLTS/ECI) + BEA (GDP/PCE) -> ``macro_calendar``."""
+    """E4.5/E4.10: FOMC + BLS (CPI/PPI/NFP/JOLTS/ECI) + BEA (GDP/PCE) -> ``macro_calendar``.
+
+    E32.3: FOMC and CPI also come from a committed file; ``arc health check`` alerts on
+    what this stores (:func:`arc.monitoring.checks.macro_dates`).
+    """
     from arc.ingest.options_data import fetch_macro_calendar
     from arc.routines.config import horizon_days_option
 
@@ -896,23 +900,35 @@ def macro_calendar_source(ctx: JobContext) -> JobResult:
         horizon,
         contact_ua=ctx.settings.edgar_user_agent,
         status=status,
+        fetched_at=ctx.now,
+        conflict_days=int(ctx.options.get("conflict_days", 45)),
     )
     if not any(counts.values()):
-        msg = "FOMC, BLS and BEA calendars all unavailable"
+        msg = "FOMC, BLS and BEA calendars and the committed dates all unavailable"
         raise JobSkippedError(msg)
     _data_result(
-        ctx, "macro_calendar", "fed+bls+bea", payload.model_dump(mode="json"), len(payload.events)
+        ctx,
+        "macro_calendar",
+        "fed+bls+bea+file",
+        payload.model_dump(mode="json"),
+        len(payload.events),
     )
     ctx.write("macro_calendar", "market", payload)
     nxt = payload.events[0] if payload.events else None
+    by_kind = [[e for e in payload.events if e.kind == k] for k in ("cpi", "fomc")]
+    firsts = [found[0] for found in by_kind if found]
+    disputes = sum(bool(e.dispute) for e in payload.events)
     return JobResult(
         summary=(
             f"{len(payload.events)} events in {horizon}d"
             + (f" · next {nxt.kind.upper()} {nxt.date}" if nxt else "")
+            + "".join(f" · {e.kind.upper()} {e.date} ({e.source})" for e in firsts)
+            + (f" · {disputes} disputed" if disputes else "")
             + "".join(f" · {k} unavailable" for k, v in counts.items() if not v)
         ),
         metrics={
             "events": len(payload.events),
+            "disputes": disputes,
             **{f"{k}_events": v for k, v in counts.items()},
             **{f"{k}_status": v for k, v in status.items()},
         },

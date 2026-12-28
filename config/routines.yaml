@@ -66,6 +66,9 @@ monitoring:
   tick_slow_count: 2           # tick_slow fails at >= this many ticks in the window ...
   tick_slow_after: 8m          # D61: > the 7m loop budget, < the 10m tick; ... that took longer than this (or p90 spacing > 1.5 x tick.interval)
   earnings_stale_after: 7d     # E4.1d: coverage:earnings when no earnings doc is newer than this
+  macro_dates:                 # E32.3: CPI and Fed dates for the event rule
+    no_date_within: 60d        # alert when no CPI / Fed date lies this close
+    file_min_left: 90d         # alert when config/calendar/us_macro_dates.yaml ends sooner than this
   alert_channel: project_arc
   gateway:
     enabled: true
@@ -485,13 +488,14 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
     writes: [market_movers]
     top: 20
     min_price: 3
-  macro_calendar:               # FOMC (federalreserve.gov) + BLS CPI/PPI/NFP/JOLTS/ECI + BEA GDP/PCE
+  macro_calendar:               # FOMC (Fed page) + CPI (BLS page), both backed by config/calendar/; BLS ICS + BEA for the rest
     label: Macro calendar
     about: "FOMC decisions, BLS release dates (CPI, PPI, NFP, JOLTS, ECI) and BEA GDP / PCE"
     schedule: ["05:45"]
     days: weekdays
     ttl: 24h
-    horizon_days: 45
+    horizon_days: 90            # E32.3: Fed meetings are up to 8 weeks apart; 45 left gaps with no date
+    conflict_days: 45           # E32.3: sources that disagree on a date this close -> the earlier one counts + alert
     reference: true             # D56: reference data (Risk event risk), not a category
     writes: [macro_calendar]
   iv.record:                    # E4.12 (D55): daily 30-DTE constant-maturity IV -> iv_daily (alpaca_cm30)

@@ -10,9 +10,10 @@ context entries (kinds in :mod:`arc.context.kinds`); nothing here calls an LLM.
   ``contango`` when VIX3M/VIX >= 1 + ``band``, ``backwardation`` when <= 1 - ``band``,
   else flat.
 * :func:`fetch_macro_calendar` — FOMC decision days (federalreserve.gov calendar
-  page) and BLS release dates for CPI / PPI / Employment Situation / JOLTS / ECI
-  (the BLS release-schedule ICS), plus BEA GDP estimates and Personal Income and
-  Outlays (PCE) from the BEA release-schedule ICS.
+  page), CPI release dates (the BLS CPI page, then the BLS ICS), PPI / Employment
+  Situation / JOLTS / ECI (the BLS release-schedule ICS), plus BEA GDP estimates and
+  Personal Income and Outlays (PCE) from the BEA release-schedule ICS. FOMC and CPI
+  are backed by a committed file (:mod:`arc.ingest.macro_dates`, E32.3).
 * :func:`fetch_ex_dividends` — next cash dividend ex-date per ticker (Alpaca
   corporate actions): early-assignment risk on short calls.
 """
@@ -37,10 +38,12 @@ from arc.context.kinds import (
     MacroEvent,
     VolTermPayload,
 )
+from arc.ingest.macro_dates import DATES_FILE, load_macro_dates, reconcile
 from arc.utils.calendar import ET
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
+    from pathlib import Path
 
 
 log = structlog.get_logger()
@@ -53,6 +56,7 @@ __all__ = [
     "fetch_macro_calendar",
     "fetch_vol_closes",
     "parse_bea_ics",
+    "parse_bls_cpi_page",
     "parse_bls_ics",
     "parse_cboe_history",
     "parse_fomc_calendar",
@@ -69,6 +73,7 @@ BLS_UA = "ProjectArc/0.1 (arc@example.com)"
 CBOE_HISTORY_URL = "https://cdn.cboe.com/api/global/us_indices/daily_prices/{index}_History.csv"
 CBOE_DAILY_URL = "https://cdn.cboe.com/data/us/options/market_statistics/daily/{day}_daily_options"
 FOMC_URL = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
+BLS_CPI_URL = "https://www.bls.gov/schedule/news_release/cpi.htm"
 BLS_ICS_URL = "https://www.bls.gov/schedule/news_release/bls.ics"
 BEA_ICS_URL = "https://www.bea.gov/news/schedule/ics/online-calendar-subscription.ics"
 
@@ -291,6 +296,7 @@ def parse_fomc_calendar(html_text: str) -> list[MacroEvent]:
     """Scheduled FOMC **decision** days (the last day of each meeting, 14:00 ET).
 
     Notation votes and unscheduled meetings are skipped; ``*`` (SEP meeting) kept.
+    Raises ``ValueError`` when the page lists no meeting at all (its layout changed).
     """
     events: list[MacroEvent] = []
     heads = list(_YEAR_HEAD.finditer(html_text))
@@ -326,6 +332,55 @@ def parse_fomc_calendar(html_text: str) -> list[MacroEvent]:
                     source="federalreserve.gov",
                 )
             )
+    if not events:
+        msg = "Fed calendar page: no meeting found"
+        raise ValueError(msg)
+    return sorted(events, key=lambda e: e.date)
+
+
+_CPI_HEAD = re.compile(
+    r"Reference Month\s*</th>\s*<th[^>]*>\s*Release Date\s*</th>"
+    r"\s*<th[^>]*>\s*Release Time\s*</th>(.*?)</table>",
+    re.DOTALL | re.IGNORECASE,
+)
+_ROW = re.compile(r"<tr[^>]*>(.*?)</tr>", re.DOTALL | re.IGNORECASE)
+_CELL = re.compile(r"<td[^>]*>\s*(.*?)\s*</td>", re.DOTALL | re.IGNORECASE)
+_BLS_DATE = re.compile(r"([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),\s+(\d{4})")
+_BLS_TIME = re.compile(r"(\d{1,2}):(\d{2})\s*([AP])\.?M\.?", re.IGNORECASE)
+
+
+def parse_bls_cpi_page(html_text: str) -> list[MacroEvent]:
+    """The BLS "Schedule of Releases for the Consumer Price Index" table -> CPI dates.
+
+    Raises ``ValueError`` when the table is gone or a row is unreadable: the row skipped
+    could be the next release, so the caller falls back to the other sources.
+    """
+    table = _CPI_HEAD.search(html_text)
+    rows = [_CELL.findall(r) for r in _ROW.findall(table.group(1))] if table else []
+    events: list[MacroEvent] = []
+    for cells in filter(None, rows):
+        day = _BLS_DATE.fullmatch(cells[1]) if len(cells) == 3 else None
+        month = _MONTHS.get(day.group(1).lower()) if day else None
+        if day is None or month is None:
+            msg = f"BLS CPI page: unreadable row {cells!r}"
+            raise ValueError(msg)
+        at = _BLS_TIME.fullmatch(cells[2])
+        time = None
+        if at:
+            hour = int(at.group(1)) % 12 + (12 if at.group(3).upper() == "P" else 0)
+            time = f"{hour:02d}:{at.group(2)}"
+        events.append(
+            MacroEvent(
+                date=_dt.date(int(day.group(3)), month, int(day.group(2))).isoformat(),
+                time=time,
+                kind="cpi",
+                name=f"Consumer Price Index ({cells[0]})"[:120],
+                source="bls.gov/cpi.htm",
+            )
+        )
+    if not events:
+        msg = "BLS CPI page: release table not found"
+        raise ValueError(msg)
     return sorted(events, key=lambda e: e.date)
 
 
@@ -373,7 +428,7 @@ def parse_bls_ics(text: str) -> list[MacroEvent]:
                     time=time,
                     kind=kind,  # type: ignore[arg-type]
                     name=summary[:120],
-                    source="bls.gov",
+                    source="bls.gov/bls.ics",
                 )
             )
         elif ":" in line:
@@ -504,6 +559,9 @@ def fetch_macro_calendar(
     get: Callable[[str, str], bytes] | None = None,
     contact_ua: str = BLS_UA,
     status: dict[str, str] | None = None,
+    fetched_at: _dt.datetime | None = None,
+    conflict_days: int = 45,
+    dates_file: Path = DATES_FILE,
 ) -> tuple[MacroCalendarPayload, dict[str, int]]:
     """Merged FOMC + BLS + BEA calendar and per-source event counts (0 = fetch failed).
 
@@ -513,17 +571,33 @@ def fetch_macro_calendar(
     (for the run manifest: an empty-but-healthy feed is not a failure).
     *contact_ua*: a User-Agent with a contact email; BLS answers 403 without one
     (sent to BEA too, same courtesy).
+
+    E32.3: CPI is read from the BLS page, then the ICS, then *dates_file*; FOMC from the
+    Fed page, then *dates_file*. Every source is read each time, so a disagreement inside
+    *conflict_days* shows (:func:`arc.ingest.macro_dates.reconcile`).
     """
-    events: list[MacroEvent] = []
-    counts: dict[str, int] = {}
+    fetch = get or http_get
+
+    def page(
+        url: str, ua: str, parse: Callable[[str], list[MacroEvent]]
+    ) -> Callable[[], list[MacroEvent]]:
+        return lambda: parse(fetch(url, ua).decode("utf-8", "replace"))
+
+    def committed() -> list[MacroEvent]:
+        dates = load_macro_dates(dates_file)
+        return [*dates.events("fomc"), *dates.events("cpi")]
+
+    got: dict[str, list[MacroEvent]] = {}
     status = {} if status is None else status
-    for name, url, ua, parse in (
-        ("fomc", FOMC_URL, BROWSER_UA, parse_fomc_calendar),
-        ("bls", BLS_ICS_URL, contact_ua, parse_bls_ics),
-        ("bea", BEA_ICS_URL, contact_ua, parse_bea_ics),
+    for name, read in (
+        ("fomc", page(FOMC_URL, BROWSER_UA, parse_fomc_calendar)),
+        ("cpi", page(BLS_CPI_URL, contact_ua, parse_bls_cpi_page)),
+        ("bls", page(BLS_ICS_URL, contact_ua, parse_bls_ics)),
+        ("bea", page(BEA_ICS_URL, contact_ua, parse_bea_ics)),
+        ("file", committed),
     ):
         try:
-            got = parse((get or http_get)(url, ua).decode("utf-8", "replace"))
+            got[name] = read()
             status[name] = "ok"
         except (requests.RequestException, ValueError) as exc:  # ValidationError is a ValueError
             log.warning(
@@ -533,9 +607,21 @@ def fetch_macro_calendar(
                 error=str(exc)[:300],
             )
             status[name] = f"failed:{type(exc).__name__}"
-            got = []
-        counts[name] = len(got)
-        events.extend(got)
+            got[name] = []
+
+    def of(name: str, kind: str) -> list[MacroEvent]:
+        return [e for e in got[name] if e.kind == kind]
+
+    events = [
+        *reconcile([got["fomc"], of("file", "fomc")], today, conflict_days),
+        *reconcile([got["cpi"], of("bls", "cpi"), of("file", "cpi")], today, conflict_days),
+        *(e for e in got["bls"] if e.kind != "cpi"),
+        *got["bea"],
+    ]
+    if fetched_at is not None:
+        stamp = fetched_at.isoformat()
+        events = [e.model_copy(update={"fetched_at": stamp}) for e in events]
+    counts = {name: len(found) for name, found in got.items()}
     return macro_calendar(events, today, horizon_days), counts
 
 

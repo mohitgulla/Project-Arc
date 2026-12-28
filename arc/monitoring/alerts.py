@@ -91,6 +91,7 @@ _RESOLVED_BY = (
     ("feed:tier:", "tier_admissions"),
     ("feed:symbol_master", "symbol_master"),
     ("feed:earnings_robinhood", "earnings_robinhood"),  # E29.11
+    ("feed:macro_dates:", "macro_dates"),  # E32.3
 )
 # A slot whose window closed this long before an incident opened is still blamed on it
 # (``tick_stale`` opens ``tick_stale_after`` after the last tick; its ``since`` is exact).
@@ -255,6 +256,8 @@ def _resolve_line(alert: OpsAlert, results: dict[str, CheckResult]) -> str:
             "oi_coverage": f"open interest known again for the {subject}",
             "tier_admissions": f"{subject} tier admitting names again (or its job is halted)",
             "symbol_master": "symbol list has current option flags again",
+            "earnings_robinhood": "Robinhood earnings dates current again (or its job is off)",
+            "macro_dates": f"CPI / Fed dates: `{subject}` cleared",
         }[check]
         return f"{what}{now}"
     if alert.key == MOMENTUM_COVERAGE:

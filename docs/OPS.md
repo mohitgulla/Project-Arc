@@ -1260,7 +1260,7 @@ and `arc context show --kind unusual_options` still lists them until then.
   | Job | Source | Kind | Category | When (ET) |
   |---|---|---|---|---|
   | `vol_term` | Cboe VIX9D/VIX/VIX3M/VVIX daily history; FRED `VIXCLS` / `VXVCLS` as backup for VIX and VIX3M | `vol_term` (contango/backwardation) | `options_slow` | 21:45 + 08:00 catch-up (§E32.4) |
-  | `macro_calendar` | federalreserve.gov FOMC page + BLS release ICS + BEA release ICS | `macro_calendar` | reference | 05:45 |
+  | `macro_calendar` | federalreserve.gov FOMC page + BLS CPI page + BLS release ICS + BEA release ICS + committed dates (§E32.3) | `macro_calendar` | reference | 05:45 |
   | `ex_dividend` | Alpaca corporate actions | `ex_dividend` per ticker | reference | 06:15 |
   | `earnings.robinhood` | Robinhood MCP `get_earnings_calendar` (needs the owner's Robinhood login) | `earnings_dates`, subject `market` | reference | 06:20 (E29.11, see "Earnings-date cross-check") |
 
@@ -3285,6 +3285,7 @@ clears by itself; none halts anything:
 | `feed:oi:screen` / `feed:oi:scan` | OI unknown for more than half the names of the last run | a run knows most of them |
 | `feed:tier:trending` / `feed:tier:discovery` | the job's last two sessions admitted no new name (carried names do not count; halted runs are not judged) | a run admits a name |
 | `feed:symbol_master` | the symbol list has 0 optionable names (failed) or runs on kept flags (degraded) | Alpaca's list is fetched |
+| `feed:macro_dates:<what>:<kind>` | no CPI or Fed date in 60 days (failed), sources disagree on a close one, or the committed dates run out (degraded): §E32.3 | the dates are back, agree, or the file is extended |
 
 **Symbol list:** when Alpaca's asset call fails or returns no optionable name,
 `symbols` keeps the last good option flags (`broker_as_of` dates them) and refetches on its
@@ -4138,7 +4139,7 @@ needs code: one entry in `INPUTS` (`arc/rules/inputs.py`).
 - FOMC / CPI inputs become unknown after the last date in the calendar the caller passes.
   `config/backtest/macro_calendar_2020_2026.yaml` ends 2026-12-09 (FOMC) and 2026-10-14
   (CPI), so a live caller must read the daily `macro_calendar` context instead. That one
-  looks 45 days ahead: with no event in the window the input is unknown and entries wait.
+  looks 90 days ahead: with no event in the window the input is unknown and entries wait.
 - `daily_rule_intraday` flags a rule with `validated_on: daily_close` evaluated during the
   session. `not_validated` flags a rule with no study. Flags do not change the result.
 - The alert (`exit_rule_input:<rule>:<structure>`, journal code `exit:rule_input`) is
@@ -4216,7 +4217,7 @@ stream, so nothing competes today. Do not run a second watcher on the production
 
 **Known input gaps:** `iv_daily` had no IWM row from 2026-10-10 until E32.2 merged: `iv.record`
 followed the stock active list, which holds no ETF. `iv.backfill` rebuilds those days (§E32.4).
-`sessions_to_cpi` is unknown until BLS lists its 2027 dates.
+`sessions_to_cpi` was unknown until E32.3 read the BLS CPI page (§E32.3).
 
 ## E29.5 Live runbook: ARC_ENV=live on Robinhood (D142)
 
@@ -4378,3 +4379,35 @@ the app. Then `!halt` and check the next `monitor` tick shows the kill switch.
 - **Weekly scorecard:** written to `data/scorecards/`, so the main checkout stays clean.
 
 To resume one job: `!arc config set routines.<job>.enabled on`.
+
+## E32.3 CPI and Fed dates
+
+`sessions_to_cpi` and `sessions_to_fomc` come from the `macro_calendar` job (05:45 weekdays).
+
+| date | first | then | last |
+|---|---|---|---|
+| CPI release | BLS CPI page (`bls.gov/schedule/news_release/cpi.htm`) | BLS `.ics` | `config/calendar/us_macro_dates.yaml` |
+| Fed decision | Fed calendar page | - | `config/calendar/us_macro_dates.yaml` |
+
+Every source is read on every run. Each stored event carries its `source` and `fetched_at`. A
+page whose layout changed counts as failed, and the next source fills in.
+
+- **Two sources disagree on a date in the next 45 days** (`conflict_days`): the earlier date
+  counts and `dispute` lists what every source said. The other date still counts after the
+  earlier one passes. Dates from different sources within 14 days of each other are the same
+  event. Further out, the official page wins and nothing is raised yet.
+- **Unknown date:** entry rules never fire. Exit rules still do (§E31.1).
+
+`arc health check` raises these in `#project-arc`; each clears by itself once fixed:
+
+| alert | means | do |
+|---|---|---|
+| `feed:macro_dates:none:<cpi or fomc>` | no date in the next 60 days, or the job has not run for 7 days | `arc routines run macro_calendar`, then read its summary for `unavailable` sources |
+| `feed:macro_dates:dispute:<cpi or fomc>` | sources disagree on a close date | open the official page; correct the committed file if it is wrong |
+| `feed:macro_dates:file:<cpi or fomc>` | the committed list has less than 90 days left | add the next year from both pages and update `checked` |
+
+The limits are `monitoring.macro_dates` in `config/routines.yaml`. The committed 2027 lists end
+2027-11-17 (Fed) and 2027-12-10 (CPI), so the first reminder comes on 2027-08-20.
+
+**Limit:** one failed page raises no alert while another source has the date. It shows as
+`<source> unavailable` in the job's summary and `<source>_status` in its metrics.
