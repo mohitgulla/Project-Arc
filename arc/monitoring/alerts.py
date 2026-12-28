@@ -64,6 +64,9 @@ CONDITION_PREFIXES = (
     "iv_crosscheck",
     "feed:",
     "watcher_stale",
+    "backup",
+    "disk_low",
+    "heartbeat_url",
 )
 # Conditions that make routine slots miss: while open they absorb missed-window
 # alerts and (E8.2a) newly opened coverage alerts.
@@ -80,6 +83,9 @@ _RESOLVED_BY = (
     ("stuck:", "stuck_runs"),
     ("watcher_stale", "watcher"),  # E31.2
     ("remote_", "remote_access"),
+    ("backup", "backup"),  # E32.5, with the two below
+    ("disk_low", "backup"),
+    ("heartbeat_url", "heartbeat_url"),
     (EARNINGS_COVERAGE, "earnings_coverage"),  # E4.1d (before the generic prefix)
     (MOMENTUM_COVERAGE, "momentum_coverage"),  # E12.2 (before the generic prefix)
     (SCOUT_COVERAGE, "scout_coverage"),  # E13.7 (before the generic prefix)
@@ -287,6 +293,12 @@ def _resolve_line(alert: OpsAlert, results: dict[str, CheckResult]) -> str:
         wl = results.get("watcher")
         now = f" ({wl.summary})" if wl else ""
         return f"trigger watcher no longer overdue{now}"
+    if alert.key in ("backup", "disk_low"):
+        bk = results.get("backup")
+        what = "nightly database backup current" if alert.key == "backup" else "disk space back"
+        return f"{what} again" + (f" ({bk.summary})" if bk else "")
+    if alert.key == "heartbeat_url":
+        return "the off-machine alert address is set again"
     if alert.key == "approvals_unposted":
         return "every pending approval request has its Slack card (or expired)"
     if alert.key.startswith("remote_"):

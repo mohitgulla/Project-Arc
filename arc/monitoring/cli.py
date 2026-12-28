@@ -2,7 +2,8 @@
 
 - ``check``   run every check, record a ``health`` heartbeat, open/resolve ops
               alerts and post new/resolved ones to Slack. Exit 1 while any
-              check is failing. Meant to run unattended (launchd, see
+              check is failed (:mod:`arc.monitoring.levels`), 0 when only
+              degraded. Meant to run unattended (launchd, see
               ``hermes/monitoring/``), so it does not depend on the Hermes
               gateway it is checking.
 - ``status``  last tick/health heartbeats and open alerts (read-only).
@@ -14,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -119,6 +121,7 @@ def run_checks(
 ) -> list[CheckResult]:
     from arc.control.effective import effective_routines
     from arc.monitoring import checks
+    from arc.monitoring.levels import grade
 
     # D26: the effective config (YAML + owner overrides), so `monitoring.*` changes
     # made through the control panel reach the next check.
@@ -142,7 +145,10 @@ def run_checks(
         checks.oi_coverage(conn, now, routines),
         checks.tier_admissions(conn, routines, now),
         checks.symbol_master(_symbol_master(now)),
+        checks.backup(conn, ms.backup, now),  # E32.5
     ]
+    if state := os.environ.get(checks.HEARTBEAT_STATE_ENV):  # only the launchd wrapper sets it
+        results.append(checks.heartbeat_url(state))
     if ms.gateway.enabled and not args.no_gateway:
         if gateway_runner is None:
             results.append(checks.gateway_health(ms.gateway))
@@ -150,7 +156,7 @@ def run_checks(
             results.append(checks.gateway_health(ms.gateway, gateway_runner))
     if ms.remote_access.enabled and not getattr(args, "no_remote", False):
         results.append(checks.remote_access(ms.remote_access))
-    return results
+    return grade(results)
 
 
 def _check(args: argparse.Namespace) -> int:

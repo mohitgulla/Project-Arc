@@ -235,7 +235,7 @@ Config: the `monitoring:` section of `config/routines.yaml` (validated by
 | Piece | Runs as | Does |
 |---|---|---|
 | `arc routines tick` | Hermes cron `arc-routines-tick`, `*/10 * * * *` on the clock (D52; `hermes/routines/install.sh`) | Records one `tick` heartbeat per live tick with its `tick_id`, outcome counts and run ids. A crash still records a `failed` heartbeat. |
-| `arc health check` | launchd agent `com.projectarc.health-check`, every 30m (`hermes/monitoring/install.sh`) | Runs the checks below, records a `health` heartbeat, and opens/resolves ops alerts. Exit 1 while anything is failing. |
+| `arc health check` | launchd agent `com.projectarc.health-check`, every 5m (E32.5; `hermes/monitoring/install.sh`) | Runs the checks below, records a `health` heartbeat, and opens/resolves ops alerts. Exit 1 while anything is `failed`, 0 when only `degraded`. The wrapper then pings the off-machine alert (§ E32.5). |
 
 The health check runs under launchd rather than as a Hermes cron. The gateway
 hosts the cron ticker, so a check running inside it could not report the
@@ -465,7 +465,7 @@ with no code change:
 | Monitor marks (Greeks, intraday equity, broker legs) | 3 × `personas.monitor.every` (30 min at 10m); `greeks.stale_after_s` in the snapshot |
 | `broker.reconcile` and other cadenced jobs in `/api/meta` | 3 × the job's cadence |
 | Tick | 3 × the tick interval (30 min at 10m); the Ops health strip uses `monitoring.tick_stale_after` |
-| Health check heartbeat | 3 × the LaunchAgent's 30 min |
+| Health check heartbeat | 3 × the LaunchAgent's 5 min (E32.5) |
 
 Outside the session the pages show the last in-session monitor run, marked stale.
 
