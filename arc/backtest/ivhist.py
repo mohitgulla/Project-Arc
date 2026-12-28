@@ -17,6 +17,7 @@ Each day's IV reads only that day's chain; the rank reads only days ≤ d.
 
 from __future__ import annotations
 
+import datetime as dt  # noqa: TC003 - pydantic field
 from typing import TYPE_CHECKING
 
 import pandas as pd
@@ -36,7 +37,6 @@ from arc.features.vol import (
 from arc.research.quotes import TermPoint, term_points
 
 if TYPE_CHECKING:
-    import datetime as dt
     from collections.abc import Mapping
 
 __all__ = [
