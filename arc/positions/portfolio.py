@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from arc.journal.reasons import ReasonCode
 from arc.models import Greeks, Stance
+from arc.reconcile.baseline import BaselineSource  # noqa: TC001 - pydantic field
 
 __all__ = [
     "BUCKET_DISPLAY",
@@ -93,8 +94,12 @@ class PortfolioAccount(BaseModel):
     prev_close: float | None = Field(
         None, description="Start-of-day equity day P&L is measured from (arc.reconcile.baseline)"
     )
-    prev_close_source: Literal["arc_close", "broker_last_equity"] | None = Field(
-        None, description="arc_close = Arc's prior EOD mark; broker_last_equity = fallback"
+    prev_close_source: BaselineSource | None = Field(
+        None,
+        description=(
+            "arc_close = Arc's prior EOD mark; broker_last_equity = fallback; "
+            "venue_sod = the venue's own start-of-day reading (Robinhood)"
+        ),
     )
     open_pnl_total: float = Field(0.0, description="Sum of open positions' mark P&L ($)")
     cash: float

@@ -435,6 +435,45 @@ def test_first_live_day_baseline_lets_the_gate_evaluate(
     assert RuleCode.DAILY_LOSS.value in codes(run(one(), snap2, config=live_cfg()))
 
 
+def test_research_portfolio_context_accepts_the_venue_baseline(
+    fake: FakeRobinhood, tmp_path: Path
+) -> None:
+    """Research's account view builds on live, where the baseline is ``venue_sod``."""
+    from arc.pipeline.env import PipelineEnv
+    from arc.pipeline.portfolio_context import build_portfolio_context
+
+    conn = _mem()
+    info = _broker(fake, conn, tmp_path, now=PRE).account()
+    env = PipelineEnv.fixtures()
+    env.account = lambda: info
+    env.positions = lambda: []
+    pc = build_portfolio_context(
+        conn, env, live_cfg(), info=info, now=MID, halted=False, budget_tier="normal"
+    )
+    assert pc.account.prev_close_source == "venue_sod"
+    assert pc.account.prev_close == 5000.0
+    assert pc.account.day_pnl == 0.0
+    assert type(pc).model_validate_json(pc.model_dump_json()) == pc  # stored and re-read
+
+
+def test_portfolio_account_accepts_every_baseline_source() -> None:
+    from typing import get_args
+
+    from arc.positions.portfolio import PortfolioAccount
+    from arc.reconcile.baseline import BaselineSource
+
+    for source in get_args(BaselineSource):
+        acct = PortfolioAccount(
+            equity=5000.0,
+            prev_close_source=source,
+            cash=5000.0,
+            buying_power=5000.0,
+            halted=False,
+            order_budget_tier="normal",
+        )
+        assert acct.prev_close_source == source
+
+
 @pytest.mark.parametrize(
     ("equity", "blocked"), [(D("2000.01"), False), (D(2000), False), (D("1999.99"), True)]
 )

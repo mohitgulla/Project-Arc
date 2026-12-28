@@ -222,6 +222,8 @@ class PortfolioContextPayload(PortfolioContext):
     ``aggregates.betas`` (β used per underlying) and the ``beta_delta_near_cap`` flag.
     v5 (E3.8, D116, additive): both delta rows count debit verticals / long options at
     sign(Δ) × max loss (the gate's unit); ``net_raw`` keeps the plain Σ Δ × spot.
+    v6 (E29.5c, D142, additive): ``account.prev_close_source`` may be ``venue_sod``
+    (Robinhood's start-of-day reading).
     """
 
     model_config = _FORBID
@@ -1054,7 +1056,7 @@ KINDS: Mapping[str, KindSpec] = _registry(
     KindSpec("risk_review", RiskReviewPayload, schema_version=2),  # E13.9: verdicts
     KindSpec("proposal", ProposalPayload, schema_version=8),  # E27.2: path_vol_source m1
     KindSpec("position_review", PositionReviewPayload, schema_version=6),  # E2.6: Liquidity.score
-    KindSpec("portfolio_context", PortfolioContextPayload, schema_version=5),  # E3.8: D116
+    KindSpec("portfolio_context", PortfolioContextPayload, schema_version=6),  # E29.5c: venue_sod
     KindSpec("journal", JournalPayload),
     KindSpec("note", NotePayload, schema_version=5),  # E13.13: sections, scalar facts
     # E4.5 (D30): story digests + options-trading data sources
