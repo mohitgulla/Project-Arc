@@ -8,6 +8,27 @@
           "title": "Date",
           "type": "string"
         },
+        "dispute": {
+          "description": "Every source's date when they disagree; empty = they agree",
+          "items": {
+            "$ref": "#/$defs/SourcedDate"
+          },
+          "title": "Dispute",
+          "type": "array"
+        },
+        "fetched_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "ISO-8601 time the source was read",
+          "title": "Fetched At"
+        },
         "kind": {
           "enum": [
             "fomc",
@@ -54,10 +75,37 @@
       ],
       "title": "MacroEvent",
       "type": "object"
+    },
+    "SourcedDate": {
+      "additionalProperties": false,
+      "description": "What one source says about an event; ``date`` null = it does not list it.",
+      "properties": {
+        "date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Date"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "date"
+      ],
+      "title": "SourcedDate",
+      "type": "object"
     }
   },
   "additionalProperties": false,
-  "description": "Upcoming scheduled macro events (FOMC decisions, BLS releases): IV-crush/event risk.",
+  "description": "Upcoming scheduled macro events (FOMC decisions, BLS releases): IV-crush/event risk.\n\nv2 (E32.3): events carry ``fetched_at`` and ``dispute`` (both defaulted; v1 rows load).",
   "properties": {
     "as_of": {
       "title": "As Of",

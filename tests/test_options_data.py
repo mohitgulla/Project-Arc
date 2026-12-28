@@ -207,7 +207,8 @@ class TestMacroCalendar:
         assert {e.kind for e in payload.events} >= {"fomc", "cpi"}
         assert not any(e.source == "bea.gov" for e in payload.events)
         failed = [x for x in logs if x["event"] == "macro_calendar.source_failed"]
-        assert [x["source"] for x in failed] == ["bea"]
+        # The CPI page was not recorded that day (tests/test_macro_dates.py has one).
+        assert [x["source"] for x in failed] == ["cpi", "bea"]
 
     def test_dedupes_same_day_same_kind(self) -> None:
         events = parse_bls_ics((FIX / "bls.ics").read_text())
@@ -445,7 +446,10 @@ def test_horizon_days_is_a_required_job_option(job: str, bad: object) -> None:
 
     assert "ingest_macro_horizon_days" not in ArcSettings.model_fields
     assert "ex_dividend_horizon_days" not in ArcSettings.model_fields
-    assert horizon_days_option(job, load_routines().sources[job].options) == 45
+    assert (
+        horizon_days_option(job, load_routines().sources[job].options)
+        == {"macro_calendar": 90, "ex_dividend": 45}[job]
+    )
     spec: dict[str, Any] = {"schedule": ["06:00"], "writes": ["raw_doc_ref"], "reference": True}
     if bad is not None:
         spec["horizon_days"] = bad
