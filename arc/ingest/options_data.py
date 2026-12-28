@@ -4,9 +4,11 @@ Each source is a parser (pure, unit-tested on recorded payloads) plus a thin
 fetcher. Handlers in :mod:`arc.routines.handlers` write the typed payloads as
 context entries (kinds in :mod:`arc.context.kinds`); nothing here calls an LLM.
 
-* :func:`fetch_vol_term` — Cboe daily closes for VIX9D / VIX / VIX3M / VVIX
-  (``cdn.cboe.com`` history CSVs). ``structure`` is ``contango`` when
-  VIX3M/VIX >= 1 + ``band``, ``backwardation`` when <= 1 - ``band``, else flat.
+* :func:`fetch_vol_closes` — Cboe daily closes for VIX9D / VIX / VIX3M / VVIX
+  (``cdn.cboe.com`` history CSVs), with FRED as the backup for VIX and VIX3M (E32.4).
+* :func:`vol_term_payload` — one day's term structure from them. ``structure`` is
+  ``contango`` when VIX3M/VIX >= 1 + ``band``, ``backwardation`` when <= 1 - ``band``,
+  else flat.
 * :func:`fetch_macro_calendar` — FOMC decision days (federalreserve.gov calendar
   page) and BLS release dates for CPI / PPI / Employment Situation / JOLTS / ECI
   (the BLS release-schedule ICS), plus BEA GDP estimates and Personal Income and
@@ -22,6 +24,8 @@ import datetime as _dt
 import io
 import re
 import time
+from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import requests
@@ -44,14 +48,16 @@ log = structlog.get_logger()
 __all__ = [
     "BROWSER_UA",
     "BLS_UA",
+    "VolCloses",
     "fetch_ex_dividends",
     "fetch_macro_calendar",
-    "fetch_vol_term",
+    "fetch_vol_closes",
     "parse_bea_ics",
     "parse_bls_ics",
     "parse_cboe_history",
     "parse_fomc_calendar",
-    "vol_term_from_closes",
+    "parse_fred_csv",
+    "vol_term_payload",
 ]
 
 # Cboe and the Fed reset generic clients. BLS 403s any agent without a contact
@@ -67,6 +73,11 @@ BLS_ICS_URL = "https://www.bls.gov/schedule/news_release/bls.ics"
 BEA_ICS_URL = "https://www.bea.gov/news/schedule/ics/online-calendar-subscription.ics"
 
 VOL_INDICES = ("VIX9D", "VIX", "VIX3M", "VVIX")
+
+# E32.4: the backup, usually one session behind Cboe.
+FRED_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={series}"
+FRED_SERIES = {"VIX": "VIXCLS", "VIX3M": "VXVCLS"}
+FRED_LOOKBACK = _dt.timedelta(days=30)
 
 
 def http_get(
@@ -128,21 +139,101 @@ def parse_cboe_history(text: str) -> dict[_dt.date, float]:
     return out
 
 
-def vol_term_from_closes(
-    closes: Mapping[str, Mapping[_dt.date, float]], *, band: float = 0.02
-) -> VolTermPayload | None:
-    """Term structure on the latest date VIX has a close; ``None`` without VIX."""
-    vix = closes.get("VIX") or {}
-    if not vix:
+def parse_fred_csv(text: str) -> dict[_dt.date, float]:
+    """FRED ``fredgraph.csv`` (``observation_date,<series>``) -> ``{date: close}``.
+
+    Holidays come as an empty value (older exports: ``.``) and are dropped.
+    """
+    out: dict[_dt.date, float] = {}
+    for row in csv.reader(io.StringIO(text)):
+        try:
+            day, val = _dt.date.fromisoformat(row[0].strip()), float(row[1])
+        except (IndexError, ValueError):
+            continue
+        if val > 0:
+            out[day] = val
+    return out
+
+
+@dataclass(frozen=True)
+class VolCloses:
+    """Daily closes by index and date, per source."""
+
+    cboe: dict[str, dict[_dt.date, float]]
+    fred: dict[str, dict[_dt.date, float]]
+
+    def at(self, index: str, day: _dt.date) -> tuple[float, str] | None:
+        """``(close, source)`` of *index* on *day*: Cboe first, then FRED."""
+        for name, closes in (("cboe", self.cboe), ("fred", self.fred)):
+            val = closes.get(index, {}).get(day)
+            if val is not None:
+                return val, name
         return None
-    day = max(vix)
 
-    def at(index: str) -> float | None:
-        return (closes.get(index) or {}).get(day)
+    def last_vix_day(self, until: _dt.date | None = None) -> _dt.date | None:
+        """The newest day (at most *until*) with a VIX close in either source."""
+        days = {*self.cboe.get("VIX", {}), *self.fred.get("VIX", {})}
+        return max((d for d in days if until is None or d <= until), default=None)
 
-    v, v9, v3, vv = vix[day], at("VIX9D"), at("VIX3M"), at("VVIX")
-    r3 = round(v3 / v, 4) if v3 else None
-    r9 = round(v9 / v, 4) if v9 else None
+
+def fetch_vol_closes(
+    want: _dt.date | None = None,
+    *,
+    get: Callable[[str, str], bytes] | None = None,
+    contact_ua: str = BLS_UA,
+) -> VolCloses:
+    """E32.4: every index from Cboe; VIX and VIX3M also from FRED when Cboe has no close
+    for *want* (``None``: when Cboe has none at all). A source that fails is empty.
+
+    *contact_ua*: FRED lets a browser User-Agent hang until the timeout.
+    """
+    fetch = get or partial(http_get, retries=2)
+
+    def read(
+        source: str, index: str, url: str, ua: str, parse: Callable[[str], dict[_dt.date, float]]
+    ) -> dict[_dt.date, float]:
+        try:
+            return parse(fetch(url, ua).decode("utf-8", "replace"))
+        except requests.RequestException as exc:
+            log.warning("vol_term.fetch_error", source=source, index=index, error=str(exc)[:200])
+            return {}
+
+    cboe = {
+        i: read("cboe", i, CBOE_HISTORY_URL.format(index=i), BROWSER_UA, parse_cboe_history)
+        for i in VOL_INDICES
+    }
+    fred: dict[str, dict[_dt.date, float]] = {}
+    for index, series in FRED_SERIES.items():
+        if want in cboe[index] if want else cboe[index]:
+            continue
+        url = FRED_URL.format(series=series)
+        if want:
+            url += f"&cosd={want - FRED_LOOKBACK}"
+        fred[index] = read("fred", index, url, contact_ua, parse_fred_csv)
+    return VolCloses(cboe, fred)
+
+
+def vol_term_payload(
+    closes: VolCloses,
+    *,
+    until: _dt.date | None = None,
+    band: float = 0.02,
+    fetched_at: _dt.datetime | None = None,
+) -> VolTermPayload | None:
+    """Term structure on the newest day (at most *until*) with a VIX close, else ``None``.
+
+    Every value is that day's: an index with no close that day is ``None``, never another
+    day's close.
+    """
+    day = closes.last_vix_day(until)
+    got = {i: closes.at(i, day) for i in VOL_INDICES} if day else {}
+    if day is None or got["VIX"] is None:
+        return None
+    vals = {i: v[0] for i, v in got.items() if v is not None}
+    sources = {i.lower(): v[1] for i, v in got.items() if v is not None}
+    vix, vix3m, vix9d = vals["VIX"], vals.get("VIX3M"), vals.get("VIX9D")
+    r3 = round(vix3m / vix, 4) if vix3m else None
+    r9 = round(vix9d / vix, 4) if vix9d else None
     if r3 is None:
         structure = "flat"
     elif r3 >= 1 + band:
@@ -153,28 +244,17 @@ def vol_term_from_closes(
         structure = "flat"
     return VolTermPayload(
         as_of=day.isoformat(),
-        vix9d=v9,
-        vix=v,
-        vix3m=v3,
-        vvix=vv,
+        vix9d=vix9d,
+        vix=vix,
+        vix3m=vix3m,
+        vvix=vals.get("VVIX"),
         ratio_3m_1m=r3,
         ratio_9d_1m=r9,
         structure=structure,  # type: ignore[arg-type]
+        source="+".join(sorted(set(sources.values()))),
+        sources=sources,
+        fetched_at=fetched_at.isoformat() if fetched_at else None,
     )
-
-
-def fetch_vol_term(
-    *, get: Callable[[str, str], bytes] | None = None, band: float = 0.02
-) -> VolTermPayload | None:
-    closes: dict[str, dict[_dt.date, float]] = {}
-    for index in VOL_INDICES:
-        try:
-            body = (get or http_get)(CBOE_HISTORY_URL.format(index=index), BROWSER_UA)
-        except requests.RequestException as exc:
-            log.warning("vol_term.fetch_error", index=index, error=str(exc))
-            continue
-        closes[index] = parse_cboe_history(body.decode("utf-8", "replace"))
-    return vol_term_from_closes(closes, band=band)
 
 
 def fetch_index_closes(

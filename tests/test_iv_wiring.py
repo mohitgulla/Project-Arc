@@ -67,7 +67,7 @@ def _ctx(
 
 def test_shipped_iv_record_job() -> None:
     _, spec = load_routines().jobs()["iv.record"]
-    assert [t.isoformat(timespec="minutes") for t in spec.schedule] == ["15:50"]
+    assert [t.isoformat(timespec="minutes") for t in spec.schedule] == ["15:50", "16:00", "16:10"]
     assert spec.writes == []
 
 
@@ -76,9 +76,9 @@ def test_iv_record_handler(conn: Any) -> None:
         return {c.symbol: 0.30 for c in contracts}  # ours ~41 -> breach
 
     res = iv_record_source(_ctx(conn), market=_Market(379.0, 379.2), reference=ref)
-    assert "3 tickers recorded" in res.summary  # AAPL + SPY + QQQ (cross-check names)
+    assert "4 tickers recorded" in res.summary  # AAPL + SPY, QQQ and IWM
     assert "BREACH" in res.summary and res.metrics["breaches"]
-    assert {r.ticker for r in IvStore(conn).rows_on(DAY, FORWARD)} == {"AAPL", "QQQ", "SPY"}
+    assert {r.ticker for r in IvStore(conn).rows_on(DAY, FORWARD)} == {"AAPL", "IWM", "QQQ", "SPY"}
 
 
 def test_iv_record_handler_all_fail(conn: Any) -> None:

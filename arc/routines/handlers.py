@@ -348,45 +348,92 @@ def _data_result(ctx: JobContext, name: str, source: str, payload: object, n: in
     ctx.record_input(name, source, payload, as_of=ctx.now, count=n)
 
 
-def _vol_term_session_check(ctx: JobContext, as_of: str) -> None:
-    """E14.2 (D60): with a per-session ``catch_up`` (``vol_term:{day}``), a slot stores
-    only the session it reads (:func:`arc.utils.calendar.completed_session`). Cboe's
-    CSV still ending on an older close = not published yet: a skip on the evening slot
-    (the session is today), a failure on the morning catch-up (it should be there)."""
+def _store_file(conn: sqlite3.Connection) -> Path | None:
+    """The file behind the store connection (``main`` database); ``None`` in memory."""
+    for row in conn.execute("PRAGMA database_list").fetchall():
+        if row[1] == "main" and row[2]:
+            return Path(row[2])
+    return None
+
+
+def _update_vix_history(ctx: JobContext, cboe: Mapping[str, Mapping[_dt.date, float]]) -> str:
+    """E32.4: merge Cboe's VIX and VIX3M closes into ``market_index/`` next to the store."""
+    from arc.ingest.options_data import FRED_SERIES
+    from arc.research.closes import update_index_closes
+
+    store = _store_file(ctx.conn)
+    if store is None:
+        return ""
+    added = [
+        f"{index} +{update_index_closes(store.parent, index, cboe[index])} to {max(cboe[index])}"
+        for index in FRED_SERIES
+        if cboe.get(index)
+    ]
+    return " · history " + ", ".join(added) if added else ""
+
+
+def vol_term_source(ctx: JobContext, get: Callable[[str, str], bytes] | None = None) -> JobResult:
+    """E4.5: VIX9D / VIX / VIX3M / VVIX closes -> one ``vol_term`` entry, and the VIX and
+    VIX3M history files the research code reads (E32.4).
+
+    E14.2 (D60): a slot wants one session (:func:`arc.utils.calendar.completed_session`).
+    Cboe is read first, then FRED for VIX and VIX3M. When that session's VIX or VIX3M is
+    still missing, the evening slot is skipped and the morning one fails, so it alerts.
+    An older close newer than the stored one is still stored, under its own date; it does
+    not count as the session's, so the next slot still runs.
+    """
+    from arc.ingest.options_data import fetch_vol_closes, vol_term_payload
     from arc.utils.calendar import completed_session
 
-    cu = getattr(ctx.spec, "catch_up", None)  # chain steps (StepSpec) carry none
-    if cu is None or not cu.per_session:
-        return
     slot = ctx.scheduled_for.astimezone(ET)
-    day = completed_session(slot)
-    if as_of >= day.isoformat():
-        return
-    if day == slot.date():
-        msg = f"not published yet: Cboe VIX history ends {as_of}, want {day.isoformat()}"
-        raise JobSkippedError(msg)
-    msg = f"catch-up: Cboe VIX history still ends {as_of}, want {day.isoformat()}"
-    raise RuntimeError(msg)
-
-
-def vol_term_source(ctx: JobContext) -> JobResult:
-    """E4.5: VIX9D / VIX / VIX3M / VVIX closes (Cboe) -> one ``vol_term`` entry."""
-    from arc.ingest.options_data import fetch_vol_term
-
-    band = float(ctx.options.get("flat_band", 0.02))
-    payload = fetch_vol_term(band=band)
+    cu = getattr(ctx.spec, "catch_up", None)  # chain steps (StepSpec) carry none
+    want = completed_session(slot) if cu is not None and cu.per_session else None
+    closes = fetch_vol_closes(want, get=get, contact_ua=ctx.settings.edgar_user_agent)
+    payload = vol_term_payload(
+        closes,
+        until=want,
+        band=float(ctx.options.get("flat_band", 0.02)),
+        fetched_at=ctx.clock().astimezone(ET),
+    )
+    evening = want == slot.date()
+    problem = ""
     if payload is None:
-        msg = "Cboe VIX history unavailable"
-        raise JobSkippedError(msg)
-    _vol_term_session_check(ctx, payload.as_of)
-    _data_result(ctx, "vol_term", "cboe", payload.model_dump(mode="json"), 4)
-    ctx.write("vol_term", "market", payload)
+        problem = "Cboe and FRED have no VIX close"
+    elif want and payload.as_of < want.isoformat():
+        problem = f"VIX ends {payload.as_of} at Cboe and FRED"
+    elif want and payload.vix3m is None:
+        problem = f"no VIX3M close for {payload.as_of} at Cboe or FRED"
+
+    if payload is not None:
+        row = ctx.conn.execute(
+            "SELECT MAX(json_extract(payload, '$.as_of')) FROM context_entries "
+            "WHERE kind = 'vol_term'"
+        ).fetchone()
+        newer = payload.as_of > (row[0] or "")
+        # An entry for the wanted day would cancel the morning slot, so VIX without VIX3M waits.
+        wait = evening and want is not None and payload.as_of == want.isoformat()
+        if not problem or (newer and not wait):
+            _data_result(ctx, "vol_term", payload.source, payload.model_dump(mode="json"), 4)
+            ctx.write("vol_term", "market", payload)
+            if problem:
+                problem += f"; stored the {payload.as_of} close ({payload.source}) as late"
+    history = _update_vix_history(ctx, closes.cboe)  # last: a bad file must not cost the entry
+    if problem or payload is None:
+        if want is None or evening:
+            msg = f"not published yet: {problem}" + (f", want {want}" if want else "")
+            raise JobSkippedError(msg + history)
+        msg = f"catch-up: {problem}, want {want}"
+        raise RuntimeError(msg)
     return JobResult(
         summary=(
             f"VIX {payload.vix:.2f} · VIX3M/VIX {payload.ratio_3m_1m} ({payload.structure})"
-            f" · as of {payload.as_of}"
+            f" · as of {payload.as_of} · {payload.source}{history}"
         ),
-        metrics={"vix": payload.vix, "ratio_3m_1m": payload.ratio_3m_1m or 0.0},
+        metrics={
+            "vix": payload.vix,
+            "ratio_3m_1m": payload.ratio_3m_1m or 0.0,
+            "sources": payload.sources,
+        },
     )
 
 
@@ -908,13 +955,37 @@ def iv_record_source(
     """E4.12 (D55): today's 30-DTE IV per ticker -> ``iv_daily`` (``alpaca_cm30``),
     cross-checked against Robinhood's IV (E2.5c) for SPY, QQQ and a few pool names.
 
+    E32.4: SPY, QQQ and IWM are always asked for. The later slots of the day ask only for
+    names with no row since the first one; the last slot fails when one of the three still
+    has none. Nothing is filled in here: the next ``iv.backfill`` rebuilds the day from
+    bars, under its own source.
+
     No context kind is written (``writes: []``): the regime step reads ``iv_daily``.
     A cross-check breach is flagged on the row; the monitor's ``iv_crosscheck`` check
     opens the [Ops] alert. Diffs are in the run's ``metrics.crosscheck``.
     """
+    from arc.context.ttl import to_db
     from arc.iv.record import record_day
+    from arc.iv.store import FORWARD
+    from arc.iv.topup import MARKET_REFERENCE
 
     s = ctx.settings
+    slot = ctx.scheduled_for.astimezone(ET)
+    day = ctx.now.astimezone(ET).date()
+    times = sorted(getattr(ctx.spec, "schedule", None) or [slot.time()])
+    first = slot.replace(hour=times[0].hour, minute=times[0].minute, second=0, microsecond=0)
+    done = {
+        str(r[0])
+        for r in ctx.conn.execute(
+            "SELECT ticker FROM iv_daily WHERE day = ? AND source = ? AND created_at >= ?",
+            (day.isoformat(), FORWARD, to_db(first)),
+        )
+    }
+    wanted = list(dict.fromkeys([*MARKET_REFERENCE, *_data_tickers(ctx)]))
+    tickers = [t for t in wanted if t not in done]
+    if not tickers:
+        msg = f"already recorded today: {', '.join(wanted)}"
+        raise JobSkippedError(msg)
     if market is None:  # pragma: no cover - live Alpaca (integration)
         from arc.data.alpaca import AlpacaMarketData
 
@@ -924,12 +995,11 @@ def iv_record_source(
 
         reference = robinhood_reader(s, conn=ctx.conn).implied_vols
 
-    tickers = _data_tickers(ctx)
     res = record_day(
         ctx.conn,
         market,
         tickers,
-        ctx.now.astimezone(ET).date(),
+        day,
         now=ctx.now,
         max_spread_pct=s.spot_max_spread_pct,
         reference=reference,
@@ -943,9 +1013,15 @@ def iv_record_source(
         [{"ticker": r.ticker, "iv30": r.iv30, "spot": r.spot} for r in res.rows],
         len(res.rows),
     )
-    if not res.rows and res.errors:
-        msg = f"no IV recorded ({len(res.errors)} errors, e.g. {next(iter(res.errors.items()))})"
+    left = [t for t in tickers if t in res.errors]
+    later = next((t for t in times if t > slot.time()), None)
+    gaps = ", ".join(f"{t} ({res.errors[t][:80]})" for t in left[:5])
+    if left and later is None and (not res.rows or set(left) & set(MARKET_REFERENCE)):
+        msg = f"no IV recorded today for {gaps}"
         raise RuntimeError(msg)
+    if left and not res.rows:
+        msg = f"no IV recorded for {gaps}; next try {later:%H:%M}"
+        raise JobSkippedError(msg)
     checks = " · ".join(
         f"{c.ticker} {c.ours * 100:.1f}/{'n/a' if c.ref is None else f'{c.ref * 100:.1f}'}"
         for c in res.checks
@@ -953,7 +1029,8 @@ def iv_record_source(
     return JobResult(
         summary=(
             f"{len(res.rows)} tickers recorded"
-            + (f" · {len(res.errors)} errors" if res.errors else "")
+            + (f" · {len(left)} missing: {gaps}" if left else "")
+            + (f"; next try {later:%H:%M}" if left and later else "")
             + (f" · ours/Robinhood iv30 {checks}" if checks else "")
             + (f" · BREACH {', '.join(c.ticker for c in res.breaches)}" if res.breaches else "")
         ),
@@ -1465,10 +1542,8 @@ def ml_retrain_source(
 
 
 def _store_path(conn: sqlite3.Connection) -> Path:
-    """The file behind the routine's store connection (``main`` database)."""
-    for row in conn.execute("PRAGMA database_list").fetchall():
-        if row[1] == "main" and row[2]:
-            return Path(row[2])
+    if (path := _store_file(conn)) is not None:
+        return path
     msg = "backtest.recon needs a file-backed audit store"
     raise RuntimeError(msg)
 
