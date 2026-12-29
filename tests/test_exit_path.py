@@ -548,3 +548,41 @@ def test_retry_stops_at_the_close_and_under_a_full_stop(conn: sqlite3.Connection
     clk.now = at(RECORDED[0])
     HaltSwitch(HaltRepo(conn)).halt(reason="stop", actor="owner", now=clk.now)
     assert retry.retry_closes(conn, runs.append, clock=clk, sleep=clk.sleep) == 0
+
+
+def test_the_retry_command_reruns_the_exit_chain_quietly(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``arc routines exit-retry`` as ``exits.mandatory`` spawns it: real parser, real store."""
+    from arc.cli import main
+    from arc.execution.exits import clear_quote_block, close_unpriced
+    from arc.journal.reasons import JournalPersona
+    from arc.routines.dispatcher import Dispatcher
+    from arc.utils.spawn import arc_command
+
+    db = tmp_path / "arc.db"
+    c = connect(str(db))
+    migrate(c)
+    sid = open_txn(c)
+    row = OpenStructureRepo(c).get(sid)
+    assert row is not None
+    clk = Clock(at(RECORDED[0]))
+    close_unpriced(
+        c, row=row, error=LookupError("no quote"), settings=settings(), now=clk.now,
+        persona=JournalPersona.QUANT, run_id=None, fired="stop",
+    )  # fmt: skip
+    seen: list[tuple[str, str | None, bool]] = []
+
+    def run_job(self: Dispatcher, job: str, *a: Any, reason: str | None = None, **kw: Any) -> list:
+        seen.append((job, reason, self.quiet))
+        if len(seen) == 2:
+            clear_quote_block(self.conn, sid)
+        return []
+
+    monkeypatch.setattr(Dispatcher, "run_job", run_job)
+    monkeypatch.setattr("arc.utils.calendar.now_et", clk)
+    monkeypatch.setattr("arc.routines.cli.time.sleep", clk.sleep)
+    env = RunEnv(db_path=str(db), lock_dir=str(tmp_path / "locks"), slack=False)
+    assert main(arc_command(env, ["routines", "exit-retry"])[3:]) == 0
+    assert seen == [("positions.evaluate", "retry:close_quote", True)] * 2
+    assert clk.naps == [60, 60]
