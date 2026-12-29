@@ -6,12 +6,16 @@ Runs on real closing quotes (:func:`arc.research.quotes.quoted_marks`) and the s
 * **Entries**: the first exchange session of each ISO week, at the closing NBBO, or every
   session with ``entry_days: every_session``. ``weight`` scales the account figures only.
 * **Expiry**: the listed expiry nearest the DTE target (within ``dte_tol``; tie: earlier).
+  With ``expiry: nearest_built`` (E33.6), the nearest one in that window where the trade can be
+  built. Only entry-day quotes decide that. A week without any keeps the nearest one's reason.
+* **Quotes** (optional, ``quotes``): another option history, its spreads widened around the mid.
 * **Width**: exact dollars. The anchor is the quoted strike nearest the target |delta|
   whose wing sits *exactly* ``width`` away; no other width is substituted.
 * **Width as a share of price** (optional, ``width_shares``, E33.5): the wing is the listed
-  strike nearest that share of the spot, at least $1 away. The anchor is the nearest one whose
-  wing lands within :data:`WIDTH_ROOM` of the target, so a coarse grid gives a skipped week
-  and not a much wider trade.
+  strike nearest that share of the spot, at least $1 away. A share worth less than $1 is
+  skipped (``width_under_1_dollar``): a $1 spread would be another trade. The anchor is the
+  nearest one whose wing lands within :data:`WIDTH_ROOM` of the target, so a coarse grid gives
+  a skipped week and not a much wider trade.
 * **Fills**: every spec'd fraction x of the quoted spread per leg, plus fees. Which trades
   are taken never depends on x: the credit/debit and ``max_loss_cap`` checks use the
   largest x, so the fill levels compare the same trades.
@@ -53,6 +57,7 @@ from __future__ import annotations
 import datetime as dt
 import math
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
@@ -100,7 +105,11 @@ __all__ = [
     "ExitPolicy",
     "IndexSpec",
     "IndexStructure",
+    "EntryPick",
+    "HistoryGate",
+    "QuoteHistory",
     "SealedRead",
+    "pick_entry",
     "implied_forward",
     "read_index_spec",
     "pick_expiry",
@@ -230,6 +239,37 @@ class SealedRead(BaseModel):
         return self
 
 
+class QuoteHistory(BaseModel):
+    """The option history a study reads, when it is not the default one (D217)."""
+
+    model_config = _FORBID
+
+    provider: str = Field(..., pattern=r"^[a-z0-9]+$", description="Folder under options_eod/")
+    spread_times: float = Field(
+        1.0, ge=1.0, description="Every bid-ask spread times this, around the same mid"
+    )
+
+
+class HistoryGate(BaseModel):
+    """The 2010-2019 pass rule (gate G2). Formulas: :mod:`arc.research.gate`."""
+
+    model_config = _FORBID
+
+    width_share: float = Field(..., gt=0.0, description="The width that decides")
+    read_at: Literal["close", "previous_close"] = Field(
+        ..., description="The reading of the entry rules that decides"
+    )
+    live_width_share: float = Field(
+        ..., gt=0.0, description="Today's width: a loss here and a pass does not count for live"
+    )
+    test_level: float = Field(..., gt=0.0, le=0.05, description="One-sided, full-loss rate")
+    full_loss: float = Field(
+        ..., gt=0.0, le=1.0, description="A net loss of this share of max loss is a full loss"
+    )
+    max_open: int = Field(..., ge=1, description="Open trades in the drawdown test")
+    max_drawdown_pct: float = Field(..., gt=0.0, lt=100.0)
+
+
 class IndexSpec(BaseModel):
     """``config/index_studies/<name>.yaml``; hash-locked by :func:`spec_hash`."""
 
@@ -278,6 +318,11 @@ class IndexSpec(BaseModel):
     closes: ClosesFrom = Field(
         "stored", description="'official': the corrected ETF closes of 2018-2023 (E33.9, D219)"
     )
+    expiry: Literal["nearest", "nearest_built"] = Field(
+        "nearest", description="nearest_built: the nearest one where the trade can be built"
+    )
+    quotes: QuoteHistory | None = Field(None, description="Another option history (D217)")
+    gate: HistoryGate | None = Field(None, description="The 2010-2019 pass rule (E33.6)")
 
     @field_validator("underlyings", "widths", "width_shares", "dte_targets", "fills", "structures")
     @classmethod
@@ -340,6 +385,26 @@ class IndexSpec(BaseModel):
         return self
 
     @model_validator(mode="after")
+    def _gate(self) -> IndexSpec:
+        g = self.gate
+        if g is None:
+            return self
+        one = (self.underlyings, self.structures, self.dte_targets, self.exits)
+        if any(len(x) != 1 for x in one) or self.exit_rules is not None:
+            msg = "gate judges one trade: one underlying, structure, DTE target and exit"
+            raise ValueError(msg)
+        if self.entry_rules is None or len(self.entry_rules.rules) != 1:
+            msg = "gate needs exactly one entry rule, the whole strategy"
+            raise ValueError(msg)
+        if not {g.width_share, g.live_width_share} <= set(self.width_shares):
+            msg = "gate names a width that is not in width_shares"
+            raise ValueError(msg)
+        if g.read_at == "previous_close" and not self.previous_close:
+            msg = "gate reads the rules at the previous close: set previous_close"
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
     def _exit_rules(self) -> IndexSpec:
         if self.exit_rules is None:
             return self
@@ -384,7 +449,7 @@ def read_index_spec(path: Path | str) -> IndexSpec:
 def spec_doc(spec: IndexSpec) -> dict[str, Any]:
     doc = spec.model_dump(mode="json", by_alias=True)
     # Fields added later are left out when unset, so older specs keep their hash.
-    for key in ("entry_rules", "exit_rules", "min_trades", "sealed_read"):
+    for key in ("entry_rules", "exit_rules", "min_trades", "sealed_read", "quotes", "gate"):
         if doc[key] is None:
             del doc[key]
     for key in ("width_shares", "previous_close"):
@@ -396,6 +461,8 @@ def spec_doc(spec: IndexSpec) -> dict[str, Any]:
         del doc["weight"]
     if spec.closes == "stored":
         del doc["closes"]
+    if spec.expiry == "nearest":
+        del doc["expiry"]
     for policy in doc["exits"]:
         if not policy["before_expiry"]:
             del policy["before_expiry"]
@@ -411,10 +478,17 @@ def spec_hash(spec: IndexSpec) -> str:
 # ---------------------------------------------------------------------------
 
 
-def pick_expiry(expiries: Iterable[dt.date], day: dt.date, target: int, tol: int) -> dt.date | None:
-    """The expiry nearest *target* calendar days out, within *tol*; a tie takes the earlier."""
+def rank_expiries(
+    expiries: Iterable[dt.date], day: dt.date, target: int, tol: int
+) -> list[dt.date]:
+    """Expiries within *tol* of *target* calendar days, nearest first; a tie takes the earlier."""
     ok = [e for e in set(expiries) if e > day and abs((e - day).days - target) <= tol]
-    return min(ok, key=lambda e: (abs((e - day).days - target), e), default=None)
+    return sorted(ok, key=lambda e: (abs((e - day).days - target), e))
+
+
+def pick_expiry(expiries: Iterable[dt.date], day: dt.date, target: int, tol: int) -> dt.date | None:
+    """The first of :func:`rank_expiries`."""
+    return next(iter(rank_expiries(expiries, day, target, tol)), None)
 
 
 def implied_forward(rows: pd.DataFrame, spot: float, r: float, t: float) -> float | None:
@@ -657,6 +731,7 @@ class _EntryDay:
 
     def __init__(self, data: IndexData, ticker: str, day: dt.date, spec: IndexSpec) -> None:
         self.day, self.spec = day, spec
+        self.spread_times = data.spread_times
         self.raw = data.raw_day(ticker, day)
         self.spot = data.close(ticker, day)
         self.rate = data.rate(day)
@@ -679,26 +754,52 @@ class _EntryDay:
                     fwd * math.exp(-self.rate * t),
                     r=self.rate,
                     max_spread_pct=self.spec.max_leg_spread_pct,
+                    spread_times=self.spread_times,
                 )
                 self._chains[exp] = (marked, rows, fwd)
         return self._chains[exp]
 
 
-def _simulate_entry(
-    data: IndexData,
-    ed: _EntryDay,
-    cell: Cell,
-    spec: IndexSpec,
-    cost: CostModel,
-    rules: BacktestRules | None,
-) -> list[dict[str, Any]] | str:
-    """Trade rows (one per fill level) for one cell on one entry day, or the skip reason."""
-    t, day = cell.underlying, ed.day
-    exp = pick_expiry(ed.expiries, day, cell.dte, spec.dte_tol)
-    if exp is None:
+@dataclass(frozen=True)
+class EntryPick:
+    """One trade as entered: everything here is known at the entry close."""
+
+    expiration: dt.date
+    forward: float
+    width: float
+    legs: dict[float, list[TradeLeg]]  # per fill level
+    risk: dict[float, float]  # max loss in dollars per fill level, entry fees included
+
+    @property
+    def worst(self) -> list[TradeLeg]:
+        return self.legs[max(self.legs)]
+
+
+def pick_entry(
+    ed: _EntryDay, cell: Cell, spec: IndexSpec, cost: CostModel, *, holdout: bool = False
+) -> EntryPick | str:
+    """The trade *cell* enters on one day, or the skip reason. Reads that day's quotes only."""
+    near = rank_expiries(ed.expiries, ed.day, cell.dte, spec.dte_tol)
+    if not near:
         return "no_expiry"
-    if exp >= HOLDOUT_START and not data.holdout:
-        return "settles_in_holdout"
+    if spec.expiry == "nearest":
+        near = near[:1]
+    first: str | None = None
+    for exp in near:
+        if exp >= HOLDOUT_START and not holdout:
+            got: EntryPick | str = "settles_in_holdout"
+        else:
+            got = _pick_at(ed, exp, cell, spec, cost)
+        if isinstance(got, EntryPick):
+            return got
+        first = first or got
+    assert first is not None  # noqa: S101 - near is not empty
+    return first
+
+
+def _pick_at(
+    ed: _EntryDay, exp: dt.date, cell: Cell, spec: IndexSpec, cost: CostModel
+) -> EntryPick | str:
     got = ed.chain(exp)
     if got is None:
         return "no_forward"
@@ -707,7 +808,9 @@ def _simulate_entry(
     assert spot is not None  # noqa: S101 - simulate() skips spot-less days
     target, room = cell.width, None
     if cell.pct:
-        target, room = max(MIN_WIDTH, cell.width * spot), WIDTH_ROOM
+        target, room = cell.width * spot, WIDTH_ROOM
+        if target < MIN_WIDTH:
+            return "width_under_1_dollar"
     picks = pick_spread(chain, listed, cell.structure, target, spec.delta_tol, room)
     if isinstance(picks, str):
         return picks
@@ -721,7 +824,7 @@ def _simulate_entry(
     legs_x = {x: _legs_at(picks, x, cost) for x in spec.fills}
     risk: dict[float, float] = {}
     for x, legs in legs_x.items():
-        ml = max_loss(legs, t, exp)
+        ml = max_loss(legs, cell.underlying, exp)
         if ml is None:  # pragma: no cover - every supported kind is defined-risk
             msg = f"{cell.strategy}: legs are not defined-risk"
             raise ValueError(msg)
@@ -730,6 +833,24 @@ def _simulate_entry(
         return "bad_net_price"
     if spec.max_loss_cap is not None and max(risk.values()) > spec.max_loss_cap:
         return "over_max_loss_cap"
+    return EntryPick(expiration=exp, forward=fwd, width=width, legs=legs_x, risk=risk)
+
+
+def _simulate_entry(
+    data: IndexData,
+    ed: _EntryDay,
+    cell: Cell,
+    spec: IndexSpec,
+    cost: CostModel,
+    rules: BacktestRules | None,
+) -> list[dict[str, Any]] | str:
+    """Trade rows (one per fill level) for one cell on one entry day, or the skip reason."""
+    t, day, spot = cell.underlying, ed.day, ed.spot
+    assert spot is not None  # noqa: S101 - simulate() skips spot-less days
+    pick = pick_entry(ed, cell, spec, cost, holdout=data.holdout)
+    if isinstance(pick, str):
+        return pick
+    exp, worst, risk = pick.expiration, pick.worst, pick.risk
 
     settle_day = sessions_between(exp - dt.timedelta(days=7), exp)[-1]
     settle_spot = data.close(t, settle_day)
@@ -749,7 +870,7 @@ def _simulate_entry(
         "trade_id": f"{t}|{day}|{cell.strategy}",
         "underlying": t,
         "strategy": cell.strategy,
-        "width": width,
+        "width": pick.width,
         "entry_date": day,
         "expiration": exp,
         "dte": (exp - day).days,
@@ -760,12 +881,12 @@ def _simulate_entry(
         "legs": " ".join(f"{'+' if lg.side > 0 else '-'}{lg.symbol}" for lg in worst),
         "spot_entry": spot,
         "spot_exit": end.spot,
-        "forward": fwd,
+        "forward": pick.forward,
         "rate": ed.rate,
         "entry_delta": delta,
     }
     rows = []
-    for x, legs in legs_x.items():
+    for x, legs in pick.legs.items():
         p = _price(legs, end, risk[x], x, cost)
         move = end.spot - spot
         p["pnl_delta_adj"] = p["pnl_net"] - shares * move

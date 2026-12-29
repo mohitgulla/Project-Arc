@@ -1,0 +1,48 @@
+# E33.6 (D200): the one 2010-2019 read of the SPY put spread (gate G2). Owner's answers: D221.
+# Merging this file is the freeze: never edit it afterwards.
+# Formulas and power table: docs/RESEARCH/spy-2010-2019-spec.md
+#   1.2%  about what $5 was in 2020-2023: this width decides
+#   0.7%  what $5 is today: a loss here and a pass at 1.2% does not count for live
+# Run once, by E33.7 only: arc research index --spec config/index_studies/spy-2010-2019.yaml --validation
+name: spy-2010-2019
+question: Does the SPY put spread with four entry rules, closed the session before expiry, hold up in 2010-2019?
+underlyings: [SPY]
+structures:
+  - {kind: bull_put, delta: 0.16}
+widths: []
+width_shares: [0.012, 0.007]
+dte_targets: [30]
+expiry: nearest_built       # nearest to 30 days, within 23 to 37, where the width can be built
+exits:
+  - {name: daybefore, before_expiry: true}
+previous_close: true
+entry_rules:
+  freshness: {daily_close_sessions: 0, minute_1: 3m, quote: 1m}
+  rules:
+    all_four:
+      side: entry
+      description: The four rules together
+      when:
+        all:
+          - spy_vs_sma200_pct > 0
+          - vix_term_slope_pct > 0
+          - iv_minus_rv_pts > 0
+          - sessions_to_fomc > 2
+          - sessions_to_cpi > 2
+quotes: {provider: lambdaclass, spread_times: 1.5}   # D217
+fills: [0.25, 0.5]
+max_loss_cap: 500
+block_months: 2
+resamples: 200000
+gate:
+  width_share: 0.012
+  read_at: previous_close
+  live_width_share: 0.007
+  test_level: 0.05          # first strategy; the second and third get 0.025
+  full_loss: 0.5
+  max_open: 2
+  max_drawdown_pct: 20
+sealed_read:
+  years: validation
+  strategy: s1.v1
+  approval: "2026-12-29, card t_ec81b8e2"

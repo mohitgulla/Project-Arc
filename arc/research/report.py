@@ -49,6 +49,7 @@ from arc.research.data import (
     check_entry_window,
 )
 from arc.research.entry import decide_entries, filtered_strategy, with_rules
+from arc.research.gate import judge
 from arc.research.legs import MULT
 from arc.research.simulate import (
     MIN_WIDTH,
@@ -71,6 +72,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from arc.costs import CostModel
+    from arc.research.gate import GateResult
     from arc.research.trials import TrialLog
 
 __all__ = [
@@ -100,6 +102,8 @@ ACCOUNT_USD = 5000.0
 MAX_OPEN = 4
 MAX_DRAWDOWN_PCT = 20.0
 MIN_POSITIVE_YEARS = 3
+#: Test level of the second and third strategy on 2010-2019; the first has 5% (PLAN section 3).
+LATER_TEST_LEVEL = 0.025
 
 
 def n_cells(spec: IndexSpec) -> int:
@@ -119,7 +123,7 @@ _NOT_THE_TRADE = frozenset(
     {"name", "question", "ci", "resamples", "block_months", "seed", "prior_cells", "min_trades"}
     | {"sealed_read", "dev_start", "dev_end", "holdout_end", "underlyings", "structures"}
     | {"widths", "dte_targets", "exits", "entry_rules", "exit_rules"}
-    | {"width_shares", "previous_close", "closes"}
+    | {"width_shares", "previous_close", "closes", "gate"}
 )
 
 
@@ -600,12 +604,69 @@ def _exit_lines(meta: dict[str, Any], cells: pd.DataFrame, gaps: pd.DataFrame) -
     ]
 
 
+def _gate_lines(v: GateResult) -> list[str]:
+    def num(x: float | None, form: str = "+.1f") -> str:
+        return "-" if x is None else format(x, form)
+
+    return [
+        "",
+        f"## Gate G2: {v.outcome}",
+        "",
+        f"`{v.strategy}` decides. Formulas: `arc/research/gate.py`.",
+        "",
+        *_table(
+            ["condition", "value", "needed to pass"],
+            [
+                [
+                    "full losses",
+                    f"{v.full_losses} of {v.trades} ({num(v.loss_rate_pct, '.1f')}%)",
+                    f"below break-even, {num(v.break_even_pct, '.1f')}%",
+                ],
+                [
+                    f"loss-rate test, overlap {num(v.overlap, '.2f')}",
+                    f"p = {num(v.p_value, '.3f')}",
+                    f"at most {v.test_level:g}",
+                ],
+                [
+                    "average, low / high cost",
+                    f"{num(v.average_low_cost)} / {num(v.average_high_cost)}",
+                    "both above 0",
+                ],
+                [
+                    "drawdown, scaled to $5 wide",
+                    f"{num(v.drawdown_pct, '.0f')}%",
+                    f"at most {v.max_drawdown_pct:g}%",
+                ],
+            ],
+        ),
+        "",
+        f"Today's width, `{v.live_strategy}`: {v.live_trades} trades, average "
+        f"{num(v.live_average_low_cost)} / {num(v.live_average_high_cost)}. "
+        f"Counts for live: **{'yes' if v.counts_for_live else 'no'}**.",
+    ]
+
+
+def _check_gate(spec: IndexSpec, used: dict[str, str]) -> None:
+    """A 2010-2019 read that can pass carries its rule, at the level its place in line allows."""
+    sealed = spec.sealed_read
+    if sealed is None or sealed.descriptive:
+        return
+    if spec.gate is None:
+        msg = "a 2010-2019 read needs its pass rule in the spec (gate), or descriptive: true"
+        raise StudyRefusedError(msg)
+    first = next(iter(used), sealed.strategy) == sealed.strategy
+    if not first and spec.gate.test_level > LATER_TEST_LEVEL:
+        msg = f"the second and third 2010-2019 reads are tested at {LATER_TEST_LEVEL}"
+        raise StudyRefusedError(msg)
+
+
 def render_index_report(
     meta: dict[str, Any],
     cells: pd.DataFrame,
     skips: pd.DataFrame,
     gaps: pd.DataFrame | None = None,
     exits: pd.DataFrame | None = None,
+    verdict: GateResult | None = None,
 ) -> str:
     """Aggregates only; ThetaData's terms keep raw quotes out of any shared file."""
     ci = f"{meta['ci']:.0%}"
@@ -690,6 +751,8 @@ def render_index_report(
     lines += _table(head, rows) if rows else ["No trades."]
     if sealed.get("descriptive"):
         lines += ["", "**Descriptive read (D200): counted, and nothing in it can pass.**"]
+    elif verdict is not None:
+        lines += _gate_lines(verdict)
     elif rows:
         fewest = meta["spec"]["min_trades"]
         lines += [
@@ -824,13 +887,22 @@ def run_index_study(
     if spec.prior_cells and not trials.read().study(h, years):
         msg = "prior_cells is retired: leave it out, the trial log counts earlier versions"
         raise StudyRefusedError(msg)
-    data = IndexData(data_dir, years=years, closes_from=spec.closes)
+    q = spec.quotes
+    data = IndexData(
+        data_dir,
+        years=years,
+        closes_from=spec.closes,
+        quotes_from=q.provider if q else None,
+        spread_times=q.spread_times if q else 1.0,
+    )
     run_dir = out_dir / f"{spec.name}-{years}-{h[:12]}-{now:%Y%m%dT%H%M%S}"
     result_file = f"{run_dir.name}/summary.json"
 
     def check(total: int) -> None:
         data.quotes_provider()  # refuse before a sealed read is registered, not after
         check_resamples(spec, total)
+        if years == "validation":
+            _check_gate(spec, trials.read().validation_strategies())
 
     m = trials.register(
         study=spec.name,
@@ -898,11 +970,17 @@ def run_index_study(
     trades.to_parquet(run_dir / "trades.parquet", index=False)
     skips.to_csv(run_dir / "skips.csv", index=False)
     payload = {**meta, "results": json.loads(cells.to_json(orient="records") or "[]")}
+    verdict = None
+    if spec.gate is not None:
+        verdict = judge(book, spec)
+        payload["gate"] = verdict.model_dump(mode="json")
     if spec.entry_rules is not None:
         decisions.to_csv(run_dir / "decisions.csv", index=False)
         payload["fired_vs_skipped"] = json.loads(gaps.to_json(orient="records") or "[]")
     if len(exits):
         payload["exits_vs_hold"] = json.loads(exits.to_json(orient="records"))
     (run_dir / "summary.json").write_text(json.dumps(payload, indent=2) + "\n")
-    (run_dir / "report.md").write_text(render_index_report(meta, cells, skips, gaps, exits))
+    (run_dir / "report.md").write_text(
+        render_index_report(meta, cells, skips, gaps, exits, verdict)
+    )
     return run_dir
