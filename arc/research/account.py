@@ -25,7 +25,7 @@ import pandas as pd
 from pydantic import BaseModel, ConfigDict
 
 from arc.research.legs import MULT
-from arc.research.report import ACCOUNT_USD, take_trades
+from arc.research.report import ACCOUNT_USD, MAX_OPEN, take_trades
 from arc.utils.calendar import sessions_between
 
 if TYPE_CHECKING:
@@ -45,7 +45,13 @@ class AccountStats(BaseModel):
 
 
 def strategy_account(
-    data: IndexData, trades: pd.DataFrame, start: dt.date, end: dt.date, *, interest: bool
+    data: IndexData,
+    trades: pd.DataFrame,
+    start: dt.date,
+    end: dt.date,
+    *,
+    interest: bool,
+    max_open: int = MAX_OPEN,
 ) -> pd.DataFrame:
     """Per session: account ``value``, ``open`` trades and ``free`` cash.
 
@@ -58,7 +64,7 @@ def strategy_account(
     cash = np.full(len(days), ACCOUNT_USD)
     position, held = np.zeros(len(days)), np.zeros(len(days))
     n_open = np.zeros(len(days), dtype=int)
-    for tr in take_trades(trades):
+    for tr in take_trades(trades, max_open):
         i, j = at[tr.entry_date], at[tr.exit_date]
         paid = tr.entry_net * MULT  # negative for a credit
         marks = pd.Series([0.0, *tr.marks]).ffill().to_numpy()

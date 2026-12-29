@@ -143,6 +143,9 @@ def test_both_legs_share_the_four_slots(tmp_path: Path) -> None:
     got = strategy_account(data, trades, DAY, END, interest=False)
     assert got["open"].max() == 4
     assert got["value"].iloc[-1] == pytest.approx(5040.0)
+    fewer = strategy_account(data, trades, DAY, END, interest=False, max_open=2)
+    assert fewer["open"].max() == 2
+    assert fewer["value"].iloc[-1] == pytest.approx(5020.0)
 
 
 def test_spy_reinvests_dividends_at_the_ex_date_close(tmp_path: Path) -> None:

@@ -15,6 +15,7 @@ from hypothesis import strategies as st
 from pydantic import ValidationError
 from scipy.stats import binom, multivariate_normal, norm
 
+from arc.costs import load_cost_model
 from arc.research.data import VALIDATION_INPUTS, IndexData, StudyRefusedError
 from arc.research.gate import (
     decide,
@@ -37,6 +38,8 @@ from arc.research.simulate import (
 )
 from arc.utils.calendar import sessions_between
 from scripts import history_gate_power as power
+from scripts import spy_2010_2019_detail as detail
+from scripts.index_study_reprice import main as reprice_main
 from tests.research_log import run_study
 from tests.test_index_entry import _rules
 from tests.test_index_inputs_2009 import ENTRY, _history
@@ -308,12 +311,37 @@ def test_a_2013_run_reports_the_verdict(tmp_path: Path) -> None:
     pd.DataFrame({"date": days, "rate": 0.01}).to_parquet(
         data / VALIDATION_INPUTS / "rates" / "treasury_3m.parquet"
     )
-    out = run_study(spec, data, tmp_path / "o", cost=COST, years="validation")
+    out = run_study(spec, data, tmp_path / "o", cost=load_cost_model(), years="validation")
     gate = json.loads((out / "summary.json").read_text())["gate"]
     trades = pd.read_parquet(out / "trades.parquet")
     assert set(trades["entry_date"]) == {ENTRY}
     assert gate["trades"] == 1
     assert f"## Gate G2: {gate['outcome']}" in (out / "report.md").read_text()
+
+    # The separate arithmetic reads the same files: their folder, closes and wider spreads.
+    assert reprice_main([str(out), "--data-dir", str(data)]) == 0
+    meta = json.loads((out / "summary.json").read_text())
+    plain = detail.own_spreads(trades, data, meta)
+    cost = trades["entry_net"] - trades["entry_net_mid"]
+    assert (cost > 0).all()
+    want = trades["entry_net_mid"] + cost / 1.5
+    assert plain["entry_net"].tolist() == pytest.approx(want.tolist())
+
+
+# --- the tables of the 2010-2019 report (E33.7) ------------------------------------
+
+
+def test_a_capped_loss_is_the_max_loss_and_nothing_else_moves() -> None:
+    book = pd.DataFrame(
+        {
+            "max_loss": [90.0, 90.0, 90.0],
+            "pnl_net": [-100.0, -90.0, 10.0],
+            "pnl_delta_adj": [-70.0, -60.0, 8.0],
+        }
+    )
+    got = detail.capped(book)
+    assert got["pnl_net"].tolist() == [-90.0, -90.0, 10.0]
+    assert got["pnl_delta_adj"].tolist() == [-60.0, -60.0, 8.0]
 
 
 # --- the power table ---------------------------------------------------------------
