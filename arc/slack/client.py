@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
-# Channel IDs from workspace config (PLAN.md §2.5, D2)
+# Channel IDs from workspace config (docs/archive/2026-12/PLAN.md §2.5, D2)
 CHANNEL_PROJECT_ARC: str = "C0C4KBPN7T5"
 CHANNEL_ARC_INVESTOR: str = "C0C4NS1AL3X"
 #: #arc-analyst (E9.1; the Analyst profile's channel). E26.3's study runner posts here.
@@ -233,6 +233,7 @@ class ArcSlackClient:
             sizing=sizing,
             persona=persona,
             proposal_id=proposal_id,
+            live=self.live,
         )
         label = persona_label(persona)
         fallback = f"{label} Proposal: {ticker}"

@@ -51,7 +51,7 @@ if TYPE_CHECKING:
 
     import pandas as pd
 
-    from arc.backtest.costs import CostModel
+    from arc.costs import CostModel
     from arc.exits.policy import ExitConfig
 
 log = structlog.get_logger()
@@ -376,11 +376,11 @@ def live_tally(db: Path) -> dict[str, Any]:
 
 
 def run_backtest(data_dir: Path, *, workers: int) -> dict[str, Any]:
-    from arc.backtest.costs import load_cost_model
     from arc.backtest.rank_report import _stances
     from arc.backtest.ranking import load_ranking_file, run_portfolio
     from arc.backtest.report import closes_for
     from arc.config import ArcSettings
+    from arc.costs import load_cost_model
     from arc.data.history.store import ParquetHistoryStore
     from arc.exits.policy import load_exit_config
     from arc.scanner.rank import Ranker

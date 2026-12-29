@@ -1,0 +1,815 @@
+{
+  "$defs": {
+    "GreekUsage": {
+      "additionalProperties": false,
+      "description": "Net exposure against its gate cap. Delta (D57): net dollar delta and the dollar\ncap; vega: $ per vol point and its cap. D116 (E3.8): the delta caps count debit\nverticals / long options at sign(\u0394) \u00d7 max loss; ``net_raw`` keeps \u03a3 \u0394 \u00d7 spot.",
+      "properties": {
+        "cap": {
+          "title": "Cap",
+          "type": "number"
+        },
+        "net": {
+          "title": "Net",
+          "type": "number"
+        },
+        "net_raw": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "D116 (delta rows only): the plain \u03a3 \u0394 \u00d7 spot (\u00d7 \u03b2) before debit structures are counted at max loss. Display only; None for vega or when unknown.",
+          "title": "Net Raw"
+        },
+        "pct_used": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "|net| / cap; None when the cap is 0",
+          "title": "Pct Used"
+        }
+      },
+      "required": [
+        "net",
+        "cap"
+      ],
+      "title": "GreekUsage",
+      "type": "object"
+    },
+    "Greeks": {
+      "description": "Position-level Greeks.",
+      "properties": {
+        "delta": {
+          "default": 0.0,
+          "title": "Delta",
+          "type": "number"
+        },
+        "gamma": {
+          "default": 0.0,
+          "title": "Gamma",
+          "type": "number"
+        },
+        "rho": {
+          "default": 0.0,
+          "title": "Rho",
+          "type": "number"
+        },
+        "theta": {
+          "default": 0.0,
+          "title": "Theta",
+          "type": "number"
+        },
+        "vanna": {
+          "default": 0.0,
+          "title": "Vanna",
+          "type": "number"
+        },
+        "vega": {
+          "default": 0.0,
+          "title": "Vega",
+          "type": "number"
+        },
+        "volga": {
+          "default": 0.0,
+          "title": "Volga",
+          "type": "number"
+        }
+      },
+      "title": "Greeks",
+      "type": "object"
+    },
+    "PortfolioAccount": {
+      "additionalProperties": false,
+      "properties": {
+        "buying_power": {
+          "title": "Buying Power",
+          "type": "number"
+        },
+        "cash": {
+          "title": "Cash",
+          "type": "number"
+        },
+        "day_pnl": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "equity \u2212 prev_close (E5.9b, D43: Arc's prior-session close)",
+          "title": "Day Pnl"
+        },
+        "equity": {
+          "title": "Equity",
+          "type": "number"
+        },
+        "halted": {
+          "title": "Halted",
+          "type": "boolean"
+        },
+        "open_pnl_total": {
+          "default": 0.0,
+          "description": "Sum of open positions' mark P&L ($)",
+          "title": "Open Pnl Total",
+          "type": "number"
+        },
+        "order_budget_tier": {
+          "title": "Order Budget Tier",
+          "type": "string"
+        },
+        "prev_close": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Start-of-day equity day P&L is measured from (arc.reconcile.baseline)",
+          "title": "Prev Close"
+        },
+        "prev_close_source": {
+          "anyOf": [
+            {
+              "enum": [
+                "arc_close",
+                "broker_last_equity",
+                "venue_sod"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "arc_close = Arc's prior EOD mark; broker_last_equity = fallback; venue_sod = the venue's own start-of-day reading (Robinhood)",
+          "title": "Prev Close Source"
+        }
+      },
+      "required": [
+        "equity",
+        "cash",
+        "buying_power",
+        "halted",
+        "order_budget_tier"
+      ],
+      "title": "PortfolioAccount",
+      "type": "object"
+    },
+    "PortfolioAggregates": {
+      "additionalProperties": false,
+      "properties": {
+        "at_cap_underlyings": {
+          "description": "Names at the per-underlying max-loss cap",
+          "items": {
+            "type": "string"
+          },
+          "title": "At Cap Underlyings",
+          "type": "array"
+        },
+        "beta_delta": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GreekUsage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v4 (D62): beta-weighted net dollar delta (\u03a3 \u0394 \u00d7 spot \u00d7 max(\u03b2 vs SPY, 1)) vs its cap. None = a spot is unknown (as_opened book without a stored spot)."
+        },
+        "betas": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "description": "v4 (D62): \u03b2 used per open underlying (\u2265 1.0; 1.0 = missing or stale)",
+          "title": "Betas",
+          "type": "object"
+        },
+        "by_expiry_bucket": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "By Expiry Bucket",
+          "type": "object"
+        },
+        "by_sector": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "By Sector",
+          "type": "object"
+        },
+        "by_stance": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "By Stance",
+          "type": "object"
+        },
+        "by_underlying": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "description": "share of max loss",
+          "title": "By Underlying",
+          "type": "object"
+        },
+        "delta": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GreekUsage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "D57: net dollar delta (\u03a3 \u0394 share-eq \u00d7 spot) vs the dollar cap. None = a spot is unknown (as_opened book without a stored spot): never guessed."
+        },
+        "delta_shares": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "v3 (D57): net \u0394 in share-equivalents (unweighted, for reference)",
+          "title": "Delta Shares"
+        },
+        "flagged_expiry_buckets": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Flagged Expiry Buckets",
+          "type": "array"
+        },
+        "flagged_sectors": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Flagged Sectors",
+          "type": "array"
+        },
+        "flagged_stances": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Flagged Stances",
+          "type": "array"
+        },
+        "flags": {
+          "items": {
+            "enum": [
+              "over_concentrated_sector",
+              "stance_skew",
+              "expiry_cluster",
+              "delta_near_cap",
+              "beta_delta_near_cap",
+              "vega_near_cap"
+            ],
+            "type": "string"
+          },
+          "title": "Flags",
+          "type": "array"
+        },
+        "gamma": {
+          "title": "Gamma",
+          "type": "number"
+        },
+        "greeks_source": {
+          "default": "market",
+          "enum": [
+            "market",
+            "as_opened"
+          ],
+          "title": "Greeks Source",
+          "type": "string"
+        },
+        "hhi_underlying": {
+          "default": 0.0,
+          "description": "\u03a3 share\u00b2 over underlyings (1 = one name)",
+          "title": "Hhi Underlying",
+          "type": "number"
+        },
+        "max_positions": {
+          "title": "Max Positions",
+          "type": "integer"
+        },
+        "positions": {
+          "title": "Positions",
+          "type": "integer"
+        },
+        "theta": {
+          "title": "Theta",
+          "type": "number"
+        },
+        "total_max_loss": {
+          "title": "Total Max Loss",
+          "type": "number"
+        },
+        "vega": {
+          "$ref": "#/$defs/GreekUsage"
+        }
+      },
+      "required": [
+        "total_max_loss",
+        "delta",
+        "vega",
+        "gamma",
+        "theta",
+        "positions",
+        "max_positions"
+      ],
+      "title": "PortfolioAggregates",
+      "type": "object"
+    },
+    "PortfolioPosition": {
+      "additionalProperties": false,
+      "description": "One open structure as Research sees it (money in $ for all contracts).",
+      "properties": {
+        "contracts": {
+          "title": "Contracts",
+          "type": "integer"
+        },
+        "dte": {
+          "title": "Dte",
+          "type": "integer"
+        },
+        "entry_net": {
+          "description": "Per share, + debit / \u2212 credit",
+          "title": "Entry Net",
+          "type": "number"
+        },
+        "exit_pending": {
+          "default": false,
+          "title": "Exit Pending",
+          "type": "boolean"
+        },
+        "expiry_bucket": {
+          "enum": [
+            "0-7",
+            "8-21",
+            "22-45",
+            "46+"
+          ],
+          "title": "Expiry Bucket",
+          "type": "string"
+        },
+        "facts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PositionFacts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "greeks": {
+          "$ref": "#/$defs/Greeks",
+          "description": "Contribution, all contracts"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Kind"
+        },
+        "mark_pnl_per_share": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mark Pnl Per Share"
+        },
+        "mark_pnl_total": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mark Pnl Total"
+        },
+        "max_loss_pct_equity": {
+          "title": "Max Loss Pct Equity",
+          "type": "number"
+        },
+        "max_loss_total": {
+          "title": "Max Loss Total",
+          "type": "number"
+        },
+        "opened_at": {
+          "title": "Opened At",
+          "type": "string"
+        },
+        "pct_of_max_gain": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pct Of Max Gain"
+        },
+        "pct_of_max_loss": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pct Of Max Loss"
+        },
+        "remaining_ev": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "$ per unit (E6.4 review)",
+          "title": "Remaining Ev"
+        },
+        "review_source": {
+          "default": "none",
+          "enum": [
+            "position_review",
+            "computed",
+            "none"
+          ],
+          "title": "Review Source",
+          "type": "string"
+        },
+        "sector": {
+          "title": "Sector",
+          "type": "string"
+        },
+        "signals": {
+          "description": "Fired exit signals (kinds)",
+          "items": {
+            "type": "string"
+          },
+          "title": "Signals",
+          "type": "array"
+        },
+        "stance": {
+          "$ref": "#/$defs/Stance"
+        },
+        "structure_id": {
+          "title": "Structure Id",
+          "type": "string"
+        },
+        "thesis": {
+          "$ref": "#/$defs/PortfolioThesis"
+        },
+        "ticker": {
+          "title": "Ticker",
+          "type": "string"
+        }
+      },
+      "required": [
+        "structure_id",
+        "ticker",
+        "sector",
+        "kind",
+        "stance",
+        "dte",
+        "expiry_bucket",
+        "contracts",
+        "entry_net",
+        "max_loss_total",
+        "max_loss_pct_equity",
+        "opened_at"
+      ],
+      "title": "PortfolioPosition",
+      "type": "object"
+    },
+    "PortfolioThesis": {
+      "additionalProperties": false,
+      "properties": {
+        "research": {
+          "default": "",
+          "description": "Research's thesis when the position was proposed",
+          "title": "Research",
+          "type": "string"
+        },
+        "scalp_catalyst": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Scalp Catalyst"
+        },
+        "scalp_catalyst_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Scalp Catalyst Date"
+        },
+        "scalp_confidence": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Scalp Confidence"
+        },
+        "scalp_stance": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Stance"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "PortfolioThesis",
+      "type": "object"
+    },
+    "PositionFacts": {
+      "additionalProperties": false,
+      "description": "Code-built research facts for one open position (E13.17, D56).\n\nBuilt for Research's exit watch. The last six fields come straight from the position's\n:class:`~arc.positions.evaluate.PositionReview`; the rest from the context store.",
+      "properties": {
+        "ex_dividend": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "ex_dividend ex_date, YYYY-MM-DD",
+          "title": "Ex Dividend"
+        },
+        "iv_rank": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "regime entry vol.iv_rank (0..1)",
+          "title": "Iv Rank"
+        },
+        "newest_story": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "headline of the newest such story",
+          "title": "Newest Story"
+        },
+        "newest_story_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Newest Story Id"
+        },
+        "next_earnings": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD; None = unknown / ETF",
+          "title": "Next Earnings"
+        },
+        "remaining_ev": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Remaining Ev"
+        },
+        "remaining_ev_per_bp": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Remaining Ev Per Bp"
+        },
+        "remaining_pop": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Remaining Pop"
+        },
+        "review_signals": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Review Signals",
+          "type": "array"
+        },
+        "scout_mention": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Stance"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "scout_read ticker call stance"
+        },
+        "stories_fresh": {
+          "default": 0,
+          "description": "active story entries naming the ticker",
+          "minimum": 0,
+          "title": "Stories Fresh",
+          "type": "integer"
+        },
+        "take_profit_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Take Profit Pct"
+        },
+        "theta_per_day": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Theta Per Day"
+        }
+      },
+      "title": "PositionFacts",
+      "type": "object"
+    },
+    "Stance": {
+      "description": "Directional stance of a candidate.",
+      "enum": [
+        "bullish",
+        "bearish",
+        "neutral"
+      ],
+      "title": "Stance",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "E5.9 (D33): Research's deterministic view of the open book (subject ``session``).\n\nv2 (E13.17, additive): each position may carry ``facts`` (exit path only).\nv3 (E3.5, D57): ``aggregates.delta`` is net dollar delta vs the dollar cap (None when\na spot is unknown); ``aggregates.delta_shares`` keeps the share-equivalent net.\nv4 (E3.6, D62, additive): ``aggregates.beta_delta`` (beta-weighted $\u0394 vs its cap),\n``aggregates.betas`` (\u03b2 used per underlying) and the ``beta_delta_near_cap`` flag.\nv5 (E3.8, D116, additive): both delta rows count debit verticals / long options at\nsign(\u0394) \u00d7 max loss (the gate's unit); ``net_raw`` keeps the plain \u03a3 \u0394 \u00d7 spot.\nv6 (E29.5c, D142, additive): ``account.prev_close_source`` may be ``venue_sod``\n(Robinhood's start-of-day reading).",
+  "properties": {
+    "account": {
+      "$ref": "#/$defs/PortfolioAccount"
+    },
+    "aggregates": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PortfolioAggregates"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "as_of": {
+      "format": "date-time",
+      "title": "As Of",
+      "type": "string"
+    },
+    "empty": {
+      "title": "Empty",
+      "type": "boolean"
+    },
+    "positions": {
+      "items": {
+        "$ref": "#/$defs/PortfolioPosition"
+      },
+      "title": "Positions",
+      "type": "array"
+    },
+    "thresholds": {
+      "additionalProperties": {
+        "type": "number"
+      },
+      "title": "Thresholds",
+      "type": "object"
+    },
+    "warnings": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Warnings",
+      "type": "array"
+    }
+  },
+  "required": [
+    "as_of",
+    "empty",
+    "account"
+  ],
+  "title": "PortfolioContextPayload",
+  "type": "object"
+}

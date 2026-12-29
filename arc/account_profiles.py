@@ -57,10 +57,10 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from arc.models import StructureKind
+from arc.utils.yamlload import safe_load
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -429,5 +429,5 @@ def load_account_profiles(
     from arc.utils.yamlpatch import apply_overrides
 
     p = Path(path) if path is not None else DEFAULT_PROFILES_PATH
-    data = yaml.safe_load(p.read_text()) or {}
+    data = safe_load(p.read_text()) or {}
     return AccountProfiles.model_validate(apply_overrides(data, overrides))

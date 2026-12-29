@@ -36,8 +36,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from arc.context.kinds import KINDS
 from arc.context.store import ContextStore
-from arc.context.ttl import to_db
 from arc.utils.calendar import ET, now_et, session_phase
+from arc.utils.timestamps import to_db
 
 if TYPE_CHECKING:
     from collections.abc import Iterable

@@ -49,8 +49,8 @@ def add_positions_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser
 
 
 def _price(market: MarketDataProvider, legs: list[list[Any]], as_of: dt.date, r: float) -> Any:
+    from arc.book.pricing import price_structure
     from arc.models import LegIntent
-    from arc.pipeline.market import price_structure
 
     return price_structure(
         market, [(str(o), LegIntent(s), int(n)) for o, s, n in legs], as_of=as_of, r=r
@@ -77,7 +77,7 @@ def _review(
     from arc.positions.steps import _theta
 
     r = settings.scanner_risk_free_rate
-    priced = price_close(market, structure, as_of=as_of, r=r)
+    priced = price_close(market, structure, as_of=as_of)
     mids = {k: float(c.mid) for k, c in priced.contracts.items() if c.mid is not None}
     return review_position(
         structure_id=sid,
@@ -103,9 +103,9 @@ def fixture_book(
     settings: ArcSettings, exits: ExitConfig, book: Path | None = None
 ) -> tuple[list[PositionReview], list[CapacityCandidate]]:
     """Reviews + capacity candidates for the fixture book on the SPY recording."""
+    from arc.book.exit_ev import proposal_exit_model
     from arc.gate.rules import CapacityRejection
     from arc.pipeline.env import FIXTURE_NOW, PipelineEnv
-    from arc.pipeline.steps import _proposal_exit_model
     from arc.positions.reallocate import CapacityCandidate
 
     data = json.loads((book or BOOK_FIXTURE).read_text())
@@ -130,7 +130,7 @@ def fixture_book(
     cands: list[CapacityCandidate] = []
     for c in data.get("candidates", []):
         priced = _price(market, c["legs"], as_of, r)
-        model = _proposal_exit_model(
+        model = proposal_exit_model(
             priced, exits, r, None, None, settings.exit_block_for_dte(priced.structure.dte)
         )
         st = priced.structure
@@ -261,7 +261,7 @@ def run_positions(args: argparse.Namespace, settings: ArcSettings | None = None)
     if args.fixtures or args.book:
         reviews, cands = fixture_book(settings, exits, Path(args.book) if args.book else None)
     else:
-        from arc.pipeline.runner import open_db
+        from arc.store.identity import open_db
 
         conn = open_db(args.db, copy=True)  # read-only: an in-memory copy
         reviews, cands = _live_book(conn, settings, exits)

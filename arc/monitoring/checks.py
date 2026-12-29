@@ -11,6 +11,7 @@
 - :func:`tick_slow`       E8.2a: ticks taking > ``tick_slow_after`` (E5.10
   ``tick_duration_ms``) or p90 spacing > 1.5 x ``tick.interval``.
 - :func:`tick_staleness`  no ``tick`` heartbeat for ``tick_stale_after``.
+- :func:`watcher_liveness` E31.2: no trigger-watcher heartbeat during market hours.
 - :func:`stuck_runs`      a ``routine_runs`` row still ``running`` after ``stuck_after``.
 - :func:`earnings_coverage` E4.1d: ``coverage:earnings`` while no earnings doc is
   newer than ``earnings_stale_after`` and the universe has a non-ETF ticker.
@@ -26,11 +27,17 @@
 - :func:`oi_coverage`    E2.5c: open interest unknown for most names of the last run.
 - :func:`tier_admissions` E2.5c: trending / discovery admitted no name two sessions in a row.
 - :func:`symbol_master`  E2.5c: the symbol list has no optionable name, or old broker flags.
+- :func:`macro_dates`    E32.3: no CPI or Fed date close enough, sources that disagree
+  about one, or a committed date file that is about to run out.
 - :func:`stranded_events` E6.2e: a dispatched event with no run after ``tick.dispatch_grace``.
 - :func:`approvals_unposted` E6.1b: a pending approval request older than one tick
   with no Slack card (its post failed and keeps failing).
 - :func:`gateway_health`  ``hermes gateway status`` and ``hermes cron status``.
+- :func:`backup`          E32.5: the nightly database copy failed or is old; low disk space.
+- :func:`heartbeat_url`   E32.5: no usable address for the off-machine alert.
 - :func:`remote_access`   E8.6: Hermes dashboard (gated) + tower on the tailnet, not the LAN.
+
+:mod:`arc.monitoring.levels` then decides which findings count as a failure.
 
 The watchdog only judges slots after the first tick heartbeat, so installing
 monitoring never back-fills alerts for the time before routines ran.
@@ -48,17 +55,22 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from arc.context.ttl import from_db, to_db
 from arc.journal.legacy import cutovers as legacy_cutovers
 from arc.journal.legacy import legacy_names
 from arc.monitoring.store import HeartbeatRepo
 from arc.routines.schedule import catchup_deadline, slots_between
-from arc.utils.calendar import ET, is_session, previous_session, session_close
+from arc.utils.calendar import ET, is_session, previous_session, session_close, session_open
+from arc.utils.timestamps import from_db, to_db
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from arc.monitoring.config import GatewayCheck, MonitoringSettings, RemoteAccessCheck
+    from arc.monitoring.config import (
+        BackupSettings,
+        GatewayCheck,
+        MonitoringSettings,
+        RemoteAccessCheck,
+    )
     from arc.monitoring.store import Heartbeat
     from arc.routines.config import JobSpec, RoutinesConfig
     from arc.universe.master import SymbolMaster
@@ -574,9 +586,50 @@ def tick_staleness(
     return CheckResult("tick", "ok", note)
 
 
-def stuck_runs(
+def watcher_liveness(
     conn: sqlite3.Connection, settings: MonitoringSettings, now: _dt.datetime
 ) -> CheckResult:
+    """E31.2: judged only in market hours, and only once the watcher has ever run."""
+    cfg = settings.watcher
+    last = HeartbeatRepo(conn).latest("watcher")
+    if not cfg.enabled or last is None:
+        return CheckResult("watcher", "ok", "never started" if cfg.enabled else "off")
+    day = now.astimezone(ET).date()
+    if not is_session(day) or not session_open(day) + cfg.stale_after < now < session_close(day):
+        return CheckResult("watcher", "ok", "outside market hours")
+    minutes = int((now - last.at).total_seconds() // 60)
+    if now - last.at <= cfg.stale_after:
+        # Missing bars are alerted by the watcher itself.
+        severity: Severity = "ok" if last.status == "ok" else "degraded"
+        return CheckResult("watcher", severity, f"last heartbeat {minutes} min ago ({last.status})")
+    f = Finding(
+        key="watcher_stale",
+        kind="watcher_stale",
+        severity="failed",
+        message=(
+            f"trigger watcher: last heartbeat {last.at.astimezone(ET):%m-%d %H:%M %Z} "
+            f"({minutes} min ago); see data/logs/watcher.launchd.log"
+        ),
+        detail={"last_heartbeat": last.at.isoformat()},
+    )
+    return CheckResult("watcher", "failed", f"stale: {minutes} min", (f,))
+
+
+def _paused(routines: RoutinesConfig | None, job: str) -> bool:
+    """E32.2: *job* is in the config with ``enabled: false``."""
+    if routines is None:
+        return False
+    spec = routines.sources.get(job) or routines.personas.get(job)
+    return spec is not None and not spec.enabled
+
+
+def stuck_runs(
+    conn: sqlite3.Connection,
+    settings: MonitoringSettings,
+    now: _dt.datetime,
+    routines: RoutinesConfig | None = None,
+) -> CheckResult:
+    """Runs still ``running`` past their limit. A paused job's run is not judged (E32.2)."""
     # Per-job overrides (``stuck_after_jobs``) can only shorten or lengthen the
     # limit for their job: select with the shortest limit, then filter per job.
     shortest = min([settings.stuck_after, *settings.stuck_after_jobs.values()])
@@ -588,6 +641,7 @@ def stuck_runs(
             (to_db(now - shortest),),
         ).fetchall()
         if from_db(r["started_at"]) < now - settings.stuck_after_for(r["job"])
+        and not _paused(routines, r["job"])
     ]
     findings = tuple(
         Finding(
@@ -635,7 +689,7 @@ def earnings_coverage(
     ``earnings_unknown`` and the gate's earnings blackout has no dates. Only judged
     while the ``earnings`` source job is enabled.
     """
-    from arc.pipeline.market import ETF_UNDERLYINGS
+    from arc.book.gate_inputs import ETF_UNDERLYINGS
 
     if EARNINGS_JOB not in routines.jobs():
         return CheckResult("earnings_coverage", "ok", "not judged: earnings job disabled")
@@ -929,11 +983,63 @@ def source_parts(
     return CheckResult("source_parts", "ok", f"{judged} source parts writing")
 
 
-def oi_coverage(conn: sqlite3.Connection, now: _dt.datetime) -> CheckResult:
+EARNINGS_CHECK_JOB = "earnings.robinhood"
+EARNINGS_CHECK = "feed:earnings_robinhood"
+
+
+def earnings_robinhood(
+    conn: sqlite3.Connection, routines: RoutinesConfig, now: _dt.datetime
+) -> CheckResult:
+    """E29.11 (D143): ``feed:earnings_robinhood`` while the job's last run failed or its
+    newest ``earnings_dates`` entry has expired. An expired entry leaves the gate on
+    Finnhub alone."""
+    name = "earnings_robinhood"
+    if EARNINGS_CHECK_JOB not in routines.jobs():
+        return CheckResult(name, "ok", "not judged: job disabled")
+    run = conn.execute(
+        """SELECT status, error FROM routine_runs WHERE job = ? AND status IN ('ok', 'failed')
+           ORDER BY started_at DESC LIMIT 1""",
+        (EARNINGS_CHECK_JOB,),
+    ).fetchone()
+    if run is None:
+        return CheckResult(name, "ok", "not judged: never ran")
+    last = conn.execute(
+        "SELECT MAX(expires_at) FROM context_entries WHERE kind = 'earnings_dates'"
+    ).fetchone()[0]
+    expired = last is None or from_db(last) <= now
+    failed = run["status"] == "failed"
+    if not failed and not expired:
+        return CheckResult(name, "ok", "Robinhood earnings dates current")
+    why = f"last run failed: {run['error']}" if failed else "dates expired"
+    f = Finding(
+        key=EARNINGS_CHECK,
+        kind="feed",
+        severity="failed",
+        message=(
+            f"Robinhood earnings dates not refreshed ({why}); "
+            f"{'none are current' if expired else 'the last good dates are still current'}. "
+            "Finnhub's dates are unaffected. Check `arc robinhood status`"
+        ),
+        detail={"job": EARNINGS_CHECK_JOB},
+    )
+    return CheckResult(name, "failed", why, (f,))
+
+
+#: Jobs that write each :func:`oi_coverage` scope.
+OI_SCOPE_JOBS: dict[str, tuple[str, ...]] = {
+    "screen": ("universe.momentum", "universe.trending", "scout", "scout.rescreen"),
+    "scan": ("research",),
+}
+
+
+def oi_coverage(
+    conn: sqlite3.Connection, now: _dt.datetime, routines: RoutinesConfig | None = None
+) -> CheckResult:
     """E2.5c: ``feed:oi:<scope>`` while the last ``screen`` / ``scan`` run had no open
     interest for more than half of its names (:func:`arc.data.oi.record_oi_health`).
 
     Those names fail closed, so the tiers and the menus go empty; the message says why.
+    A scope whose jobs are all paused is not judged: its last result never updates (E32.2).
     """
     from arc.data.oi import OI_HEALTH_KEY, OiHealth
     from arc.routines.runs import RoutineStateRepo
@@ -943,7 +1049,7 @@ def oi_coverage(conn: sqlite3.Connection, now: _dt.datetime) -> CheckResult:
     state = RoutineStateRepo(conn)
     for scope, what in (("screen", "universe screen"), ("scan", "option scan")):
         raw = state.get(f"{OI_HEALTH_KEY}{scope}")
-        if raw is None:
+        if raw is None or all(_paused(routines, j) for j in OI_SCOPE_JOBS[scope]):
             continue
         h = OiHealth.model_validate_json(raw)
         names, unknown = len(h.asked), h.unknown_names
@@ -1072,6 +1178,99 @@ def symbol_master(master: SymbolMaster | None) -> CheckResult:
     return CheckResult("symbol_master", severity, what, (f,))
 
 
+MACRO_JOB = "macro_calendar"
+MACRO_DATES = "feed:macro_dates:"
+
+
+def macro_dates(
+    conn: sqlite3.Connection,
+    routines: RoutinesConfig,
+    settings: MonitoringSettings,
+    now: _dt.datetime,
+    *,
+    dates_file: Path | None = None,
+) -> CheckResult:
+    """E32.3: the CPI and Fed dates the event rule reads, per kind.
+
+    - ``feed:macro_dates:none:<kind>``     no date within ``no_<kind>_within``. Reads the same
+      entry as the rule inputs, so a job that stopped running shows here too.
+    - ``feed:macro_dates:dispute:<kind>``  sources disagree about a close date.
+    - ``feed:macro_dates:file:<kind>``     the committed file has less than ``file_min_left``.
+    """
+    from arc.context.kinds import MacroCalendarPayload
+    from arc.context.store import ContextStore
+    from arc.ingest.macro_dates import DATES_FILE, RULE_KINDS, load_macro_dates
+
+    name = "macro_dates"
+    if MACRO_JOB not in routines.jobs():
+        return CheckResult(name, "ok", "not judged: job disabled")
+    cfg = settings.macro_dates
+    within = {"fomc": cfg.no_fomc_within, "cpi": cfg.no_cpi_within}
+    today = now.astimezone(ET).date()
+    findings: list[Finding] = []
+    seen: list[str] = []
+
+    def add(what: str, severity: Severity, message: str) -> None:
+        key = f"{MACRO_DATES}{what}"
+        findings.append(Finding(key=key, kind="feed", severity=severity, message=message))
+
+    entries = ContextStore(conn).query(as_of=now, kinds=[MACRO_JOB])
+    ran = conn.execute(
+        """SELECT EXISTS (SELECT 1 FROM context_entries WHERE kind = ?)
+                  OR EXISTS (SELECT 1 FROM routine_runs WHERE job = ?)""",
+        (MACRO_JOB, MACRO_JOB),
+    ).fetchone()[0]
+    cal = MacroCalendarPayload.model_validate(entries[-1].payload) if entries else None
+    if not ran:
+        seen.append("dates not judged: job never ran")
+    for kind, label in RULE_KINDS.items() if ran else ():
+        nxt = next((d for d in (cal.days(kind) if cal else ()) if d >= today), None)
+        seen.append(f"next {label} {nxt or 'unknown'}")
+        if nxt is None or nxt > today + within[kind]:
+            add(
+                f"none:{kind}",
+                "failed",
+                f"no {label} date in the next {within[kind].days} days (next known: "
+                f"{nxt or 'none'}). While the date is unknown the event rule blocks entries, "
+                "never exits. Check the macro_calendar job and "
+                "config/calendar/us_macro_dates.yaml",
+            )
+        disputed = [e for e in cal.events if e.kind == kind and e.dispute] if cal else []
+        if disputed:
+            views = "; ".join(
+                ", ".join(f"{s.source} says {s.date or 'no such date'}" for s in e.dispute)
+                + f" (using {e.date})"
+                for e in disputed
+            )
+            add(
+                f"dispute:{kind}",
+                "degraded",
+                f"sources disagree on the next {label}: {views}. Check the official page and "
+                "correct config/calendar/us_macro_dates.yaml if it is wrong",
+            )
+
+    try:
+        committed = load_macro_dates(dates_file or DATES_FILE)
+    except ValueError as exc:
+        add("file:unreadable", "failed", f"committed CPI and Fed dates unreadable: {exc}"[:300])
+    else:
+        for kind, label in RULE_KINDS.items():
+            last = committed.days(kind)[-1]
+            if last - today < cfg.file_min_left:
+                add(
+                    f"file:{kind}",
+                    "degraded",
+                    f"the committed {label} dates end {last} ({(last - today).days} days left, "
+                    f"limit {cfg.file_min_left.days}): add the next year to "
+                    "config/calendar/us_macro_dates.yaml",
+                )
+    severity: Severity = "ok"
+    if findings:
+        failed = any(f.severity == "failed" for f in findings)
+        severity = "failed" if failed else "degraded"
+    return CheckResult(name, severity, ", ".join(seen), tuple(findings))
+
+
 def stranded_events(
     conn: sqlite3.Connection, routines: RoutinesConfig, now: _dt.datetime
 ) -> CheckResult:
@@ -1151,6 +1350,90 @@ def approvals_unposted(
         detail={"proposal_hashes": [str(r["proposal_hash"]) for r in rows]},
     )
     return CheckResult("approvals_unposted", "failed", f"{len(rows)} pending without a card", (f,))
+
+
+# ---------------------------------------------------------------------------
+# Nightly backup and the off-machine alert (E32.5)
+# ---------------------------------------------------------------------------
+
+BACKUP_JOB = "store.backup"
+HEARTBEAT_STATE_ENV = "ARC_HEARTBEAT_STATE"
+
+
+def backup(
+    conn: sqlite3.Connection,
+    settings: BackupSettings,
+    now: _dt.datetime,
+    *,
+    free: Callable[[Path], int] | None = None,
+) -> CheckResult:
+    """``backup`` while there is no database copy newer than ``stale_after``, or the last
+    nightly run failed after the newest copy; ``disk_low`` below ``min_free_gb``."""
+    from arc.store.backup import GB, free_bytes, list_backups
+
+    if not settings.enabled:
+        return CheckResult("backup", "ok", "off")
+    findings: list[Finding] = []
+    done = list_backups(settings.root)
+    last = done[-1] if done else None
+    run = conn.execute(
+        "SELECT status, error, started_at FROM routine_runs WHERE job = ? "
+        "AND status IN ('ok', 'failed') ORDER BY started_at DESC LIMIT 1",
+        (BACKUP_JOB,),
+    ).fetchone()
+    why = ""
+    if (
+        run is not None
+        and run["status"] == "failed"
+        and (last is None or from_db(run["started_at"]) > last.taken_at)
+    ):
+        why = f"last run failed: {run['error']}"
+    if last is None:
+        why = why or "no backup yet (`arc store backup` makes one now)"
+    elif not why and now - last.taken_at > settings.stale_after:
+        why = f"older than {settings.stale_after.total_seconds() / 3600:g} h"
+    seen = f"last copy {last.taken_at.astimezone(ET):%m-%d %H:%M %Z}" if last else "none"
+    if why:
+        findings.append(
+            Finding(
+                key="backup",
+                kind="backup",
+                severity="failed",
+                message=f"nightly database backup: {why} ({seen}, {len(done)} kept)",
+            )
+        )
+    gb = (free or free_bytes)(settings.root) / GB
+    if gb < settings.min_free_gb:
+        findings.append(
+            Finding(
+                key="disk_low",
+                kind="disk_low",
+                severity="degraded",
+                message=(
+                    f"disk space low: {gb:.0f} GB free, below {settings.min_free_gb:g} GB; "
+                    "the nightly backup stops first"
+                ),
+            )
+        )
+    severity: Severity = "failed" if why else "degraded" if findings else "ok"
+    summary = f"{seen}, {len(done)} kept, {gb:.0f} GB free" + (f": {why}" if why else "")
+    return CheckResult("backup", severity, summary, tuple(findings))
+
+
+def heartbeat_url(state: str) -> CheckResult:
+    """*state* comes from the launchd wrapper, which owns the address and does the ping."""
+    if state == "set":
+        return CheckResult("heartbeat_url", "ok", "off-machine alert address set")
+    f = Finding(
+        key="heartbeat_url",
+        kind="heartbeat_url",
+        severity="degraded",
+        message=(
+            f"the off-machine alert is OFF: ARC_HEARTBEAT_URL in ~/.hermes/.env is {state}, "
+            "so nothing outside this Mac notices when it stops"
+        ),
+    )
+    return CheckResult("heartbeat_url", "degraded", f"address {state}", (f,))
 
 
 # ---------------------------------------------------------------------------

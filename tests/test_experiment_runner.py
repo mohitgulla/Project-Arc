@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from arc.book.account import settled_cash
 from arc.broker.base import AccountInfo, BrokerPosition, Fill
 from arc.experiments.arms import ArmIdentity, read_identity, write_identity
 from arc.experiments.config import ArmRunner, RunnerConfig
@@ -27,7 +28,6 @@ from arc.experiments.virtual import (
     virtual_account,
 )
 from arc.pipeline.env import FIXTURE_NOW
-from arc.pipeline.market import settled_cash
 from arc.sizing import size_contracts
 from arc.store.migrate import migrate
 from arc.utils.calendar import ET
@@ -661,7 +661,7 @@ def test_tick_spawns_arms_only_while_an_experiment_runs(
 
     spawned: list[list[str]] = []
     monkeypatch.setattr(
-        "arc.routines.spawn.spawn_detached", lambda argv, env=None: spawned.append(argv) or 42
+        "arc.utils.spawn.spawn_detached", lambda argv, env=None: spawned.append(argv) or 42
     )
     conn = _db(control)
     env = RunEnv(db_path=str(control), config_path=None, lock_dir=str(tmp_path / "l"), slack=False)

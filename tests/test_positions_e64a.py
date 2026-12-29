@@ -20,7 +20,7 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from arc.backtest.costs import load_cost_model
+from arc.costs import load_cost_model
 from arc.exits.model import model_exits
 from arc.exits.policy import load_exit_config
 from arc.exits.position import OpenPosition, PositionMarks, evaluate_position

@@ -77,7 +77,7 @@ trigger actions. Resolve an S-id's full finding from the newest `~/.hermes/profi
 (ids) and `findings.json` (full text incl. `draft_card`).
 - `create S-<n>`: this is the ONE board write you may make, and only on this explicit command. Write the
   `draft_card.body` to a temp file, then
-  `hermes -p default kanban --board project-arc create "<draft title>" --body-file <file> --assignee default --workspace worktree --project project-arc --completion-contract local-only --skill project-arc-development --created-by arc-sentinel --json`
+  `hermes -p default kanban --board project-arc create "<draft title>" --body-file <file> --assignee arc --workspace worktree --project project-arc --completion-contract local-only --skill project-arc-development --created-by arc-sentinel --json`
   plus `--parent <card id>` for each parent key (map keys → ids via `~/.hermes/cache/scratch/project-arc-research/kanban-ids.json`
   or the board list). Add the new id to kanban-ids.json. Then `python3 ~/.hermes/profiles/arc-sentinel/scripts/arc_sentinel.py triage S-<n> accepted "card <id>"`; also triage any other S-id whose `draft_card` says it is bundled into the same card (note `card <id> (bundled into S-<n>)`), so the next audit does not re-propose an existing card. Reply with the card id and its status (a card whose parents are all `done` lands in `ready` and the gateway dispatcher may start it immediately).
 - `create S-<n>` on an `owner-decision`/`comment-on-card` finding with no `draft_card`: the owner's `create` is the decision — draft the card yourself from the finding's evidence + recommendation (Goal / Acceptance with named tests / Plan ref, mark it "drafted by Sentinel at create time"), pick parents from `related_cards` that are `done`, and create it; do not bounce the command back asking for `comment` instead. Owner-only steps a worker cannot do (branch protection, secrets) go in the body as explicit owner actions.
@@ -155,21 +155,30 @@ trigger actions. Resolve an S-id's full finding from the newest `~/.hermes/profi
      `owner-decision` (the run is contaminated from that session; the owner decides stop vs
      restart). A change so large it plausibly swamps the tested effect is `info` for the
      Analyst. A/A (`kind: aa`) uses every path.
-   - **Strategy-lane audit (D86, E21.1)**: the CI check has one hard rule: no PR may change a
-     config leaf an *open* experiment tests (a spec in `config/experiments/live/` without a
-     verdict file), unless it is that experiment's promotion (`Experiment: XP-<n>` + a `win`
-     verdict under `config/experiments/live/verdicts/` matching the stored report hash, with
-     `winner: t<k>` (none = t1) + only that arm's values). Audit it on main:
-     - a commit that changed a locked leaf without a matching promotion means the check was
-       bypassed or broken: `workflow`, `high`. `NOT IN REGISTRY` or a verdict that does not
-       match its stored report: `workflow`, `high`.
+   - **Strategy-lane audit (D86, E34.6)**: the CI job `strategy-lane` fails a PR that changes a
+     file it covers (`strategy_files`, `stages_file`, `study_paths`, `fix_only_paths` in
+     `config/strategy_lane.yaml`) unless the PR body has `Study: <name>` (a study in
+     `docs/RESEARCH/trials.jsonl` with a matching hash) or `Fix: <reason>` (a bug or safety
+     fix). `scripts/strategy_lane_check.py` says which change needs which. Audit it on main:
+     - **`NO STUDY OR FIX`** on a covered path, or a line in the commit message only: the check
+       may have been bypassed. Look at the diff before you report. The check passes these without
+       a line: comment-only edits to YAML files in `strategy_files` and `study_paths`, benchmark
+       files (`kind: benchmark`), and stage-file edits that raise no stage and change no hash. A
+       real bypass is `workflow`, `high`. If the script says the PR body was unavailable, the line
+       is unknown, not missing.
+     - A line does not excuse these, they are a bypass too: a changed value in an existing
+       `config/strategies/<id>.v<n>.yaml` (a version is frozen), or a stage raised to paper or
+       live without a study result for that hash (`Fix:` is not enough). Check the diff of every
+       commit marked `TOUCHES THE STAGE FILE`.
+     - `not covered by the check` commits need no line: never a finding for that.
+     - `NOT IN REGISTRY` or a verdict that does not match its stored report: `workflow`, `high`.
      - a commit that deleted an open spec must be a never-registered draft (check the DB copy:
        no row, or `draft`); deleting a registered one: `workflow`, `high`.
-     - **`XP-advisory` honesty**: every strategy-path commit should carry `XP-advisory: none |
-       <reason>`. `NO XP-ADVISORY` is `info`. A `none` on a commit that obviously changes
-       trading behaviour (entries, exits, ranking, sizing, prompt content) is an `info` finding
-       for the Analyst's backlog; a reason line is input to the Analyst, not a finding.
-     - Pre-D86 lines (`Flag:`, `Lane: fast`) are history: never a finding on their own.
+     - A locked leaf is a config value an *open* experiment tests (a spec in
+       `config/experiments/live/` without a verdict file). Since E34.6 the check no longer guards
+       it; "Control changed mid-run" above does.
+     - Lines from before E34.6 (`XP-advisory:`, `Flag:`, `Lane: fast`) are history: never a
+       finding on their own, and neither is a missing one.
      Read only the lines the script extracted; never PR review threads or comments (independence
      rule).
    - **A/A before A/B**: an ab experiment that started with no stopped A/A (with sigma) before
@@ -235,7 +244,7 @@ commits reviewed: N (prev <sha7>..<sha7>)
 • <metric flags or "none">
 
 🔬 **Experiments**
-• <n registered (running ids) · prereg OK/MISMATCH · mid-run control commits n · XP-advisory n/n · A/A before A/B OK · P − C residual converging/WARN, or "pre-E10 store">
+• <n registered (running ids) · prereg OK/MISMATCH · mid-run control commits n · Study/Fix line n/n · A/A before A/B OK · P − C residual converging/WARN, or "pre-E10 store">
 
 🆕 **New**
 • <🔴|🟠|🟡|⚪> **S-<n>** [<severity>/<category>] <title> — <evidence in one line> → <recommendation> · <action + related cards>

@@ -2,7 +2,8 @@
 
 - ``check``   run every check, record a ``health`` heartbeat, open/resolve ops
               alerts and post new/resolved ones to Slack. Exit 1 while any
-              check is failing. Meant to run unattended (launchd, see
+              check is failed (:mod:`arc.monitoring.levels`), 0 when only
+              degraded. Meant to run unattended (launchd, see
               ``hermes/monitoring/``), so it does not depend on the Hermes
               gateway it is checking.
 - ``status``  last tick/health heartbeats and open alerts (read-only).
@@ -14,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -77,9 +79,10 @@ def _conn(args: argparse.Namespace) -> sqlite3.Connection:
 
 
 def _settings(args: argparse.Namespace) -> MonitoringSettings:
-    from arc.routines.config import load_routines
+    from arc.config import get_settings
+    from arc.control.effective import routines_for_env
 
-    return load_routines(args.config).monitoring
+    return routines_for_env(args.config, get_settings()).monitoring
 
 
 def _universe(conn: sqlite3.Connection, now: _dt.datetime) -> list[str]:
@@ -118,6 +121,7 @@ def run_checks(
 ) -> list[CheckResult]:
     from arc.control.effective import effective_routines
     from arc.monitoring import checks
+    from arc.monitoring.levels import grade
 
     # D26: the effective config (YAML + owner overrides), so `monitoring.*` changes
     # made through the control panel reach the next check.
@@ -131,15 +135,21 @@ def run_checks(
         checks.earnings_coverage(conn, routines, ms, now, _universe(conn, now)),
         checks.momentum_coverage(conn, routines, now, stale_after_days=_momentum_stale_days()),
         checks.scout_coverage(conn, routines, now),  # E13.7
-        checks.stuck_runs(conn, ms, now),
+        checks.stuck_runs(conn, ms, now, routines),
+        checks.watcher_liveness(conn, ms, now),  # E31.2
         checks.stranded_events(conn, routines, now),
         checks.approvals_unposted(conn, routines, now),
         checks.iv_crosscheck(conn, routines, now),
         checks.source_parts(conn, routines, now),  # E2.5c, with the three below
-        checks.oi_coverage(conn, now),
+        checks.earnings_robinhood(conn, routines, now),  # E29.11
+        checks.oi_coverage(conn, now, routines),
         checks.tier_admissions(conn, routines, now),
         checks.symbol_master(_symbol_master(now)),
+        checks.backup(conn, ms.backup, now),  # E32.5
+        checks.macro_dates(conn, routines, ms, now),  # E32.3
     ]
+    if state := os.environ.get(checks.HEARTBEAT_STATE_ENV):  # only the launchd wrapper sets it
+        results.append(checks.heartbeat_url(state))
     if ms.gateway.enabled and not args.no_gateway:
         if gateway_runner is None:
             results.append(checks.gateway_health(ms.gateway))
@@ -147,7 +157,7 @@ def run_checks(
             results.append(checks.gateway_health(ms.gateway, gateway_runner))
     if ms.remote_access.enabled and not getattr(args, "no_remote", False):
         results.append(checks.remote_access(ms.remote_access))
-    return results
+    return grade(results)
 
 
 def _check(args: argparse.Namespace) -> int:

@@ -16,6 +16,8 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from arc.utils.yamlload import safe_load
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -119,9 +121,8 @@ def load_config(overlay: Path | None = None) -> M2Config:
     base = M2Config()
     if overlay is None:
         return base
-    import yaml
 
-    raw = yaml.safe_load(overlay.read_text()) or {}
+    raw = safe_load(overlay.read_text()) or {}
     if not isinstance(raw, dict):
         msg = f"{overlay}: an M2 overlay must be a mapping"
         raise ValueError(msg)

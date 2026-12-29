@@ -138,9 +138,11 @@ class TestShippedDefaults:
         # D91: nothing runs on a weekend (the daily overnight Scalp is gone; YouTube runs
         # on trading days only, D45) -- except E7.22's offline weekly live<->sim recon
         # and, on the first Saturday of a month (Oct 3), E27.4's ml.retrain (D140).
-        assert weekend == {"backtest.recon": ["Sat 10:00"], "ml.retrain": ["Sat 10:00"]}
+        # E32.5: the database backup runs every day, so 7 dailies cover a full week.
+        backup = {"store.backup": ["Sat 16:40", "Sun 16:40"]}
+        assert weekend == {"backtest.recon": ["Sat 10:00"], "ml.retrain": ["Sat 10:00"], **backup}
         second = _day_plan(shipped, et(2026, 10, 10, 0, 0), et(2026, 10, 12, 0, 0))
-        assert second == {"backtest.recon": ["Sat 10:00"]}
+        assert second == {"backtest.recon": ["Sat 10:00"], **backup}
 
     def test_youtube_briefs_trading_days_only(self, shipped: RoutinesConfig) -> None:
         """E4.6: 02:00 ET on a trading day; none on a Saturday or a market holiday."""
@@ -164,7 +166,7 @@ class TestShippedDefaults:
         order = [x.job for x in d.plan(et(2026, 9, 28, 10, 0), since=et(2026, 9, 28, 9, 55))]
         assert order == [
             "edgar",
-            "market_movers",  # E14.3 (D60)
+            "index.spreads",  # E30.6 (D146): quotes only, background
             "options_fast",
             "rss",
             "ticker_news",

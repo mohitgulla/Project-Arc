@@ -38,12 +38,12 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from arc.context.trace import trace_runs
-from arc.context.ttl import to_db
 from arc.journal import legacy
 from arc.tower.catalogue import REFERENCE_LABEL as _CATALOGUE_REFERENCE_LABEL
 from arc.tower.catalogue import category_feed
 from arc.tower.data import _has_table, _json, parse_ts
 from arc.utils.calendar import ET
+from arc.utils.timestamps import to_db
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -749,6 +749,7 @@ class HaltRow(BaseModel):
     cleared_at: _dt.datetime | None
     cleared_by: str | None
     active: bool
+    scope: str = Field(default="all", description="opens = exits still run; all = nothing trades")
     run_id: str | None = None
     trades: int = Field(description="Proposals created while the halt was in force")
     trades_route: str = Field(description="Trades page filtered to the halt window")
@@ -795,6 +796,7 @@ def load_halts(conn: sqlite3.Connection, *, now: _dt.datetime, limit: int = 50) 
                 cleared_by=r["cleared_by"],
                 active=cleared is None
                 and not halt_row_expired(r["kind"], r["session_date"], now),  # D137
+                scope=r["scope"] if "scope" in r.keys() else "all",  # noqa: SIM118 - sqlite3.Row
                 run_id=r["run_id"],
                 trades=trades,
                 trades_route=f"/trades?date=custom&date_from={lo.isoformat()}&date_to={hi.isoformat()}",

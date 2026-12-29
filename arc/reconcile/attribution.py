@@ -1,6 +1,6 @@
 """Attribute broker option legs to Arc's open structures (E6.3, Sentinel S-5).
 
-Pure: no I/O. Both :func:`arc.pipeline.market.build_portfolio` and the
+Pure: no I/O. Both :func:`arc.book.open_book.build_portfolio` and the
 post-market reconciler use it, so the gate and the reconciler agree on which
 broker legs belong to which structure.
 

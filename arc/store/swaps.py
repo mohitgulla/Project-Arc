@@ -6,7 +6,7 @@ import sqlite3  # noqa: TC003 - runtime type of self.conn
 import uuid
 from typing import TYPE_CHECKING, Any, Literal
 
-from arc.context.ttl import to_db
+from arc.utils.timestamps import to_db
 
 if TYPE_CHECKING:
     import datetime as dt

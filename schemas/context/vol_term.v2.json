@@ -1,0 +1,120 @@
+{
+  "additionalProperties": false,
+  "description": "VIX term structure (daily closes, all of day ``as_of``): feeds the regime read (E4.3).\n\nv2 (E32.4): FRED backs up Cboe for VIX and VIX3M; ``sources`` and ``fetched_at`` added.",
+  "properties": {
+    "as_of": {
+      "description": "Trading date of the closes (YYYY-MM-DD)",
+      "title": "As Of",
+      "type": "string"
+    },
+    "fetched_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "ISO time (ET) of the fetch; None on v1 rows",
+      "title": "Fetched At"
+    },
+    "ratio_3m_1m": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "VIX3M / VIX (> 1 = contango)",
+      "title": "Ratio 3M 1M"
+    },
+    "ratio_9d_1m": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "VIX9D / VIX (> 1 = front stress)",
+      "title": "Ratio 9D 1M"
+    },
+    "source": {
+      "default": "cboe",
+      "title": "Source",
+      "type": "string"
+    },
+    "sources": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Index (vix, vix3m, ...) -> source of its close",
+      "title": "Sources",
+      "type": "object"
+    },
+    "structure": {
+      "enum": [
+        "contango",
+        "flat",
+        "backwardation"
+      ],
+      "title": "Structure",
+      "type": "string"
+    },
+    "vix": {
+      "exclusiveMinimum": 0,
+      "title": "Vix",
+      "type": "number"
+    },
+    "vix3m": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Vix3M"
+    },
+    "vix9d": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Vix9D"
+    },
+    "vvix": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Vvix"
+    }
+  },
+  "required": [
+    "as_of",
+    "vix",
+    "structure"
+  ],
+  "title": "VolTermPayload",
+  "type": "object"
+}

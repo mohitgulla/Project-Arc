@@ -1,6 +1,6 @@
 """Forward daily 30-DTE IV (``iv.record``, E4.12 / D55) with a Robinhood cross-check.
 
-For each ticker (active list + open underlyings + today's candidates, ETFs included):
+For each ticker (SPY, QQQ and IWM, the active list, open underlyings, today's candidates):
 the Alpaca chain for 7-75 DTE, spot from :func:`arc.data.base.market_spot` (never a
 one-sided half-price mid), and :func:`arc.features.vol.atm_iv_from_chain` at 30 DTE,
 stored as ``alpaca_cm30``. SPY, QQQ and up to ``iv_crosscheck_max_names`` other names
@@ -21,7 +21,14 @@ from typing import TYPE_CHECKING, Any
 import structlog
 
 from arc.data.base import OptionContract, market_spot
-from arc.features.vol import TARGET_DTE, atm_term_points, bracketing_points, constant_maturity_iv
+from arc.features.vol import (
+    CHAIN_DTE_MAX,
+    CHAIN_DTE_MIN,
+    TARGET_DTE,
+    atm_term_points,
+    bracketing_points,
+    constant_maturity_iv,
+)
 from arc.iv.store import FORWARD, IvRow, IvStore
 
 if TYPE_CHECKING:
@@ -31,8 +38,6 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
-CHAIN_DTE_MIN = 7
-CHAIN_DTE_MAX = 75
 #: Always cross-checked (index ETFs: liquid, stable IV).
 CROSSCHECK_ALWAYS = ("SPY", "QQQ")
 #: The reference source stored on a cross-checked row (``detail.ref_source``).
@@ -171,9 +176,9 @@ def _iv30_and_chain(
 
 
 def crosscheck_names(tickers: Sequence[str], max_names: int) -> list[str]:
-    """SPY, QQQ, then the first *max_names* other tickers (input order)."""
+    """SPY and QQQ when asked for, then the first *max_names* other tickers (input order)."""
     others = [t for t in tickers if t not in CROSSCHECK_ALWAYS][:max_names]
-    return [*CROSSCHECK_ALWAYS, *others]
+    return [*(t for t in CROSSCHECK_ALWAYS if t in tickers), *others]
 
 
 def record_day(
@@ -192,8 +197,7 @@ def record_day(
     out = RecordResult(day=day)
     wanted = list(dict.fromkeys(t.upper() for t in tickers))
     check = set(crosscheck_names(wanted, crosscheck_max_names)) if reference else set()
-    # SPY/QQQ are always cross-checked, even when not on today's list.
-    for t in [*wanted, *(c for c in CROSSCHECK_ALWAYS if c in check and c not in wanted)]:
+    for t in wanted:
         try:
             row, chain = _iv30_and_chain(market, t, day, max_spread_pct=max_spread_pct)
         except Exception as exc:  # noqa: BLE001 - one ticker must not sink the rest

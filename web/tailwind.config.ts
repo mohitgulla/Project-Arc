@@ -1,7 +1,7 @@
 import type { Config } from "tailwindcss";
 
 // Every colour, radius, size and font maps to a CSS variable from src/theme/tokens.css
-// (docs/TOWER_DESIGN.md §2). Never hard-code a hex value in a component.
+// (docs/archive/2026-12/TOWER_DESIGN.md §2). Never hard-code a hex value in a component.
 const v = (name: string) => `var(--${name})`;
 
 export default {

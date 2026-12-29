@@ -1,6 +1,6 @@
 """Configuration via pydantic-settings: ARC_ENV, limits, universe.
 
-See PLAN.md §5 for risk defaults and §9.2 (D9) for the default universe.
+See docs/archive/2026-12/PLAN.md §5 for risk defaults and §9.2 (D9) for the default universe.
 """
 
 from __future__ import annotations
@@ -389,6 +389,15 @@ class ArcSettings(BaseSettings):
         default=True,
         description="Block short premium through earnings unless overridden.",
     )
+    # D143 (E29.11): Robinhood's report dates as a second input of earnings_blackout.
+    earnings_robinhood_gate: bool = Field(
+        default=False,
+        description=(
+            "earnings_blackout also blocks on Robinhood's report date (the earlier of the "
+            "two). It never clears a Finnhub block, and a stock Finnhub has no date for "
+            "stays unknown. Missing or expired Robinhood dates = Finnhub alone."
+        ),
+    )
     # D131 (E28.2): gate rule short_premium_regime (market reference SPY vs its SMA).
     regime_gate_enabled: bool = Field(
         default=True,
@@ -578,10 +587,10 @@ class ArcSettings(BaseSettings):
         ),
     )
     close_quote_alert_after: Annotated[int, Field(ge=1, le=100)] = Field(
-        default=6,
+        default=1,
         description=(
             "Alert #arc-investor after this many consecutive unusable-quote close tries "
-            "(6 = 30 min at the 5-min monitor)."
+            "(D218: tries are a minute apart; repeated about every 30 minutes)."
         ),
     )
     auto_exit_defined_risk: bool = Field(

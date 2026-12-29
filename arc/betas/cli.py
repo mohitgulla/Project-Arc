@@ -73,7 +73,7 @@ def _refresh(
     from arc.betas.refresh import BARS_ADJUSTMENT, refresh_betas
     from arc.control.effective import effective_settings
     from arc.data.alpaca import AlpacaMarketData
-    from arc.ingest.finnhub import DbRateLimiter
+    from arc.data.ratelimit import DbRateLimiter
     from arc.iv.alpaca_history import RATE_STATE_KEY
 
     settings = effective_settings(conn)

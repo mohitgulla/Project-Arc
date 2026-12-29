@@ -81,6 +81,7 @@ dependencies = [
     { name = "slack-sdk" },
     { name = "structlog" },
     { name = "uvicorn", extra = ["standard"] },
+    { name = "websockets" },
     { name = "yt-dlp" },
 ]
 
@@ -136,6 +137,7 @@ requires-dist = [
     { name = "structlog", specifier = ">=24.0" },
     { name = "torch", marker = "extra == 'ml-dl'", specifier = ">=2.4" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
+    { name = "websockets", specifier = ">=15" },
     { name = "yt-dlp", specifier = ">=2024.0" },
 ]
 provides-extras = ["research", "ml", "ml-dl"]

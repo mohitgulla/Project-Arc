@@ -11,8 +11,9 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from arc.context.ttl import from_db, to_db
+from arc.store.state import RoutineStateRepo  # noqa: F401 # remove in E37
 from arc.utils.calendar import ET, now_et
+from arc.utils.timestamps import from_db, to_db
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -358,8 +359,8 @@ class RoutineEvent(BaseModel):
     """One ``routine_events`` row.
 
     Lifecycle (E6.2d): ``created`` → optionally ``dispatched`` (the D34 ``execute``
-    step claimed it for a Broker subprocess, so the tick's drain never fires
-    it) → ``consumed`` (by exactly one run, or by a journaled refusal).
+    step, or a live tick (E29.4c), claimed it for a Broker subprocess, so the tick's
+    drain never fires it) → ``consumed`` (by exactly one run, or by a journaled refusal).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -502,34 +503,3 @@ class RoutineEventRepo:
                 (to_db(now), json.dumps(list(run_ids)), event_id),
             )
         return cur.rowcount == 1
-
-
-class RoutineStateRepo:
-    """Small key/value store for dispatcher cursors and heartbeat state."""
-
-    def __init__(self, conn: sqlite3.Connection) -> None:
-        self.conn = conn
-
-    def get(self, key: str) -> str | None:
-        row = self.conn.execute("SELECT value FROM routine_state WHERE key = ?", (key,)).fetchone()
-        return row["value"] if row else None
-
-    def set(self, key: str, value: str, *, now: _dt.datetime | None = None) -> None:
-        with self.conn:
-            self.conn.execute(
-                """INSERT INTO routine_state (key, value, updated_at) VALUES (?, ?, ?)
-                   ON CONFLICT(key) DO UPDATE SET value = excluded.value,
-                                                  updated_at = excluded.updated_at""",
-                (key, value, to_db(now or now_et())),
-            )
-
-    def delete(self, key: str) -> None:
-        with self.conn:
-            self.conn.execute("DELETE FROM routine_state WHERE key = ?", (key,))
-
-    def get_time(self, key: str) -> _dt.datetime | None:
-        val = self.get(key)
-        return from_db(val) if val else None
-
-    def set_time(self, key: str, value: _dt.datetime) -> None:
-        self.set(key, to_db(value))

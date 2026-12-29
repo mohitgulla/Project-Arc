@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from arc.book.pricing import price_structure
 from arc.budget import Tier
 from arc.config import ArcSettings
 from arc.context.ttl import to_db
@@ -32,7 +33,6 @@ from arc.pipeline.dedupe import (
     recent_ideas,
     structure_label,
 )
-from arc.pipeline.market import price_structure
 from arc.pipeline.steps import MAX_RETRY_LINES, _held_and_recent, _retry_lines
 from arc.utils.calendar import ET
 from tests.test_e59_research_portfolio import _codes, _outcome, _run, _settings

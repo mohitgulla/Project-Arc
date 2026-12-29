@@ -100,6 +100,7 @@ def _dte(sc: SimCandidate) -> int:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.heavy
 def test_margin_nearest_book_matches_pre_e719_main(tmp_path: Path) -> None:
     text = sim_margin_golden.trades_csv(tmp_path)
     new = pd.read_csv(io.StringIO(text))
@@ -181,6 +182,7 @@ def test_ranking_yaml_menus_trade_every_expiry_capped_at_three() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.heavy
 def test_cash_debit_menu_covers_both_sleeves_tagged_by_dte(cash: SimTicker) -> None:
     s = _settings("cash_debit")
     seen: set[str] = set()
@@ -304,6 +306,7 @@ def test_sleeve_table_rows_per_sleeve(cash: SimTicker) -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.heavy
 def test_sleeve_window_and_exit_block_follow_the_yaml(view: HistoryView, tmp_path: Path) -> None:  # noqa: F811
     prof = yaml.safe_load((REPO / "config" / "account_profiles.yaml").read_text())
     prof["profiles"]["cash_debit"]["sleeves"] = {
@@ -484,6 +487,7 @@ def test_session_ranges_are_raw_strike_units_and_contain_the_close() -> None:
     assert session_ranges(closes, None) == {}
 
 
+@pytest.mark.heavy
 def test_proxy_reads_only_the_exit_day_range(view: HistoryView) -> None:  # noqa: F811
     """Mutation: crash every session's high/low after day d; d's outcomes are unchanged."""
     h = view.load("AAA")
@@ -565,6 +569,7 @@ def test_live_entry_filter_is_on_by_default_and_debit_scoped() -> None:
     assert [c.kind for c in out[day]] == ["bull_put"] and hit == 1  # credit stays
 
 
+@pytest.mark.heavy
 def test_margin_buying_power_caps_the_book(view: HistoryView) -> None:  # noqa: F811
     from tests.test_backtest_sim import _cfg as cfg0
     from tests.test_backtest_sim import _run as run0

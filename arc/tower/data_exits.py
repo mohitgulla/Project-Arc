@@ -26,10 +26,10 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from arc.context.ttl import to_db
 from arc.positions.exit_case import MANDATORY_KINDS
 from arc.tower.data import _has_table, parse_ts
 from arc.utils.calendar import ET
+from arc.utils.timestamps import to_db
 
 if TYPE_CHECKING:
     import sqlite3

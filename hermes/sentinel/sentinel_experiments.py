@@ -18,13 +18,16 @@ Five checks:
    (``experiment_areas.json``). For each: the touched paths and, for ``config/*.yaml``, the
    existing values it removed/changed (a changed existing value is a default flip, which is
    never "behind a flag defaulting to control") and the new keys it added.
-3. **Strategy-lane citations (E10.7; D86 / E21.1).** Commits since the last review that touch a
-   strategy-lane path (``config/strategy_lane.yaml`` ``strategy_paths``, else the area map):
-   the ``XP-advisory: none | <reason>`` line (D86) plus any ``Experiment: XP-<n>`` and pre-D86
-   ``Flag:`` / ``Lane: fast`` lines, from the commit message or, for a squash merge ``(#N)``,
-   the PR *body*. Only those lines are
-   extracted; no PR review thread or comment is read (D23 isolation). Committed promotion
-   verdicts (``config/experiments/live/verdicts/XP-<n>.yaml``) are matched to the stored report.
+3. **Strategy-lane commits (D86 / E34.6).** Commits since the last review that touch a path the
+   ``strategy-lane`` CI check covers (``strategy_files``, ``stages_file``, ``study_paths``,
+   ``fix_only_paths`` in ``config/strategy_lane.yaml``) or an old ``strategy_paths`` path (else
+   the area map). Covered commits from E34.6 on show their ``Study:`` / ``Fix:`` line, read like
+   the check's ``parse_body``, or ``NO STUDY OR FIX``. Older commits keep the old reading
+   (``XP-advisory:``, ``Flag:``, ``Lane: fast``). ``Experiment: XP-<n>`` is read on all. Lines
+   come from the commit message and, for a squash merge ``(#N)``, the PR *body*, which wins
+   because it is what CI read. Only those lines are extracted; no PR review thread or comment
+   is read (D23 isolation). Committed promotion verdicts
+   (``config/experiments/live/verdicts/XP-<n>.yaml``) are matched to the stored report.
 4. **A/A before any A/B.** Every ab experiment that started has an aa experiment that stopped
    with a recorded sigma before it, or an owner ``aa_override`` on its running event.
 5. **P − C residual (D108, E25.4).** From a spec v3 experiment's latest stored report, the
@@ -53,8 +56,14 @@ MAX_COMMITS = 25  # per experiment window / per lane listing; the rest is counte
 LANE_EXPERIMENT_RE = re.compile(r"^\s*(?:[-*>]\s*)?experiment\s*:\s*(XP-[1-9]\d*)\b", re.I | re.M)
 LANE_FLAG_RE = re.compile(r"^\s*(?:[-*>]\s*)?flag\s*:\s*`?([A-Za-z0-9_.\-]+)`?", re.I | re.M)
 LANE_FAST_RE = re.compile(r"^\s*(?:[-*>]\s*)?lane\s*:\s*fast\b(.*)$", re.I | re.M)
-#: D86 (E21.1): the advisory line every strategy PR carries (`none` or a reason).
+#: E21.1: the advisory line strategy PRs carried until E34.6 (`none` or a reason).
 LANE_ADVISORY_RE = re.compile(r"^\s*(?:[-*>]\s*)?xp-advisory\s*:(.*)$", re.I | re.M)
+#: D86 (E34.6): copied from scripts/strategy_lane_check.py, which this script cannot import.
+#: tests/test_sentinel_experiments.py runs both on the same bodies.
+STUDY_RE = re.compile(r"^\s*(?:[-*>]\s*)?study\s*:(.*)$", re.I | re.M)
+FIX_RE = re.compile(r"^\s*(?:[-*>]\s*)?fix\s*:(.*)$", re.I | re.M)
+NO_REASON_RE = re.compile(r"^(<.*>|none|n/?a|tbd|todo|-*)\.?$", re.I)
+LANE_FILE = "config/strategy_lane.yaml"
 PR_RE = re.compile(r"\(#(\d+)\)\s*$")
 #: D108: consecutive converged sessions whose running-mean CI excludes 0 before a warn.
 RESIDUAL_STREAK = 10
@@ -136,24 +145,56 @@ def matches(path: str, globs: list[str], exclude: list[str] | tuple = ()) -> boo
     )
 
 
+def lane_config(repo: Path) -> dict[str, list[str]]:
+    """The keys of the clone's config/strategy_lane.yaml, each as a list. No YAML in the stdlib:
+    the file holds only ``key: value`` and ``key:`` followed by ``  - value`` lines."""
+    lane = repo / LANE_FILE
+    out: dict[str, list[str]] = {}
+    key = None
+    for line in lane.read_text().splitlines() if lane.is_file() else []:
+        head = re.match(r"^(\w+)\s*:\s*['\"]?([^'\"#\s]*)", line)
+        item = re.match(r"^\s+-\s+['\"]?([^'\"#\s]+)", line)
+        if head:
+            key = head.group(1)
+            out[key] = [head.group(2)] if head.group(2) else []
+        elif item and key:
+            out[key].append(item.group(1))
+    return out
+
+
 def strategy_globs(repo: Path, areas: dict) -> tuple[list[str], str]:
     """``strategy_paths`` from the clone's config/strategy_lane.yaml (E10.7), else the area map."""
-    lane = repo / "config" / "strategy_lane.yaml"
-    if lane.is_file():
-        globs, inside = [], False
-        for line in lane.read_text().splitlines():
-            if re.match(r"^strategy_paths\s*:", line):
-                inside = True
-                continue
-            if inside:
-                m = re.match(r"^\s+-\s+['\"]?([^'\"#\s]+)", line)
-                if m:
-                    globs.append(m.group(1))
-                elif line.strip() and not line.lstrip().startswith("#"):
-                    break
-        if globs:
-            return globs, "config/strategy_lane.yaml"
+    globs = lane_config(repo).get("strategy_paths")
+    if globs:
+        return globs, LANE_FILE
     return areas["areas"]["other"], f"{AREAS_FILE} (config/strategy_lane.yaml not on main yet)"
+
+
+def covered_globs(cfg: dict[str, list[str]]) -> list[str]:
+    """What the CI check covers (``LaneConfig.covers``)."""
+    keys = ("strategy_files", "stages_file", "study_paths", "fix_only_paths")
+    return [g for k in keys for g in cfg.get(k, [])]
+
+
+def parse_study_fix(text: str) -> tuple[tuple[str, ...], str | None]:
+    """``(studies, fix)``, the same result as the CI check's ``parse_body``."""
+    text = re.sub(r"\*\*|__|`", "", text.replace("\r", ""))
+    names = [n for m in STUDY_RE.findall(text) for n in re.split(r"[,\s]+", m) if n]
+    reasons = [m.strip() for m in FIX_RE.findall(text)]
+    real = [r for r in reasons if not NO_REASON_RE.match(r)]
+    return tuple(dict.fromkeys(names)), real[0] if real else None
+
+
+def lane_lines(body: str) -> str:
+    """Only the lane lines of a PR body: no review prose reaches the agent (D23)."""
+    old = (LANE_EXPERIMENT_RE, LANE_FLAG_RE, LANE_FAST_RE, LANE_ADVISORY_RE)
+    keep = [ln for ln in body.splitlines() if any(r.match(ln.replace("**", "")) for r in old)]
+    studies, fix = parse_study_fix(body)
+    if studies:
+        keep.append("Study: " + ", ".join(studies))
+    if fix:
+        keep.append("Fix: " + fix)
+    return "\n".join(keep)
 
 
 def parse_lanes(text: str) -> dict:
@@ -481,6 +522,14 @@ def window_commits(git: Git, head: str, exp: dict, areas: dict, now: dt.datetime
     }
 
 
+def study_rule_commits(git: Git, head: str) -> set[str]:
+    """Commits under the ``Study:`` / ``Fix:`` rule: the one that brought ``strategy_files`` into
+    the lane config (E34.6) and every later one. Empty when it is not on main."""
+    log = ["log", "--reverse", "--format=%H", "-S", "strategy_files:", head, "--", LANE_FILE]
+    first = git(*log).split()[:1]
+    return {*first, *git("rev-list", f"{first[0]}..{head}").split()} if first else set()
+
+
 def lane_citations(
     git: Git,
     rev_range: list[str],
@@ -488,10 +537,20 @@ def lane_citations(
     exclude: list[str],
     pr_body: PrBody,
     registry: set,
+    cfg: dict[str, list[str]] | None = None,
+    ruled: set[str] | frozenset = frozenset(),
 ) -> list[dict]:
+    """One entry per commit on a strategy path. *cfg* is :func:`lane_config`; *ruled* holds the
+    commits under the ``Study:`` / ``Fix:`` rule (:func:`study_rule_commits`)."""
+    cfg = cfg or {}
     out = []
-    for c in commits(git, rev_range):
-        touched = [f for f in c["files"] if matches(f, globs, exclude)]
+    # Like the check, without rename detection: a renamed file is one removed and one added.
+    for c in commits(git, ["--no-renames", *rev_range]):
+        under = c["sha"] in ruled
+        covered = [f for f in c["files"] if under and matches(f, covered_globs(cfg))]
+        touched = covered + [
+            f for f in c["files"] if f not in covered and matches(f, globs, exclude)
+        ]
         if not touched:
             continue
         m = PR_RE.search(c["subject"])
@@ -505,6 +564,10 @@ def lane_citations(
         lanes = parse_lanes(text)
         unknown = [x for x in lanes["experiments"] if x not in registry]
         cited = bool(lanes["experiments"] or lanes["flags"] or lanes["fast"] or lanes["advisory"])
+        # CI reads the PR body only, so a line in the commit message alone did not count there.
+        in_message = parse_study_fix(c["subject"] + "\n" + c["body"])
+        in_body = parse_study_fix(body) if body is not None else ((), None)
+        studies, fix = in_body if any(in_body) else in_message
         out.append(
             {
                 "sha": c["sha"],
@@ -515,6 +578,11 @@ def lane_citations(
                 **lanes,
                 "unknown_experiments": unknown,
                 "cited": cited,
+                "rule": "old" if not under else "study" if covered else "uncovered",
+                "studies": studies,
+                "fix": fix,
+                "message_only": body is not None and any(in_message) and not any(in_body),
+                "stage_file": any(f in cfg.get("stages_file", []) for f in covered),
             }
         )
     return out
@@ -525,6 +593,46 @@ def lane_citations(
 
 def _short(items: list[str], n: int = 4) -> str:
     return ", ".join(items[:n]) + (f" (+{len(items) - n} more)" if len(items) > n else "")
+
+
+def _old_cite(c: dict) -> str:
+    """The reading of a commit from before E34.6."""
+    if not c["cited"]:
+        return "NO XP-ADVISORY"
+    adv = c["advisory"]
+    parts = [f"XP-advisory: {adv or 'EMPTY'}" if adv is not None else "NO XP-ADVISORY"]
+    if c["experiments"]:
+        parts.append("Experiment " + ", ".join(c["experiments"]))
+    if c["flags"]:
+        parts.append("Flag " + ", ".join(c["flags"]) + " (pre-D86 line)")
+    if c["fast"] is not None:
+        parts.append(f"Lane fast ({c['fast'] or 'NO REASON'}; pre-D86 line)")
+    return "; ".join(parts)
+
+
+def _study_cite(c: dict) -> str:
+    """The reading of a commit under the ``Study:`` / ``Fix:`` rule."""
+    parts = []
+    if c["rule"] == "uncovered":
+        parts.append("not covered by the check, needs no line")
+    elif not (c["studies"] or c["fix"]):
+        parts.append("NO STUDY OR FIX")
+    if c["studies"]:
+        parts.append("Study: " + ", ".join(c["studies"]))
+    if c["fix"]:
+        parts.append("Fix: " + c["fix"])
+    if c["message_only"]:
+        parts.append("(in the commit message only, CI reads the PR body)")
+    if c["stage_file"]:
+        parts.append("TOUCHES THE STAGE FILE")
+    if c["experiments"]:
+        parts.append("Experiment " + ", ".join(c["experiments"]))
+    return "; ".join(parts)
+
+
+def _has_line(c: dict) -> bool:
+    """A ``Study:`` or ``Fix:`` line where CI reads it."""
+    return bool(c["studies"] or c["fix"]) and not c["message_only"]
 
 
 def render(
@@ -583,31 +691,23 @@ def render(
     out.append(f"### 3. Strategy-lane commits since the last review (paths: {lane_source})")
     if not lanes:
         out.append("- none")
-    for c in lanes[:MAX_COMMITS]:
-        adv = c.get("advisory")
-        if not c["cited"]:
-            cite = "NO XP-ADVISORY"
-        else:
-            parts = []
-            if adv is not None:
-                parts.append(f"XP-advisory: {adv or 'EMPTY'}")
-            else:
-                parts.append("NO XP-ADVISORY")
-            if c["experiments"]:
-                parts.append("Experiment " + ", ".join(c["experiments"]))
-            if c["flags"]:
-                parts.append("Flag " + ", ".join(c["flags"]) + " (pre-D86 line)")
-            if c["fast"] is not None:
-                parts.append(f"Lane fast ({c['fast'] or 'NO REASON'}; pre-D86 line)")
-            cite = "; ".join(parts)
-            if c["unknown_experiments"]:
-                cite += " | NOT IN REGISTRY: " + ", ".join(c["unknown_experiments"])
+    ruled = [c for c in lanes if c["rule"] == "study"]
+    if ruled:
+        n = sum(1 for c in ruled if _has_line(c))
+        out.append(f"- commits the Study/Fix check covers: {len(ruled)}, with a line: {n}")
+    # The cap never hides a commit that needs a look.
+    look = [c for c in ruled if c["stage_file"] or not _has_line(c)]
+    shown = lanes[:MAX_COMMITS] + [c for c in lanes[MAX_COMMITS:] if c in look]
+    for c in shown:
+        cite = _old_cite(c) if c["rule"] == "old" else _study_cite(c)
+        if c["unknown_experiments"]:
+            cite += " | NOT IN REGISTRY: " + ", ".join(c["unknown_experiments"])
         out.append(
             f"- {c['sha'][:7]} {c['subject']} :: {_short(c['touched'], 3)} :: {cite} "
             f"[{c['source']}]"
         )
-    if len(lanes) > MAX_COMMITS:
-        out.append(f"- ... {len(lanes) - MAX_COMMITS} more")
+    if len(lanes) > len(shown):
+        out.append(f"- ... {len(lanes) - len(shown)} more")
     if verdicts:
         out.append("- committed promotion verdicts:")
         for v in verdicts:
@@ -677,8 +777,9 @@ def run(
                 verdicts = verdict_files(repo, conn)
                 residuals = residual_checks(conn, exps)
             lanes = lane_citations(
-                git, rng, globs, areas["exclude"], pr_body, {e["id"] for e in exps or []}
-            )
+                git, rng, globs, areas["exclude"], pr_body, {e["id"] for e in exps or []},
+                lane_config(repo), study_rule_commits(git, head),
+            )  # fmt: skip
         finally:
             if conn is not None:
                 conn.close()
@@ -718,16 +819,7 @@ def _gh_pr_body(repo: Path) -> PrBody:
             return None
         if r.returncode != 0:
             return None
-        # Only the lane lines leave this function: no review prose reaches the agent (D23).
-        keep = [
-            ln
-            for ln in r.stdout.splitlines()
-            if LANE_EXPERIMENT_RE.match(ln.replace("**", ""))
-            or LANE_FLAG_RE.match(ln.replace("**", ""))
-            or LANE_FAST_RE.match(ln.replace("**", ""))
-            or LANE_ADVISORY_RE.match(ln.replace("**", ""))
-        ]
-        return "\n".join(keep)
+        return lane_lines(r.stdout)
 
     return body
 

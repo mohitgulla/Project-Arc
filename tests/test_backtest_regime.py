@@ -19,7 +19,6 @@ import pandas as pd
 import pytest
 
 from arc.backtest import regime as bt_regime
-from arc.backtest.costs import load_cost_model
 from arc.backtest.rank_report import run_rank_report
 from arc.backtest.ranking import (
     BootstrapSpec,
@@ -31,6 +30,7 @@ from arc.backtest.report import label_closes_for
 from arc.backtest.strategies import StrategyKind
 from arc.backtest.underlying import UnderlyingStore
 from arc.config import ArcSettings
+from arc.costs import load_cost_model
 from arc.features.regime import label_regimes_v2, label_vol_v2
 from arc.scanner.rank import Ranker, RankFilters
 from tests.test_ranking import _rows  # synthetic BSM chain rows (flat vol)
@@ -241,6 +241,7 @@ def _files(d: Path) -> dict[str, bytes]:
     return {p.name: p.read_bytes() for p in sorted(d.iterdir())}
 
 
+@pytest.mark.heavy
 def test_v1_run_is_byte_identical_with_explicit_defaults(
     synth: dict[str, object], tmp_path: Path
 ) -> None:
@@ -256,6 +257,7 @@ def test_v1_run_is_byte_identical_with_explicit_defaults(
     assert "Regime labels" not in (tmp_path / "a" / "report.md").read_text()
 
 
+@pytest.mark.heavy
 def test_v2_run_with_label_history_and_gate(synth: dict[str, object], tmp_path: Path) -> None:
     closes: pd.Series = synth["closes"]  # type: ignore[assignment]
     hist = {"TST": closes}

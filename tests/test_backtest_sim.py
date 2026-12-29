@@ -10,7 +10,6 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from arc.backtest.costs import load_cost_model
 from arc.backtest.data import DataSettings, HistoryView
 from arc.backtest.ranking import (
     picked_outcomes,
@@ -33,6 +32,7 @@ from arc.backtest.sim import (
     spread_ok,
 )
 from arc.config import ArcSettings
+from arc.costs import load_cost_model
 from arc.exits.policy import load_exit_config
 from arc.scanner.rank import Ranker, RankFilters
 from tests.backtest_data_fixtures import (
@@ -228,6 +228,7 @@ def _a_candidate(view: HistoryView):  # noqa: ANN202
     return menu[0].candidate
 
 
+@pytest.mark.heavy
 def test_sim_outcome_without_spread_rule_equals_the_e75_outcome(view: HistoryView) -> None:
     c = _a_candidate(view)
     h = view.load("AAA")
@@ -249,6 +250,7 @@ def test_sim_outcome_without_spread_rule_equals_the_e75_outcome(view: HistoryVie
     assert all(o == 400.0 for o in ours.leg_oi) and all(v == 50.0 for v in ours.leg_volume)
 
 
+@pytest.mark.heavy
 def test_no_fill_on_a_wide_entry_spread_and_a_delayed_exit(view: HistoryView) -> None:
     c = _a_candidate(view)
     h = view.load("AAA")
@@ -292,6 +294,7 @@ def _trade_key(df: pd.DataFrame) -> list[tuple[object, ...]]:
     return sorted(map(tuple, df[cols].itertuples(index=False))) if len(df) else []
 
 
+@pytest.mark.heavy
 def test_cross_name_ranking_is_order_independent(pair: dict[str, SimTicker]) -> None:
     a = _run(pair)
     names = list(pair)
@@ -347,6 +350,7 @@ def test_capacity_clips_and_skips(pair: dict[str, SimTicker]) -> None:
     assert len(skip.trades) < len(off.trades)
 
 
+@pytest.mark.heavy
 def test_earnings_blackout_blocks_a_credit_open(view: HistoryView) -> None:
     exp_soon = DECIDE[0] + dt.timedelta(days=10)
     blocked = {"AAA": _ticker(view, "AAA", next_earnings=exp_soon)}
@@ -365,6 +369,7 @@ def test_earnings_blackout_blocks_a_credit_open(view: HistoryView) -> None:
     assert ((f["entry_net"] < 0) & (f["entry_date"] <= exp_soon)).any()
 
 
+@pytest.mark.heavy
 def test_screen_and_eligibility_feed_the_funnel(view: HistoryView) -> None:
     t = {
         "AAA": _ticker(view, "AAA", screen_pass=False),
@@ -381,6 +386,7 @@ def test_screen_and_eligibility_feed_the_funnel(view: HistoryView) -> None:
     assert set(open_screen.trades["underlying"]) == {"AAA", "ZZZ"}
 
 
+@pytest.mark.heavy
 def test_per_ticker_mode_reproduces_the_e75_harness(view: HistoryView) -> None:
     """active_cap large, screen and blackout off, selection per_ticker -> run_portfolio."""
     sim = SimSettings(
@@ -445,6 +451,7 @@ def test_per_ticker_mode_reproduces_the_e75_harness(view: HistoryView) -> None:
     pd.testing.assert_series_equal(ours.equity, ref.equity)
 
 
+@pytest.mark.heavy
 def test_cli_sim_writes_outputs_and_workers_match_serial(
     view: HistoryView, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

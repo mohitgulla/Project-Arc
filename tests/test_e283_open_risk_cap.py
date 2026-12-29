@@ -19,8 +19,8 @@ from arc.gate.caps import alloc_tier
 from arc.journal.reasons import REASON_LABELS, ReasonCode, gate_reason
 from arc.pipeline.free_slots import free_slots
 from arc.pipeline.portfolio_context import _alloc_thresholds, cap_phrase
-from arc.pipeline.steps import _risk_cap, _risk_rules, portfolio_open_risk
-from arc.sizing import size_contracts
+from arc.pipeline.steps import _risk_cap, _risk_rules
+from arc.sizing import portfolio_open_risk, size_contracts
 from arc.tower.data_overview import _greeks_section
 
 EQ = D("100000")

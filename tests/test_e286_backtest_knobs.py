@@ -196,8 +196,8 @@ def test_wing_dollars_dump_and_label() -> None:
 
 @pytest.mark.parametrize("kind", ["bull_put", "bear_call", "iron_condor"])
 def test_wing_dollars_picks_the_dollar_wing(kind: str) -> None:
-    from arc.backtest.costs import CostModel
     from arc.backtest.strategies import StrategyKind, pick_expirations, select_legs
+    from arc.costs import CostModel
     from tests.test_backtest import R, prepare_chain, synth_rows
 
     rows = pd.DataFrame([r.model_dump() for r in synth_rows(dt.date(2024, 3, 1), 100.0)])
@@ -286,6 +286,7 @@ def _credit(run) -> int:  # noqa: ANN001
     return int(t["kind"].isin(["vertical_credit", "iron_condor"]).sum()) if len(t) else 0
 
 
+@pytest.mark.heavy
 def test_vrp_cap_drops_credit_entries(tmp_path: Path) -> None:
     tb, rich = _fixture(tmp_path, iv30=0.40, hv20=0.20)  # vrp 0.20
     base = tb._run(rich)
@@ -302,6 +303,7 @@ def test_vrp_cap_drops_credit_entries(tmp_path: Path) -> None:
     assert run.skip_counts["vrp_cap"] == 0 and _credit(run) == _credit(base)
 
 
+@pytest.mark.heavy
 def test_gate_override_open_risk_changes_the_book(tmp_path: Path) -> None:
     """At 10 % the cap's headroom sizes the second open down and blocks the rest."""
     tb, tickers = _fixture(tmp_path)
@@ -324,6 +326,7 @@ def test_gate_override_open_risk_changes_the_book(tmp_path: Path) -> None:
     pd.testing.assert_frame_equal(same.trades, base.trades)
 
 
+@pytest.mark.heavy
 def test_gate_override_cluster_cap_changes_the_book(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -358,6 +361,7 @@ def _trends(close: int) -> dict[dt.date, MarketTrend]:
     }
 
 
+@pytest.mark.heavy
 def test_gate_override_regime_switch(tmp_path: Path) -> None:
     tb, tickers = _fixture(tmp_path)
     s = tb._settings("margin", regime_gate_enabled=False)
@@ -373,6 +377,7 @@ def test_gate_override_regime_switch(tmp_path: Path) -> None:
     assert _credit(on) < _credit(off)
 
 
+@pytest.mark.heavy
 @pytest.mark.parametrize(
     ("combine", "spy_below", "vix_high", "blocked"),
     [
@@ -400,6 +405,7 @@ def test_regime_vix_variant(
     assert (run.skip_counts["gate_short_premium_regime"] > 0) is blocked
 
 
+@pytest.mark.heavy
 def test_regime_vix_variant_off_when_rule_disabled(tmp_path: Path) -> None:
     tb, tickers = _fixture(tmp_path)
     run = tb._run(
@@ -415,6 +421,7 @@ def test_regime_vix_variant_off_when_rule_disabled(tmp_path: Path) -> None:
     assert run.skip_counts["gate_short_premium_regime"] == 0
 
 
+@pytest.mark.heavy
 def test_regime_vix_variant_needs_the_series(tmp_path: Path) -> None:
     tb, tickers = _fixture(tmp_path)
     with pytest.raises(ValueError, match="VIX"):

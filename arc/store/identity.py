@@ -26,8 +26,8 @@ from typing import TYPE_CHECKING, Literal
 import structlog
 from pydantic import BaseModel, ConfigDict
 
-from arc.context.ttl import from_db, to_db
 from arc.store.db import DEFAULT_DB_DIR, DEFAULT_DB_PATH
+from arc.utils.timestamps import from_db, to_db
 
 if TYPE_CHECKING:
     from arc.config import ArcSettings
@@ -40,6 +40,9 @@ __all__ = [
     "bind_store_env",
     "check_store_env",
     "default_db_path",
+    "insert_store_env",
+    "is_live_store",
+    "open_db",
     "open_store",
     "read_store_env",
     "store_path",
@@ -101,13 +104,24 @@ def read_store_env(conn: sqlite3.Connection) -> StoreIdentity | None:
     return StoreIdentity(env=r[0], created_at=from_db(r[1]))
 
 
+def is_live_store(conn: sqlite3.Connection) -> bool:
+    """True for a store stamped ``live``."""
+    ident = read_store_env(conn)
+    return ident is not None and ident.env == "live"
+
+
+def insert_store_env(conn: sqlite3.Connection, env: object, now: _dt.datetime) -> None:
+    """Stamp the store inside the caller's transaction; nothing is committed here."""
+    conn.execute(
+        "INSERT INTO store_identity (id, env, created_at) VALUES (1, ?, ?)",
+        (_env(env), to_db(now)),
+    )
+
+
 def write_store_env(conn: sqlite3.Connection, env: object, now: _dt.datetime) -> None:
     """Stamp the store once (the table refuses updates and deletes)."""
     with conn:
-        conn.execute(
-            "INSERT INTO store_identity (id, env, created_at) VALUES (1, ?, ?)",
-            (_env(env), to_db(now)),
-        )
+        insert_store_env(conn, env, now)
 
 
 def check_store_env(
@@ -179,4 +193,34 @@ def open_store(
     except BaseException:
         conn.close()
         raise
+    return conn
+
+
+def open_db(
+    db: str | Path | None, *, copy: bool, settings: ArcSettings | None = None
+) -> sqlite3.Connection:
+    """Open (and migrate) the audit DB. ``copy=True`` returns an in-memory copy of it.
+
+    D70: the store (or the copy) is bound to the running ``ARC_ENV``; a store of
+    the other env raises ``StoreEnvMismatchError`` before any broker call.
+    """
+    from arc.store.db import connect
+    from arc.store.migrate import migrate
+
+    if settings is None:
+        from arc.config import get_settings
+
+        settings = get_settings()
+    if not copy:
+        return open_store(db, settings=settings)
+    conn = connect(":memory:")
+    src_path = Path(store_path(settings, db))
+    if src_path.is_file():
+        src = sqlite3.connect(f"file:{src_path}?mode=ro", uri=True)
+        try:
+            src.backup(conn)
+        finally:
+            src.close()
+    migrate(conn)
+    bind_store_env(conn, settings.env, path=str(src_path))
     return conn

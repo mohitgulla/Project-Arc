@@ -37,7 +37,6 @@ from arc.personas.entry_window import (
 )
 from arc.pipeline import FIXTURE_NOW, PipelineEnv
 from arc.pipeline.env import FIXTURES_DIR
-from arc.pipeline.runner import open_db
 from arc.pipeline.steps import build_prompt
 from arc.positions.portfolio import (
     BUCKET_DISPLAY,
@@ -47,6 +46,7 @@ from arc.positions.portfolio import (
     relabel_buckets,
 )
 from arc.routines.config import load_routines
+from arc.store.identity import open_db
 
 REPO = Path(__file__).resolve().parent.parent
 DTE_RANGE = re.compile(r"\b(\d{1,3})\s*[-\u2013]\s*(\d{1,3})\s*DTE\b")

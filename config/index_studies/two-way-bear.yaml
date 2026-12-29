@@ -1,0 +1,39 @@
+# E30.9 part A (D146): bearish spreads, alone and only in downtrends. Fixed before any result.
+# Run: arc backtest index --spec config/index_studies/two-way-bear.yaml   (dev data only)
+# Part B is two-way-pullback.yaml. Part C, the two-way book, is `arc research two-way`: it
+# reads the finished runs, describes them, and cannot make anything pass.
+#
+# Decided before the run:
+# - Every threshold is the natural zero of its input: the mirror of E30.4's uptrend and contango.
+# - Pass rule: D146 unchanged, plus at least 30 trades. SPY decides.
+# - A year without a trade is not a positive year. SPY was above its average for most of 2021,
+#   so a bearish cell may need all of 2020, 2022 and 2023 positive. The rule is not relaxed.
+name: two-way-bear
+question: Do bearish spreads earn more than their market exposure when entered only in downtrends?
+underlyings: [SPY, QQQ, IWM]  # SPY decides; QQQ and IWM are sign checks
+structures:
+  - {kind: bear_call, delta: 0.16}
+  - {kind: bear_put, delta: 0.50, anchor: long}
+widths: [5]
+dte_targets: [30]
+entry_rules:
+  freshness: {daily_close_sessions: 0, minute_1: 3m, quote: 1m}
+  rules:
+    downtrend:
+      side: entry
+      description: SPY closed below its 200-session average
+      when: spy_vs_sma200_pct < 0
+    downtrend_stress:
+      side: entry
+      description: SPY closed below its 200-session average, and VIX3M is below VIX
+      when: {all: [spy_vs_sma200_pct < 0, vix_term_slope_pct < 0]}
+min_trades: 30
+block_months: 2
+# One correction for all of E30.9: 293 cells viewed so far plus 35 new ones = 328.
+#   24  this spec: 6 books x (3 underlyings + pooled)
+#    4  pullback: 1 new book x 4 (its 4 unfiltered rows were counted by E30.3)
+#    5  the five SPY rule cells again, with the rules read at the previous close
+#    2  the two two-way books
+# This run has 24 rows, so 328 - 24 = 304.
+prior_cells: 304
+resamples: 70000

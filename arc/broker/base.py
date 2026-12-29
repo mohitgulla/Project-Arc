@@ -1,6 +1,6 @@
 """BrokerAdapter protocol — venue-agnostic broker interface.
 
-See PLAN.md §2.2 (arc/broker/) and §4 (E1.4).
+See docs/archive/2026-12/PLAN.md §2.2 (arc/broker/) and §4 (E1.4).
 Only ``arc.execution.submit()`` may call ``submit_mleg``; personas never
 call the broker directly.
 """
@@ -12,6 +12,9 @@ from decimal import Decimal
 from typing import Any, Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field
+
+#: Broker-id prefix of an order held as a venue trade approval (Robinhood, E29.4).
+APPROVAL_PREFIX = "approval:"
 
 # ---------------------------------------------------------------------------
 # Data contracts returned by the adapter

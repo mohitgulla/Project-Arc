@@ -11,9 +11,9 @@ import enum
 from pathlib import Path
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from arc.context.ttl import parse_duration
+from arc.utils.timestamps import parse_duration
 
 
 def _dur(v: Any) -> Any:
@@ -64,6 +64,81 @@ class RemoteAccessCheck(BaseModel):
         return _dur(v)
 
 
+class WatcherCheck(BaseModel):
+    """E31.2: the trigger watcher must heartbeat during market hours."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    enabled: bool = True
+    stale_after: _dt.timedelta = _dt.timedelta(minutes=5)
+
+    @field_validator("stale_after", mode="before")
+    @classmethod
+    def _stale_after(cls, v: Any) -> Any:
+        return _dur(v)
+
+
+class BackupSettings(BaseModel):
+    """E32.5: the nightly database copies (:mod:`arc.store.backup`)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    enabled: bool = True
+    dir: Path = Path("~/arc-archive/nightly")
+    # File names in the data directory. A listed file that does not exist fails the backup.
+    databases: Annotated[list[str], Field(min_length=1)] = ["arc.db", "arc-live.db"]
+    # E34.5: copied from the first night they exist (`arc engine init` makes them). Once a
+    # kept backup holds one, a missing file fails the backup like any other.
+    when_created: list[str] = ["engine-paper.db", "engine-live.db"]
+    keep_daily: Annotated[int, Field(ge=1)] = 7
+    keep_weekly: Annotated[int, Field(ge=0)] = 4
+    # A backup that would leave less than this is refused; the health check warns below it.
+    min_free_gb: Annotated[float, Field(ge=0)] = 30.0
+    # The health check fails when the newest copy is older than this.
+    stale_after: _dt.timedelta = _dt.timedelta(hours=30)
+
+    @property
+    def root(self) -> Path:
+        return self.dir.expanduser()
+
+    @field_validator("databases", "when_created")
+    @classmethod
+    def _plain_names(cls, v: list[str]) -> list[str]:
+        for name in v:
+            if Path(name).name != name or not name.endswith(".db"):
+                msg = f"backup: {name!r} must be a plain *.db file name"
+                raise ValueError(msg)
+        return v
+
+    @model_validator(mode="after")
+    def _no_duplicates(self) -> BackupSettings:
+        names = [*self.databases, *self.when_created]
+        if len(set(names)) != len(names):
+            msg = "backup: a database is listed twice"
+            raise ValueError(msg)
+        return self
+
+    @field_validator("stale_after", mode="before")
+    @classmethod
+    def _stale_after(cls, v: Any) -> Any:
+        return _dur(v)
+
+
+class MacroDatesCheck(BaseModel):
+    """E32.3: the CPI and Fed dates the event rule reads."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    no_cpi_within: _dt.timedelta = _dt.timedelta(days=60)
+    no_fomc_within: _dt.timedelta = _dt.timedelta(days=70)
+    file_min_left: _dt.timedelta = _dt.timedelta(days=90)
+
+    @field_validator("no_cpi_within", "no_fomc_within", "file_min_left", mode="before")
+    @classmethod
+    def _durations(cls, v: Any) -> Any:
+        return _dur(v)
+
+
 class LogSettings(BaseModel):
     """Structured JSON-lines log written by unattended commands (tick, health)."""
 
@@ -106,6 +181,9 @@ class MonitoringSettings(BaseModel):
     alert_channel: AlertChannel = AlertChannel.PROJECT_ARC
     gateway: GatewayCheck = Field(default_factory=GatewayCheck)
     remote_access: RemoteAccessCheck = Field(default_factory=RemoteAccessCheck)
+    watcher: WatcherCheck = Field(default_factory=WatcherCheck)
+    backup: BackupSettings = Field(default_factory=BackupSettings)
+    macro_dates: MacroDatesCheck = Field(default_factory=MacroDatesCheck)
     log: LogSettings = Field(default_factory=LogSettings)
 
     @field_validator(

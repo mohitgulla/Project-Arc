@@ -19,7 +19,7 @@ Unset `alpha`, `power`, `min_sessions` and `max_sessions` are
 filled from `config/experiments.yaml` at `create`; the filled spec is what gets
 hash-locked. After `register`, any edit needs a new experiment id.
 
-Promotion (strategy-lane CI check, docs/OPS.md 5.20, D86): while a spec here has no
+Promotion (strategy-lane CI check, docs/archive/2026-12/OPS.md 5.20, D86): while a spec here has no
 verdict file it is *open*, and every config leaf its treatment overlays set is locked;
 no PR may change those leaves. The promotion PR cites `Experiment: XP-<n>` and commits
 `verdicts/XP-<n>.yaml` with `experiment_id`, `verdict: win`, `winner: t<k>` (omit for a
@@ -31,9 +31,9 @@ Who adds specs (D86): specs are added only by `arc experiment adopt` (E21.4) aft
 owner approves an Analyst proposal (`approve XP-<n>` in #arc-analyst; the id was reserved
 when the Analyst proposed it and adopt registers under it, D121). It commits
 `xp<n>_<slug>.yaml` through an auto-merged PR on branch `xp/<n>`, and every concluded
-experiment gets its `verdicts/XP-<n>.yaml` the same way (branch `xp/<n>-verdict`; docs/OPS.md
+experiment gets its `verdicts/XP-<n>.yaml` the same way (branch `xp/<n>-verdict`; docs/archive/2026-12/OPS.md
 §5.18). Cards and PRs never
-draft XP specs here; a strategy PR's only XP touchpoint is its `XP-advisory:` line.
+draft XP specs here.
 `create` and `register` refuse without `--owner-approval <XP-<n> | slack:<ts> | owner:<note>>`.
 
 Registry reset (owner, 2026-10-13, PLAN D111): every earlier spec, verdict and history

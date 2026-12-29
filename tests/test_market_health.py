@@ -22,7 +22,7 @@ from hypothesis import strategies as st
 from arc.config import ArcSettings
 from arc.context import ContextStore
 from arc.context.categories import REFERENCE_KINDS, kind_category
-from arc.context.kinds import KINDS, RegimePayload
+from arc.context.kinds import KINDS
 from arc.control.registry import REGISTRY, lookup
 from arc.features import market_health as mh
 from arc.features.market_health import (
@@ -41,6 +41,7 @@ from arc.features.market_health import (
     percentile_prior,
     rolling_mean,
 )
+from arc.features.payloads import RegimePayload
 from arc.ingest import market_health as mhi
 from arc.ingest.cboe_daily import NotPublishedError
 from arc.personas.builders import build_research_prompt, research_input_from_context

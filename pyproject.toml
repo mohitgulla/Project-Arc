@@ -30,6 +30,7 @@ dependencies = [
     "matplotlib>=3.8",
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
+    "websockets>=15",  # E31.2: the trigger watcher's bar stream
 ]
 
 [project.scripts]
@@ -83,14 +84,16 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "TCH"]
 "arc/journal/models.py" = ["TC001", "TC003"]
 # Runs under the host's system python3 (macOS: 3.9) from the arc-analyst profile, not the venv.
 "hermes/analyst/arc_analyst.py" = ["UP017", "B905"]
+"hermes/ci/arc_ci_watch.py" = ["UP017"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-v --tb=short"
 markers = [
     "integration: tests that require real API keys and network access",
-    "live_exec: trades real paper orders; runs only with ARC_LIVE_EXEC_TESTS=1 (docs/OPS.md 5.12)",
+    "live_exec: trades real paper orders; runs only with ARC_LIVE_EXEC_TESTS=1 (docs/RUNBOOK.md §12)",
     "serial: asserts a wall-clock budget; `make test` runs it alone after the parallel pass",
+    "heavy: full-menu backtest runs (D144); CI runs them on relevant changes and nightly",
     "slow: seeded Monte Carlo simulations (E25.7 type-I/power); deselect with -m 'not slow'",
 ]
 
@@ -147,6 +150,142 @@ forbidden_modules = [
     "arc.gate",
     "arc.slack",
 ]
+# E34.1: the old schema module re-exports the Broker's report models (pydantic only).
+ignore_imports = ["arc.personas.schemas -> arc.broker.reports"]  # remove in E37
+
+# E31.1 / D146: one rule evaluator for backtest and live; it decides from its arguments only.
+[[tool.importlinter.contracts]]
+name = "arc.rules evaluator is pure: no LLM, network, store, broker or execution"
+type = "forbidden"
+source_modules = [
+    "arc.rules.conditions",
+    "arc.rules.inputs",
+    "arc.rules.models",
+    "arc.rules.evaluate",
+]
+forbidden_modules = [
+    "anthropic",
+    "openai",
+    "httpx",
+    "requests",
+    "websockets",
+    "alpaca",
+    "slack_sdk",
+    "sqlite3",
+    "arc.store",
+    "arc.broker",
+    "arc.data",
+    "arc.execution",
+    "arc.approvals",
+    "arc.personas",
+    "arc.slack",
+]
+
+# E34.1 / D200: the rule engine outlives the persona system, so it may not lean on it.
+# tests/test_rules.py checks what an import really loads (package __init__ files included).
+[[tool.importlinter.contracts]]
+name = "arc.rules stands alone: no persona, routine, context, universe, ML, journal or Slack code"
+type = "forbidden"
+source_modules = ["arc.rules"]
+forbidden_modules = [
+    "arc.context",
+    "arc.experiments",
+    "arc.ingest",
+    "arc.journal",
+    "arc.ml",
+    "arc.personas",
+    "arc.pipeline",
+    "arc.routines",
+    "arc.slack",
+    "arc.universe",
+]
+
+# E34.2 / D200: the kernel (what an order needs) outlives the persona system. Direct
+# imports only: arc.control.effective still reads old config modules until E37.8. What an
+# import of the kernel really loads is checked in tests/test_kernel_imports.py.
+[[tool.importlinter.contracts]]
+name = "kernel stands alone: no pipeline, persona, routine, experiment, universe, ML, tower or Slack code"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = [
+    "arc.gate",
+    "arc.execution",
+    "arc.broker",
+    "arc.reconcile",
+    "arc.rules",
+    "arc.structures",
+    "arc.pricing",
+    "arc.sizing",
+    "arc.book",
+    "arc.engine_store",
+]
+forbidden_modules = [
+    "arc.pipeline",
+    "arc.personas",
+    "arc.routines",
+    "arc.experiments",
+    "arc.universe",
+    "arc.ml",
+    "arc.tower",
+    "arc.slack",
+]
+# Each exception names the card that removes it.
+ignore_imports = [
+    # E37.1: the broker lookup moves out of the experiments package
+    "arc.broker.registry -> arc.experiments.arms",
+    "arc.execution.cli -> arc.experiments.broker",
+    "arc.reconcile.cli -> arc.experiments.broker",
+    # E37.3: quote ages of a paired experiment arm
+    "arc.book.pricing -> arc.experiments.tape",
+    # E36.3: order recovery moves into the engine
+    "arc.execution.cli -> arc.routines.locks",
+    "arc.execution.reattach -> arc.routines.locks",
+    "arc.execution.reattach -> arc.routines.runs",
+    # E37.5: the old loop's job files, not part of the kernel
+    "arc.broker.ladder_job -> arc.experiments.*",
+    "arc.broker.ladder_job -> arc.routines.*",
+    "arc.broker.ladder_job -> arc.slack.*",
+    "arc.broker.reattach_job -> arc.experiments.*",
+    "arc.broker.reattach_job -> arc.routines.*",
+    "arc.broker.reconcile_job -> arc.experiments.*",
+    "arc.broker.reconcile_job -> arc.routines.*",
+    "arc.broker.reconcile_job -> arc.slack.*",
+]
+
+# E33.1 / D200: research runs without the old backtester, so E37 can delete that.
+[[tool.importlinter.contracts]]
+name = "arc.research stands alone: no old backtester, ML, experiments, personas, pipeline or broker"
+type = "forbidden"
+source_modules = ["arc.research"]
+forbidden_modules = [
+    "arc.backtest",
+    "arc.ml",
+    "arc.experiments",
+    "arc.personas",
+    "arc.pipeline",
+    "arc.universe",
+    "arc.slack",
+    "arc.broker",
+    "arc.execution",
+]
+
+# E31.2 / D146: the trigger watcher only logs. Direct imports only: the store and
+# market-data layers it reads import some of these for other callers.
+[[tool.importlinter.contracts]]
+name = "arc.watcher only logs: no broker, execution, approvals, gate, pipeline or LLM"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["arc.watcher"]
+forbidden_modules = [
+    "anthropic",
+    "openai",
+    "arc.broker",
+    "arc.execution",
+    "arc.approvals",
+    "arc.gate",
+    "arc.pipeline",
+    "arc.personas",
+]
 
 # E4.8 / D46: Finnhub per-ticker context is context only; the gate never reads it.
 [[tool.importlinter.contracts]]
@@ -176,12 +315,8 @@ source_modules = [
     "arc.execution.ladder",
 ]
 forbidden_modules = ["arc.ml", "arc.pipeline.ml_shadow"]
-# The context-kind registry names the pydantic-only payload contract (no model code),
-# and quant.open calls the shadow step; neither edge lets a decision read a score.
-ignore_imports = [
-    "arc.context.kinds -> arc.ml.scores",
-    "arc.pipeline.steps -> arc.pipeline.ml_shadow",
-]
+# quant.open calls the shadow step; that edge does not let a decision read a score.
+ignore_imports = ["arc.pipeline.steps -> arc.pipeline.ml_shadow"]
 
 [[tool.importlinter.contracts]]
 name = "ML live serving has no LLM, broker, execution or Slack dependencies (D126)"
@@ -263,16 +398,8 @@ forbidden_modules = [
     "alpaca",
     "slack_sdk",
 ]
-# The tower reads routines.yaml cadences via arc.routines.config, whose context-kind
-# registry types persona outputs (pydantic schemas only; no client, no network). Only
-# that one edge is allowed: arc.tower itself may still not import arc.personas.
 # E10.5: the tower reads stored ExperimentReports via arc.experiments.evaluate, whose
 # evaluator imports arc.routines.manifest lazily (inside _evaluator_sha, for the git
 # sha) and never on the tower's read path; manifest's LLM-usage reader is the only
 # arc.llm_routing edge. arc.tower itself may still not import arc.llm_routing.
-ignore_imports = [
-    "arc.context.kinds -> arc.personas.schemas",
-    "arc.experiments.evaluate -> arc.routines.manifest",
-    # D133: the context-kind registry types ml_scores rows (arc.ml.scores is pydantic only).
-    "arc.context.kinds -> arc.ml.scores",
-]
+ignore_imports = ["arc.experiments.evaluate -> arc.routines.manifest"]

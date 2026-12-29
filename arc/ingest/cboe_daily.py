@@ -15,7 +15,7 @@ inputs. Parsers are pure and unit-tested on recorded payloads
 A day that is not published yet (the CDN answers 403/404, or the CSV is a bare
 header) raises :class:`NotPublishedError`; the routine handler decides whether that
 is a skip (evening slot) or a failure (morning catch-up). Measured publish times
-are in docs/OPS.md §5.28.
+are in docs/archive/2026-12/OPS.md §5.28.
 """
 
 from __future__ import annotations

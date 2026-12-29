@@ -73,11 +73,11 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from arc.exits.expiry import ExpiryGuard
 from arc.models import StructureKind
+from arc.utils.yamlload import safe_load
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -469,7 +469,7 @@ def load_exit_config(
     from arc.utils.yamlpatch import apply_overrides
 
     p = Path(path) if path is not None else DEFAULT_EXITS_PATH
-    data = yaml.safe_load(p.read_text()) or {}
+    data = safe_load(p.read_text()) or {}
     return ExitConfig.model_validate(apply_overrides(data, overrides))
 
 

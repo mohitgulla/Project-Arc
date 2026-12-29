@@ -63,6 +63,10 @@ CONDITION_PREFIXES = (
     "approvals_unposted",
     "iv_crosscheck",
     "feed:",
+    "watcher_stale",
+    "backup",
+    "disk_low",
+    "heartbeat_url",
 )
 # Conditions that make routine slots miss: while open they absorb missed-window
 # alerts and (E8.2a) newly opened coverage alerts.
@@ -77,7 +81,11 @@ _RESOLVED_BY = (
     ("tick_stale", "tick"),
     ("tick_slow", "tick_slow"),
     ("stuck:", "stuck_runs"),
+    ("watcher_stale", "watcher"),  # E31.2
     ("remote_", "remote_access"),
+    ("backup", "backup"),  # E32.5, with the two below
+    ("disk_low", "backup"),
+    ("heartbeat_url", "heartbeat_url"),
     (EARNINGS_COVERAGE, "earnings_coverage"),  # E4.1d (before the generic prefix)
     (MOMENTUM_COVERAGE, "momentum_coverage"),  # E12.2 (before the generic prefix)
     (SCOUT_COVERAGE, "scout_coverage"),  # E13.7 (before the generic prefix)
@@ -88,6 +96,8 @@ _RESOLVED_BY = (
     ("feed:oi:", "oi_coverage"),
     ("feed:tier:", "tier_admissions"),
     ("feed:symbol_master", "symbol_master"),
+    ("feed:earnings_robinhood", "earnings_robinhood"),  # E29.11
+    ("feed:macro_dates:", "macro_dates"),  # E32.3
 )
 # A slot whose window closed this long before an incident opened is still blamed on it
 # (``tick_stale`` opens ``tick_stale_after`` after the last tick; its ``since`` is exact).
@@ -252,6 +262,8 @@ def _resolve_line(alert: OpsAlert, results: dict[str, CheckResult]) -> str:
             "oi_coverage": f"open interest known again for the {subject}",
             "tier_admissions": f"{subject} tier admitting names again (or its job is halted)",
             "symbol_master": "symbol list has current option flags again",
+            "earnings_robinhood": "Robinhood earnings dates current again (or its job is off)",
+            "macro_dates": f"CPI / Fed dates: `{subject}` cleared",
         }[check]
         return f"{what}{now}"
     if alert.key == MOMENTUM_COVERAGE:
@@ -280,6 +292,16 @@ def _resolve_line(alert: OpsAlert, results: dict[str, CheckResult]) -> str:
         return f"Hermes gateway healthy again{now}"
     if alert.key.startswith("stuck:"):
         return f"run {alert.key.removeprefix('stuck:')} is no longer stuck"
+    if alert.key == "watcher_stale":
+        wl = results.get("watcher")
+        now = f" ({wl.summary})" if wl else ""
+        return f"trigger watcher no longer overdue{now}"
+    if alert.key in ("backup", "disk_low"):
+        bk = results.get("backup")
+        what = "nightly database backup current" if alert.key == "backup" else "disk space back"
+        return f"{what} again" + (f" ({bk.summary})" if bk else "")
+    if alert.key == "heartbeat_url":
+        return "the off-machine alert address is set again"
     if alert.key == "approvals_unposted":
         return "every pending approval request has its Slack card (or expired)"
     if alert.key.startswith("remote_"):

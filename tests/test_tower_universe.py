@@ -17,7 +17,6 @@ from fastapi.testclient import TestClient
 from arc.config import ArcSettings
 from arc.context.store import ContextStore
 from arc.context.ttl import Ttl
-from arc.routines.config import load_routines
 from arc.store.db import connect
 from arc.store.migrate import migrate
 from arc.tower.api import create_app
@@ -37,6 +36,7 @@ from arc.universe.tiers import (
     yaml_core,
 )
 from arc.utils.calendar import ET
+from tests.old_loop import load_unpaused
 
 REPO = Path(__file__).resolve().parents[1]
 NOW = dt.datetime(2026, 10, 5, 13, 42, tzinfo=ET)
@@ -201,7 +201,7 @@ def test_expired_tier_is_flagged(tmp_path: Path) -> None:
 
 # -- E14.11 (D110): pending vs stale -----------------------------------------------------
 
-SCALP = load_routines(REPO / "config" / "routines.yaml").job("scalp")[1]  # type: ignore[index]
+SCALP = load_unpaused().job("scalp")[1]  # type: ignore[index]
 WED = dt.date(2026, 10, 14)
 TUE = dt.date(2026, 10, 13)
 

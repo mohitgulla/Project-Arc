@@ -1014,7 +1014,7 @@ class TestIntradayReconcileEvent:
         assert [(o.job, o.status) for o in r.outcomes] == [("reconcile.intraday", "ok")]
         assert RoutineEventRepo(conn).pending(until=NOW + dt.timedelta(hours=1)) == []
         assert any("still unknown" in text for _, text in notifier.posts), notifier.posts
-        assert HaltSwitch(HaltRepo(conn)).is_halted()
+        assert HaltSwitch(HaltRepo(conn)).state().opens_only  # E34.4: exits keep running
         # a second tick does not run it again (dispatch once)
         r2 = d.tick(NOW + dt.timedelta(minutes=2), since=NOW + dt.timedelta(minutes=1))
         assert [o.job for o in r2.outcomes] == []

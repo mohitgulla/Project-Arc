@@ -469,7 +469,7 @@ def virtual_account(
 
     ``cash_settlement`` (control's profile is a cash account): non-marginable
     buying power is the *settled* virtual cash, so the gate's ``cash_settled`` rule
-    (via :func:`arc.pipeline.market.settled_cash`) rejects opens that would spend
+    (via :func:`arc.book.account.settled_cash`) rejects opens that would spend
     unsettled proceeds.
 
     ``collateral`` (D129, :func:`open_collateral`): options buying power the arm's

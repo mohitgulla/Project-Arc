@@ -7,13 +7,13 @@ import datetime as dt
 import json
 import sqlite3
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import structlog
 
 if TYPE_CHECKING:
     from arc.data.base import MarketDataProvider
-    from arc.gate.halt import HaltSwitch
     from arc.scanner import ScanCandidate, ScanInputs
 
 logger = structlog.get_logger()
@@ -328,6 +328,10 @@ def _make_parser() -> argparse.ArgumentParser:
 
     add_health_parser(sub)
 
+    from arc.watcher.cli import add_watch_parser
+
+    add_watch_parser(sub)
+
     from arc.slack.render_cli import add_slack_parser
 
     add_slack_parser(sub)
@@ -335,6 +339,10 @@ def _make_parser() -> argparse.ArgumentParser:
     from arc.backtest.cli import add_backtest_parser
 
     add_backtest_parser(sub)
+
+    from arc.research.cli import add_research_parser
+
+    add_research_parser(sub)
 
     from arc.exits.cli import add_exits_parser
 
@@ -371,6 +379,9 @@ def _make_parser() -> argparse.ArgumentParser:
     from arc.betas.cli import add_betas_parser
 
     add_betas_parser(sub)
+    from arc.live_inputs_cli import add_live_inputs_parser
+
+    add_live_inputs_parser(sub)
 
     from arc.betas.corr_cli import add_correlations_parser
 
@@ -392,6 +403,10 @@ def _make_parser() -> argparse.ArgumentParser:
 
     add_store_parser(sub)
 
+    from arc.engine_store.cli import add_engine_parser
+
+    add_engine_parser(sub)
+
     from arc.broker.robinhood.cli import add_robinhood_parser
 
     add_robinhood_parser(sub)
@@ -400,8 +415,12 @@ def _make_parser() -> argparse.ArgumentParser:
 
     add_data_parser(sub)
 
-    # -- kill switch (E3.3) ---------------------------------------------------
-    halt = sub.add_parser("halt", help="Halt trading now (kill switch)")
+    # -- kill switch (E3.3; both databases since E34.4) -----------------------
+    files = argparse.ArgumentParser(add_help=False)
+    files.add_argument("--db", type=Path, help="Audit store (default: ARC_DB_PATH or env's)")
+    files.add_argument("--engine-db", type=Path, help="Engine database (default: the env's)")
+
+    halt = sub.add_parser("halt", help="Halt trading now (kill switch)", parents=[files])
     halt.add_argument("--actor", required=True, help="Who is halting (Slack user id or name)")
     halt.add_argument("--reason", default="manual halt", help="Why")
     halt.add_argument(
@@ -411,13 +430,17 @@ def _make_parser() -> argparse.ArgumentParser:
         help="all = stop opens and closes (default); opens = stop new opens only (E11.4)",
     )
 
-    resume = sub.add_parser("resume", help="Clear all halts (owner only)")
+    resume = sub.add_parser("resume", help="Clear all halts (owner only)", parents=[files])
     resume.add_argument("--actor", required=True, help="Slack user id; must be the owner")
 
-    sub.add_parser("halt-status", help="Show active halts (exit 1 when halted)")
+    sub.add_parser(
+        "halt-status", help="Show active halts (exit 1 when halted or unreadable)", parents=[files]
+    )
 
     slack_cmd = sub.add_parser(
-        "slack-command", help="Apply a Slack `!halt`/`!resume` message (gateway plugin)"
+        "slack-command",
+        help="Apply a Slack `!stop opens`/`!stop all`/`!halt`/`!resume` message (gateway plugin)",
+        parents=[files],
     )
     slack_cmd.add_argument("--user", required=True, help="Sender's Slack user id")
     slack_cmd.add_argument("--text", required=True, help="Raw message text")
@@ -429,74 +452,53 @@ def _out(text: str) -> None:
     sys.stdout.write(text + "\n")
 
 
-def _switch() -> HaltSwitch:
-    from arc.gate.halt import HaltSwitch
-    from arc.store.identity import open_store
-    from arc.store.repos import HaltRepo
-    from arc.utils.calendar import now_et
-
-    conn = open_store()  # D70: ARC_DB_PATH or the env's default store, bound to ARC_ENV
-    # E3.9a (D137): last session's daily-loss halt no longer counts (read side).
-    return HaltSwitch(HaltRepo(conn), now=now_et)
-
-
 def _run_halt_command(args: argparse.Namespace) -> int:
+    """The stop, resume and status commands, over both databases (E34.4)."""
     from arc.config import get_settings
+    from arc.engine_store.halts import BothStores
     from arc.gate.halt import HaltScope, ResumeNotAuthorizedError
-    from arc.slack.halt import handle_command
+    from arc.slack.commands import CommandVerb, parse_command
+    from arc.slack.halt import handle_command, resume_reply, status_reply, stop_reply
     from arc.utils.calendar import now_et
 
-    switch = _switch()
+    # E3.9a (D137): last session's daily-loss halt no longer counts (read side).
+    stores = BothStores(get_settings(), db=args.db, engine_db=args.engine_db, clock=now_et)
     if args.command == "halt":
         scope = HaltScope(args.scope)
-        rec = switch.halt(actor=args.actor, reason=args.reason, now=now_et(), scope=scope)
-        label = "HALTED" if scope is HaltScope.ALL else "OPENS HALTED"
-        _out(f"{label} {rec.id} by {rec.actor}: {rec.reason}")
-        if line := _cancel_live_orders():
+        result = stores.stop(actor=args.actor, reason=args.reason, scope=scope, now=now_et())
+        _out(stop_reply(result, scope=scope, by=args.actor, reason=args.reason))
+        if line := _cancel_live_orders(opens_only=scope is HaltScope.OPENS):
             _out(line)
-        return 0
+        return 1 if result.failed else 0
     if args.command == "resume":
         try:
-            cleared = switch.resume(actor=args.actor, config=get_settings(), now=now_et())
+            result = stores.resume(actor=args.actor, now=now_et())
         except ResumeNotAuthorizedError as exc:
             _out(f"DENIED: {exc}")
             return 2
-        _out(f"RESUMED: cleared {len(cleared)} halt(s)")
-        return 0
+        _out(resume_reply(result, by=args.actor))
+        return 1 if result.blocked else 0
     if args.command == "halt-status":
-        state = switch.state()
-        if not state.active and not state.halted:
-            _out("trading allowed (no active halts)")
-            return 0
-        if state.error:
-            _out(f"HALTED (state unreadable, failing closed): {state.error}")
-        if state.opens_only:
-            _out("new opens halted; exits still run (opens-only halt, E11.4)")
-        for h in state.active:
-            label = "HALTED" if h.scope is HaltScope.ALL else "OPENS HALTED"
-            _out(
-                f"{label} {h.id} {h.kind} scope={h.scope.value} at {h.at.isoformat()} "
-                f"by {h.actor}: {h.reason}"
-            )
-        return 1
-    # slack-command
-    reply = handle_command(
-        args.text, user=args.user, switch=switch, config=get_settings(), now=now_et()
-    )
+        result = stores.status()
+        _out(status_reply(result))
+        return 1 if result.blocked else 0
+    # slack-command: a failed database is in the reply, so the plugin must show it (exit 0)
+    reply = handle_command(args.text, user=args.user, stores=stores, now=now_et())
     if reply is None:
         return 3
     _out(reply)
-    from arc.slack.commands import CommandVerb, parse_command
-
     cmd = parse_command(args.text, slack_user=args.user)
-    if cmd is not None and cmd.verb is CommandVerb.HALT and (line := _cancel_live_orders()):
-        _out(line)
+    if cmd is not None and cmd.verb is not CommandVerb.RESUME:
+        line = _cancel_live_orders(opens_only=cmd.verb is CommandVerb.STOP_OPENS)
+        if line:
+            _out(line)
     return 0
 
 
-def _cancel_live_orders() -> str:
+def _cancel_live_orders(*, opens_only: bool) -> str:
     """E29.5 (D142): after a live halt, cancel Arc's Robinhood orders (``""`` in paper).
 
+    *opens_only* (E34.4): closing orders stay, because exits still run.
     The halt row is already written; a venue failure is reported, never raised.
     """
     from arc.config import ArcEnv, get_settings
@@ -512,7 +514,7 @@ def _cancel_live_orders() -> str:
         return (
             f"Robinhood unreachable ({type(exc).__name__}); cancel open orders in the Robinhood app"
         )
-    return cancel_venue_orders(broker)
+    return cancel_venue_orders(broker, opens_only=opens_only)
 
 
 def _fmt_candidate(c: ScanCandidate) -> str:
@@ -1085,9 +1087,10 @@ def _propose(args: argparse.Namespace) -> int:
 
     from arc.config import get_settings
     from arc.pipeline import PipelineEnv, run_propose
-    from arc.pipeline.runner import fixture_run, open_db
+    from arc.pipeline.runner import fixture_run
     from arc.routines.heartbeat import LogNotifier, Notifier, SlackDayThreadNotifier
     from arc.routines.locks import LockManager, NullLocks
+    from arc.store.identity import open_db
     from arc.utils.calendar import now_et
 
     _log_to_stderr()
@@ -1177,6 +1180,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command in HALT_COMMANDS:
+        _log_to_stderr()  # the gateway plugin posts stdout to Slack as it is
         return _run_halt_command(args)
     if args.command == "scan":
         return _scan(args)
@@ -1237,6 +1241,11 @@ def main(argv: list[str] | None = None) -> int:
         from arc.iv.cli import run_iv
 
         return run_iv(args)
+    if args.command == "live-inputs":
+        from arc.live_inputs_cli import run_live_inputs
+
+        _log_to_stderr()
+        return run_live_inputs(args)
     if args.command == "betas":
         from arc.betas.cli import run_betas
 
@@ -1257,6 +1266,12 @@ def main(argv: list[str] | None = None) -> int:
 
         _log_to_stderr()
         return run_market_health(args)
+    if args.command == "engine":
+        from arc.engine_store.cli import run_engine
+
+        _log_to_stderr()
+        return run_engine(args)
+
     if args.command == "store":
         from arc.store.identity_cli import run_store
 
@@ -1287,6 +1302,12 @@ def main(argv: list[str] | None = None) -> int:
 
         return run_health(args)
 
+    if args.command == "watch":
+        from arc.watcher.cli import run_watch
+
+        _log_to_stderr()
+        return run_watch(args)
+
     if args.command == "context":
         from arc.routines.cli import run_context
 
@@ -1301,6 +1322,11 @@ def main(argv: list[str] | None = None) -> int:
         from arc.backtest.cli import run_backtest_cli
 
         return run_backtest_cli(args)
+
+    if args.command == "research":
+        from arc.research.cli import run_research
+
+        return run_research(args)
 
     if args.command == "exits":
         from arc.exits.cli import run_exits

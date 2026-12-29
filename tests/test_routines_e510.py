@@ -194,17 +194,18 @@ class TestConfig:
             "finnhub.insider",
             "finnhub.recs",
             "history.topup",  # E7.13: up to 40 min on the ThetaData free tier (20 req/min)
+            "index.spreads",  # E30.6: sleeps 5 min between its two samples
             "iv.backfill",  # E16.1: nightly IV top-up, up to 15 min on the Alpaca budget
             "iv.record",
             "levels",  # E23.0: one bars + one chain request per ticker, pre-market
-            "market_movers",  # E14.3: two screener calls + one snapshot call
             "ml.refresh",  # E27.4: nightly live panel + parity + drift (a few minutes)
             "ml.retrain",  # E27.4 (D140): monthly ledger extension + M1/M2 retrain, hours
             "options_fast",  # E13.6: ~50 chain requests, ~45 s
-            "retail_sentiment",  # E14.6: ~55 paced Stocktwits requests, ~90 s
             "scalp",
             "scout",  # E13.7: one daily cheap LLM call
+            "store.backup",  # E32.5: copies and checks about 1.6 GB
             "ticker_news",  # E14.1: up to 20 pages per symbol chunk + Finnhub fallback
+            "vol_term",  # E32.4: a dead Cboe or FRED takes minutes to give up
             "youtube.briefs",
         ]  # fmt: skip  (E4.8: the Finnhub jobs wait on the shared 55/min budget)
         for job in ("research", "monitor", "positions.evaluate"):

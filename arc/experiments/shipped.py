@@ -16,7 +16,7 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
-import yaml
+from arc.utils.yamlload import safe_load
 
 __all__ = ["HEADING", "shipped_lines", "strategy_paths"]
 
@@ -47,7 +47,7 @@ def strategy_paths(repo: Path = REPO_ROOT) -> list[str]:
     path = repo / LANE_CONFIG
     if not path.is_file():
         return []
-    data = yaml.safe_load(path.read_text()) or {}
+    data = safe_load(path.read_text()) or {}
     return [str(p) for p in data.get("strategy_paths") or ()]
 
 

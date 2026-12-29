@@ -89,6 +89,8 @@ log = structlog.get_logger(__name__)
 
 #: ``get_option_quotes`` batch size: above 20 ids the closes block is omitted (E29.2).
 QUOTE_BATCH = 20
+#: Index option roots Arc reads; they have no equity quote.
+INDEX_ROOTS = frozenset({"XSP"})
 #: ``get_option_instruments`` pages followed per listing before giving up (fail closed).
 MAX_INSTRUMENT_PAGES = 200  # RH pages 100 rows: 20,000 contracts
 #: ``get_equity_historicals`` pages (``next_end_time``) followed per request.
@@ -438,6 +440,15 @@ class RobinhoodMarketData:
                 return c
         return exact[0] if exact else None
 
+    def expirations(self, underlying: str) -> list[dt.date]:
+        """Listed expiries of *underlying*'s standard chain, ascending (one call)."""
+        chain = self._chain(underlying.upper()) or {}
+        return sorted(
+            dt.date.fromisoformat(e[:10])
+            for e in chain.get("expiration_dates") or []
+            if isinstance(e, str)
+        )
+
     def _list_instruments(self, args: dict[str, Any]) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
         cursor: str | None = None
@@ -647,6 +658,8 @@ class RobinhoodMarketData:
         return out
 
     def _spot(self, symbol: str) -> float | None:
+        if symbol in INDEX_ROOTS:  # E38.1: get_equity_quotes answers 404 for an index
+            return None
         q = self.underlying_quote(symbol)
         if q.bid > 0 and q.ask > 0:
             return q.mid

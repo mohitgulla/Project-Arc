@@ -18,7 +18,7 @@ from unittest import mock
 import pytest
 
 from arc.config import DEFAULT_UNIVERSE, ArcSettings
-from arc.context.kinds import KINDS, CandidatePayload, ScoutReadPayload
+from arc.context.kinds import KINDS
 from arc.context.store import ContextStore
 from arc.control.registry import REGISTRY, TunableError, lookup
 from arc.ingest.llm import LLMResult, ScalpLLMError
@@ -26,6 +26,7 @@ from arc.journal.reasons import REASON_LABELS, ReasonCode
 from arc.llm_routing import Persona
 from arc.monitoring import checks
 from arc.monitoring.alerts import SCOUT_COVERAGE, _slot_coverage
+from arc.personas.payloads import CandidatePayload, ScoutReadPayload
 from arc.personas.schemas import ScoutOutput
 from arc.personas.scout import (
     build_scout_prompt,
@@ -38,6 +39,7 @@ from arc.routines.config import (
     DEFAULT_ROUTINES_PATH,
     PERSONA_FLAGS,
     TIMELINE_PERSONAS,
+    FunnelScout,
     RoutinesConfig,
     load_routines,
 )
@@ -494,9 +496,17 @@ class TestValidation:
         assert res.tickers == []
         assert res.journal == [("ZZLO", "screened_out", "adv 10k < 300k")]
 
+    def test_reply_cap_matches_the_config_ceiling(self) -> None:
+        """The prompt asks for up to ``max_discovery`` names, so a reply that long parses."""
+        ceiling = next(
+            m.le for m in FunnelScout.model_fields["max_discovery"].metadata if hasattr(m, "le")
+        )
+        names = [f"T{i}" for i in range(ceiling)]
+        assert ScoutOutput.model_validate({**REPLY, "discovery": names}).discovery == names
+
     def test_schema_rejects_bad_reply(self) -> None:
         with pytest.raises(ValueError, match="discovery"):
-            ScoutOutput.model_validate({**REPLY, "discovery": [f"T{i}" for i in range(21)]})
+            ScoutOutput.model_validate({**REPLY, "discovery": [f"T{i}" for i in range(26)]})
         with pytest.raises(ValueError, match="origins"):
             ScoutOutput.model_validate(
                 {**REPLY, "ticker_calls": [{**_call("RKLB", 0.8), "origins": []}]}

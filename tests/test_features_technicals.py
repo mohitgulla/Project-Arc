@@ -22,9 +22,10 @@ from hypothesis import strategies as st
 
 from arc.config import ArcSettings
 from arc.context import ContextStore
-from arc.context.kinds import KINDS, RegimePayload, validate_payload
+from arc.context.kinds import KINDS, validate_payload
 from arc.data.base import HistoryBar
 from arc.features._series import ohlc_from_bars, truncate_frame
+from arc.features.payloads import RegimePayload
 from arc.features.snapshot import build_snapshot, build_snapshot_from_bars
 from arc.features.technicals import (
     MIN_TECH_BARS,

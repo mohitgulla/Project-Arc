@@ -1,0 +1,33 @@
+# S4: S1 with two rules. Do fewer rules do as well?
+# Frozen: any change to a value is a new file, s4.v2.yaml (docs/RUNBOOK.md section 9).
+id: s4
+version: 1
+description: SPY put spread, uptrend and implied above realised, closed the session before expiry
+underlying: SPY
+structure:
+  kind: put_credit_spread
+  short_delta: 0.16
+  width_usd: 5
+  dte: 30
+  delta_tol: 0.05
+  dte_tol: 7
+  max_leg_spread_pct: 0.35
+  max_loss_usd: 500
+entry:
+  window: {days: first_session_of_week, at: "15:45"}
+  rules:
+    freshness: {daily_close_sessions: 0, minute_1: 185s, quote: 1m}
+    rules:
+      uptrend:
+        side: entry
+        description: SPY is above its 200-day average
+        when: spy_vs_sma200_pct > 0
+        validated_on: daily_close
+      iv_over_rv:
+        side: entry
+        description: Implied volatility is above realised volatility
+        when: iv_minus_rv_pts > 0
+        validated_on: daily_close
+exit: {close_by: session_before_expiry}
+costs: {fill: 0.25, stress: 0.5}
+weight: 1

@@ -19,7 +19,7 @@ from arc.config import ArcSettings
 from arc.ingest.llm import FixtureScalpLLM
 from arc.journal.reasons import REASON_LABELS, ReasonCode
 from arc.pipeline import FIXTURE_NOW, PipelineEnv
-from arc.pipeline.runner import ProposeReport, open_db, run_propose
+from arc.pipeline.runner import ProposeReport, run_propose
 from arc.routines.config import (
     AUTO_CHAINS,
     DEFAULT_ROUTINES_PATH,
@@ -27,6 +27,7 @@ from arc.routines.config import (
     load_routines,
 )
 from arc.routines.heartbeat import RecordingNotifier
+from arc.store.identity import open_db
 
 if TYPE_CHECKING:
     import sqlite3

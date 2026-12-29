@@ -7,7 +7,7 @@
 #
 # Model ids are `<provider>/<model>`; the provider prefix is passed to
 # `hermes -z --provider`. Both tiers run on the Anthropic subscription (D8).
-# Fallback provider: not configured; wire in later (D8, docs/OPS.md §1.2).
+# Fallback provider: not configured; wire in later (D8, docs/archive/2026-12/OPS.md §1.2).
 
 tiers:
   frontier:

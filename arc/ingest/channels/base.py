@@ -36,7 +36,6 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 import structlog
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from arc.models import (
@@ -49,6 +48,7 @@ from arc.models import (
 )
 from arc.utils.calendar import ET, is_session, next_session, session_open
 from arc.utils.llmjson import first_json_object
+from arc.utils.yamlload import safe_load
 
 if TYPE_CHECKING:
     import datetime as _dt
@@ -393,7 +393,7 @@ class ChannelProcessor:
 
     @classmethod
     def from_dir(cls, path: Path) -> ChannelProcessor:
-        profile = ChannelProfile.model_validate(yaml.safe_load((path / "profile.yaml").read_text()))
+        profile = ChannelProfile.model_validate(safe_load((path / "profile.yaml").read_text()))
         guidelines = (path / "GUIDELINES.md").read_text()
         return cls(profile=profile, guidelines=guidelines, root=path)
 

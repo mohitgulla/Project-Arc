@@ -1,7 +1,7 @@
 # Live-only hard caps (E29.5, PLAN D142). Read only when ARC_ENV=live; paper never
 # reads this file. Owner decisions 2026-12-24 (#project-arc thread 1798130386.279119,
 # option B). Each key is a D26 registry key `live.<key>` (Slack `!arc set`), bounded by
-# the code ceilings in arc/live_limits.py:HARD_LIMITS. See docs/OPS.md § Live runbook.
+# the code ceilings in arc/live_limits.py:HARD_LIMITS. See docs/RUNBOOK.md §11.
 
 per_trade_max_loss: 500        # $ worst-case max loss per live open (sizing clamps, gate rejects above)
 max_open_positions: 4          # simultaneous live positions (opens + this one)
@@ -10,4 +10,5 @@ max_contracts: 1               # absolute contract cap; the D70 cap still applie
 daily_loss_halt_pct: 0.10      # live daily-loss halt, >= of start-of-day equity ($500 on $5,000)
 equity_floor: 2000             # $ below it: no new opens + [Ops] notice (closes never blocked)
 expect_trade_approvals: true   # Robinhood "Trade approvals" ON until E29.9 says otherwise
+approval_wait_seconds: 900     # s an order waits for the owner's in-app approval, then Arc declines it
 account_equity_reference: 5000 # $ the caps were sized on (informational)

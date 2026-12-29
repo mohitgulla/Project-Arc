@@ -15,7 +15,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from arc.backtest.costs import load_cost_model
 from arc.backtest.entry_filter import (
     EntryFilterRule,
     OhlcStore,
@@ -33,6 +32,7 @@ from arc.backtest.ranking import (
     load_ranking_file,
 )
 from arc.config import ArcSettings
+from arc.costs import load_cost_model
 from arc.features.technicals import AntiChaseRule
 from arc.scanner.rank import Ranker
 from arc.utils.calendar import sessions_between
@@ -185,6 +185,7 @@ def test_config_default_is_none_and_thresholds_are_d78() -> None:
     assert bt.entry_filter_rule == EntryFilterRule()
 
 
+@pytest.mark.heavy
 def test_run_rank_report_with_and_without_the_filter(
     synth: dict[str, object],  # noqa: F811
     tmp_path: Path,

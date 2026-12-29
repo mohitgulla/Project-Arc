@@ -19,6 +19,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from arc.config import ArcSettings
+from arc.engine_store.halts import BothStores
 from arc.execution import TradingHaltedError, require_trading_allowed
 from arc.gate import (
     AccountSnapshot,
@@ -472,47 +473,51 @@ def _slack() -> tuple[ArcSlackClient, MagicMock]:
     return ArcSlackClient(client=fake), fake
 
 
+@pytest.fixture()
+def stores(cfg: ArcSettings, db_path: Path, tmp_path: Path) -> BothStores:
+    """The audit store alone; both databases are in test_halt_commands."""
+    return BothStores(cfg, db=db_path, engine_db=tmp_path / "no-engine.db")
+
+
 class TestSlackCommands:
-    def test_non_command_ignored(self, switch: HaltSwitch, cfg: ArcSettings) -> None:
-        assert handle_command("hello", user=OTHER, switch=switch, config=cfg, now=NOW) is None
+    def test_non_command_ignored(self, switch: HaltSwitch, stores: BothStores) -> None:
+        assert handle_command("hello", user=OTHER, stores=stores, now=NOW) is None
         assert not switch.is_halted()
 
-    def test_halt_from_anyone(self, switch: HaltSwitch, cfg: ArcSettings) -> None:
-        reply = handle_command(
-            "!halt  market is weird ", user=OTHER, switch=switch, config=cfg, now=NOW
-        )
+    def test_halt_from_anyone(self, switch: HaltSwitch, stores: BothStores) -> None:
+        reply = handle_command("!halt  market is weird ", user=OTHER, stores=stores, now=NOW)
         assert reply is not None and "HALT" in reply and f"<@{OTHER}>" in reply
         (rec,) = switch.state().active
         assert rec.actor == OTHER and rec.reason == "market is weird"
 
-    def test_halt_default_reason(self, switch: HaltSwitch, cfg: ArcSettings) -> None:
-        handle_command("!HALT", user=OTHER, switch=switch, config=cfg, now=NOW)
-        assert switch.state().active[0].reason == "manual !halt"
+    def test_halt_default_reason(self, switch: HaltSwitch, stores: BothStores) -> None:
+        handle_command("!HALT", user=OTHER, stores=stores, now=NOW)
+        assert switch.state().active[0].reason == "manual !stop all"
 
-    def test_halt_without_user_still_halts(self, switch: HaltSwitch, cfg: ArcSettings) -> None:
-        handle_command("!halt", user="", switch=switch, config=cfg, now=NOW)
+    def test_halt_without_user_still_halts(self, switch: HaltSwitch, stores: BothStores) -> None:
+        handle_command("!halt", user="", stores=stores, now=NOW)
         assert switch.state().active[0].actor == "unknown"
 
-    def test_resume_non_owner_denied(self, switch: HaltSwitch, cfg: ArcSettings) -> None:
-        handle_command("!halt", user=OTHER, switch=switch, config=cfg, now=NOW)
-        reply = handle_command("!resume", user=OTHER, switch=switch, config=cfg, now=NOW)
+    def test_resume_non_owner_denied(self, switch: HaltSwitch, stores: BothStores) -> None:
+        handle_command("!halt", user=OTHER, stores=stores, now=NOW)
+        reply = handle_command("!resume", user=OTHER, stores=stores, now=NOW)
         assert reply is not None and "not allowed" in reply
         assert switch.is_halted()
 
-    def test_resume_without_user_denied(self, switch: HaltSwitch, cfg: ArcSettings) -> None:
-        handle_command("!halt", user=OTHER, switch=switch, config=cfg, now=NOW)
-        reply = handle_command("!resume", user="", switch=switch, config=cfg, now=NOW)
+    def test_resume_without_user_denied(self, switch: HaltSwitch, stores: BothStores) -> None:
+        handle_command("!halt", user=OTHER, stores=stores, now=NOW)
+        reply = handle_command("!resume", user="", stores=stores, now=NOW)
         assert reply is not None and "not allowed" in reply
         assert switch.is_halted()
 
-    def test_resume_owner(self, switch: HaltSwitch, cfg: ArcSettings) -> None:
-        handle_command("!halt", user=OTHER, switch=switch, config=cfg, now=NOW)
-        reply = handle_command("!resume", user=OWNER, switch=switch, config=cfg, now=NOW)
-        assert reply is not None and "RESUMED" in reply and "1 halt." in reply
+    def test_resume_owner(self, switch: HaltSwitch, stores: BothStores) -> None:
+        handle_command("!halt", user=OTHER, stores=stores, now=NOW)
+        reply = handle_command("!resume", user=OWNER, stores=stores, now=NOW)
+        assert reply is not None and "RESUMED" in reply and "cleared 1 halt(s)" in reply
         assert not switch.is_halted()
 
-    def test_resume_owner_not_halted(self, switch: HaltSwitch, cfg: ArcSettings) -> None:
-        reply = handle_command("!resume", user=OWNER, switch=switch, config=cfg, now=NOW)
+    def test_resume_owner_not_halted(self, switch: HaltSwitch, stores: BothStores) -> None:
+        reply = handle_command("!resume", user=OWNER, stores=stores, now=NOW)
         assert reply is not None and "was not halted" in reply
 
 
@@ -595,6 +600,31 @@ class TestHaltRepoRaw:
 # ---------------------------------------------------------------------------
 
 
+class TestFrozenPositions:
+    """E34.4 (D220): the positions a halt freezes; only the owner's resume frees them."""
+
+    def test_frozen_until_the_owner_resumes(self, switch: HaltSwitch, cfg: ArcSettings) -> None:
+        rec = switch.halt(
+            actor="arc:reconcile",
+            reason="m",
+            now=NOW,
+            scope=H.HaltScope.OPENS,
+            freeze={"s1": "short"},
+        )
+        switch.freeze(rec.id, {"s2": "shared"}, now=NOW, run_id="r2")
+        assert switch.frozen_reason("s1") == "short" and switch.frozen_reason("s2") == "shared"
+        assert switch.frozen_reason("s3") is None
+        switch.resume(actor=OWNER, config=cfg, now=NOW)
+        assert switch.frozen_reason("s1") is None and switch.frozen_reason("s2") is None
+
+    def test_unreadable_store_keeps_every_position_frozen(self, db_path: Path) -> None:
+        conn = _open(db_path)
+        sw = HaltSwitch(HaltRepo(conn))
+        conn.close()
+        reason = sw.frozen_reason("s1")
+        assert reason is not None and "failing closed" in reason
+
+
 class TestOpensOnlyScope:
     def test_existing_rows_default_to_scope_all(self, switch: HaltSwitch, db_path: Path) -> None:
         switch.halt(actor=OTHER, reason="old style", now=NOW)
@@ -675,6 +705,7 @@ class TestOpensOnlyScope:
 
         out = arc("halt", "--actor", OWNER, "--reason", "expiry test", "--scope", "opens")
         assert out.returncode == 0 and "OPENS HALTED" in out.stdout, out.stderr
+        assert out.stdout.startswith("🛑") and "halt.set" in out.stderr  # no log lines in Slack
         status = arc("halt-status")
         assert status.returncode == 1
-        assert "exits still run" in status.stdout and "scope=opens" in status.stdout
+        assert "OPENS (exits still run)" in status.stdout and "expiry test" in status.stdout

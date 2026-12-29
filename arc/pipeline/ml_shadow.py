@@ -159,17 +159,17 @@ def _score(
     filter_reasons: dict[str, str],
     clock: Callable[[], float],
 ) -> MlScoresPayload:
+    from arc.book.gate_inputs import ETF_UNDERLYINGS, gate_earnings
     from arc.control.effective import ranking_config
     from arc.ml.live_menu import from_scan
     from arc.ml.shadow import score_menu
     from arc.pipeline.analytics import regime_atr14
-    from arc.pipeline.market import ETF_UNDERLYINGS, next_earnings
 
     settings = ctx.settings
     today = ctx.now.astimezone(ET).date()
     filters = ranking_config(settings).filters
     tickers = sorted(m.menus)
-    earnings = next_earnings(ctx.conn, tickers, today)
+    earnings = gate_earnings(ctx.conn, settings, tickers, today, now=ctx.now)
     now_close = _dt.datetime.combine(today, _dt.time(16, 0), tzinfo=ET)
     cands = []
     for t in tickers:

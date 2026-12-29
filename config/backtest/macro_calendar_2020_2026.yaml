@@ -13,7 +13,8 @@
 #   NFP:  https://www.bls.gov/bls/news-release/empsit.htm (Employment Situation)
 #   The October 2025 CPI and Employment Situation were not published (2025 lapse in
 #   appropriations), so those months have no entry.
-# Read by scripts/loss_anatomy_features.py only.
+# Read by arc/research/event_days.py (with macro_calendar_2009_2019.yaml), arc/ml/features/ and
+# scripts/loss_anatomy_features.py.
 
 fomc:
   - 2020-01-29

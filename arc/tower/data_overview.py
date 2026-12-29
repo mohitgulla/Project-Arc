@@ -4,7 +4,7 @@ Pure reads over the audit store (``mode=ro`` connection from
 :func:`arc.tower.data.connect_ro`), built on the E8.3 section loaders in
 :mod:`arc.tower.data` (extended, not forked). Every section carries the
 timestamp of the row it came from, so the SPA can show an age next to every
-number (``docs/TOWER_DESIGN.md`` §7).
+number (``docs/archive/2026-12/TOWER_DESIGN.md`` §7).
 
 ========================  ==========================================================
 Section                   Source
@@ -42,7 +42,6 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from arc.context.ttl import to_db
 from arc.gate.caps import alloc_tier
 from arc.models import Performance  # noqa: TC001 - pydantic field
 from arc.reconcile.baseline import BaselineSource  # noqa: TC001 - pydantic field
@@ -79,6 +78,7 @@ from arc.tower.data_exits import (
 )
 from arc.tower.data_sleeves import SleeveUsage, sleeve_usage
 from arc.utils.calendar import ET, sessions_between
+from arc.utils.timestamps import to_db
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -148,6 +148,9 @@ class StatusSection(BaseModel):
 
     halted: bool
     halt: HaltView | None = Field(default=None, description="Most recent active halt")
+    halts: list[HaltView] = Field(
+        default_factory=list, description="E34.4: every active halt, newest first"
+    )
     active_halts: int = 0
     opens_only: bool = Field(
         default=False,
@@ -1427,6 +1430,7 @@ def _status(
     return StatusSection(
         halted=bool(active),
         halt=active[0] if active else None,
+        halts=active,
         active_halts=len(active),
         opens_only=bool(active) and all(h.scope == "opens" for h in active),
         tick_at=parse_ts(tick["at"]) if tick else None,

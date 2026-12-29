@@ -41,7 +41,6 @@ from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from arc.backtest.costs import MULTIPLIER, CostModel, load_cost_model
 from arc.backtest.strategies import (
     CREDIT_KINDS,
     LegPick,
@@ -51,6 +50,7 @@ from arc.backtest.strategies import (
     select_legs,
 )
 from arc.control.effective import effective_settings
+from arc.costs import MULTIPLIER, CostModel, load_cost_model
 from arc.gate.inputs import AccountSnapshot, MarketSnapshot, Portfolio
 from arc.gate.rules import check_greek_caps
 from arc.models import Leg, LegIntent, Proposal, QuantMetrics, Sizing, Structure

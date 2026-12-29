@@ -210,10 +210,12 @@ def code_hash(cfg: StatsConfig) -> str:
     import arc.backtest.ivhist as m_iv
     import arc.backtest.marks as m_marks
     import arc.features.vol as m_vol
+    import arc.research.data as m_rdata
+    import arc.research.quotes as m_quotes
     import arc.universe.screen as m_screen
 
     h = hashlib.sha256()
-    for m in (m_chain, m_data, m_earn, m_iv, m_marks, m_vol, m_screen):
+    for m in (m_chain, m_data, m_earn, m_iv, m_marks, m_vol, m_screen, m_quotes, m_rdata):
         h.update(Path(str(m.__file__)).read_bytes())
     h.update(Path(__file__).read_bytes())
     h.update(f"{FORMULA_VERSION}:{settings_hash(cfg)}".encode())

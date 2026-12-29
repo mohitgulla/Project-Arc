@@ -208,6 +208,8 @@ class ReasonCode(StrEnum):
     LOOP_FORCED_FREE_SLOTS = "loop_forced_free_slots"
     # E22.3 (D97): Research ranked fewer than research.min_ranked with free slots (noted)
     RESEARCH_UNDER_RANKED = "research_under_ranked"
+    # E29.6b (D142): live only; the caps would otherwise assume beta 1.0
+    NO_BETA_LIVE = "no_beta_live"
     # E5.16 (D116): a ticker|stance ranked N full loops without a tradeable structure
     # leaves the idea pool for the next M research runs (one row per suppression start)
     STALE_PICK_SUPPRESSED = "stale_pick_suppressed"
@@ -291,6 +293,7 @@ class ReasonCode(StrEnum):
     ORDER_SHADOW = "order:shadow"  # live-order gates closed: reviewed only
     ORDER_VENUE_REFUSED = "order:venue_refused"  # review order_checks / tick / multi-leg refusal
     ORDER_AMBIGUOUS = "order:ambiguous"  # place lost its answer, no match: opens halted
+    ORDER_APPROVAL_EXPIRED = "order:approval_expired"  # E29.4b: owner never approved it in the app
     # D69 (E15.3): opposite side of another arm on the shared account (pre-check or 403)
     CROSS_ARM_CONFLICT = "order:cross_arm_conflict"
     # exit (E6.2: E2.4 policy on open structures)
@@ -301,6 +304,7 @@ class ReasonCode(StrEnum):
     EXIT_EXPIRY = "exit:expiry"
     EXIT_NOT_PROPOSED = "exit:not_proposed"
     EXIT_QUOTE_UNUSABLE = "exit:quote_unusable"  # E6.2a: close legs' quotes failed the check
+    EXIT_RULE_INPUT = "exit:rule_input"  # E31.1 (D146): an exit rule's input missing / stale
     EXIT_DNE = "exit:dne"  # E11.4 (D73): do-not-exercise instruction (sent or refused)
     EXIT_EXPIRY_GUARD = "exit:expiry_guard"  # E11.4: not flat by DTE 1 / expiry-day cutoff
     EXIT_CLOSED = "exit:closed"
@@ -496,6 +500,7 @@ REASON_LABELS: dict[ReasonCode, str] = {
     ReasonCode.LOOP_NO_CHANGE: "Loop skipped: inputs unchanged",
     ReasonCode.LOOP_FORCED_FREE_SLOTS: "Loop ran in full: free slots, no opens today",
     ReasonCode.RESEARCH_UNDER_RANKED: "Research ranked fewer names than asked",
+    ReasonCode.NO_BETA_LIVE: "No current beta (live book): risk caps can't be checked",
     ReasonCode.STALE_PICK_SUPPRESSED: "Suppressed: ranked repeatedly, never tradeable",
     ReasonCode.SIZING_OK: "Sized at Risk's suggestion",
     ReasonCode.SIZING_CAPPED: "Size capped at 5% of equity",
@@ -575,6 +580,7 @@ REASON_LABELS: dict[ReasonCode, str] = {
     ReasonCode.ORDER_SHADOW: "Shadow order: reviewed by the venue, not placed",
     ReasonCode.ORDER_VENUE_REFUSED: "Order refused by the venue's pre-trade checks",
     ReasonCode.ORDER_AMBIGUOUS: "Order state unknown after a lost answer (opens halted)",
+    ReasonCode.ORDER_APPROVAL_EXPIRED: "Order not approved in the Robinhood app",
     ReasonCode.CROSS_ARM_CONFLICT: "Order refused: opposite side of another experiment arm",
     ReasonCode.EXIT_TAKE_PROFIT: "Exit: profit target hit",
     ReasonCode.EXIT_STOP: "Exit: stop hit",
@@ -583,6 +589,7 @@ REASON_LABELS: dict[ReasonCode, str] = {
     ReasonCode.EXIT_EXPIRY: "Exit: expiry",
     ReasonCode.EXIT_NOT_PROPOSED: "Exit not proposed",
     ReasonCode.EXIT_QUOTE_UNUSABLE: "Exit held: close quotes unusable",
+    ReasonCode.EXIT_RULE_INPUT: "Exit rule: an input was missing or stale",
     ReasonCode.EXIT_DNE: "Do-not-exercise instruction at expiry",
     ReasonCode.EXIT_EXPIRY_GUARD: "Expiry guard: not flat before expiry",
     ReasonCode.EXIT_CLOSED: "Position closed",

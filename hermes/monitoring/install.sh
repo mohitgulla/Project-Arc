@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install (or re-install) the Arc health-check LaunchAgent (E8.2).
 #
-#   hermes/monitoring/install.sh [REPO_DIR]          install + load (every 30 min)
+#   hermes/monitoring/install.sh [REPO_DIR]          install + load (every 5 min)
 #   hermes/monitoring/install.sh --print [REPO_DIR]  print the plist only
 #   hermes/monitoring/install.sh --uninstall
 #
@@ -11,10 +11,12 @@
 # The agent runs `arc health check` from REPO_DIR (default ~/GitHub/Project-Arc):
 # tick heartbeat freshness, missed routine windows, stuck runs, `hermes gateway status`
 # and `hermes cron status`. New/resolved problems are posted to #project-arc once each.
+# Each run also pings ARC_HEARTBEAT_URL from ~/.hermes/.env, so an outside service alerts
+# the owner's phone when this Mac or Arc stops (docs/RUNBOOK.md §4).
 set -euo pipefail
 
 LABEL="com.projectarc.health-check"
-INTERVAL=1800   # 30 min: ops visibility, not strategy-critical (owner, 2026-09-28)
+INTERVAL=300   # 5 min: each run also pings the off-machine alert (E32.5)
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 SCRIPTS="${HERMES_HOME:-$HOME/.hermes}/scripts"

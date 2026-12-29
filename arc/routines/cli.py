@@ -94,6 +94,15 @@ def add_routines_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]
     rc.add_argument("--no-slack", action="store_true")
     rc.add_argument("--lock-dir", default=str(DEFAULT_LOCK_DIR))
 
+    er = rsub.add_parser(
+        "exit-retry",
+        help="D218: re-run the exit chain every minute while a close has no usable quote "
+        "(spawned by exits.mandatory)",
+    )
+    _common(er)
+    er.add_argument("--no-slack", action="store_true")
+    er.add_argument("--lock-dir", default=str(DEFAULT_LOCK_DIR))
+
     h = rsub.add_parser("history", help="Recent routine runs")
     _common(h)
     h.add_argument("--job", default=None)
@@ -144,9 +153,10 @@ def add_context_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser])
 
 
 def _load(args: argparse.Namespace) -> RoutinesConfig:
-    from arc.routines.config import load_routines
+    from arc.config import get_settings
+    from arc.control.effective import routines_for_env
 
-    return load_routines(args.config)
+    return routines_for_env(args.config, get_settings())
 
 
 def _conn(args: argparse.Namespace, *, memory: bool = False) -> sqlite3.Connection:
@@ -163,10 +173,11 @@ def _dispatcher(
     dry: bool = False,
     background: bool = False,
 ) -> Dispatcher:
+    from arc.jobs import RunEnv
     from arc.routines.dispatcher import Dispatcher as _Dispatcher
-    from arc.routines.handlers import RunEnv
     from arc.routines.heartbeat import LogNotifier, Notifier, SlackDayThreadNotifier
-    from arc.routines.locks import LockManager, NullLocks
+    from arc.routines.locks import LockManager, NullLocks, env_lock_dir
+    from arc.store.identity import is_live_store
     from arc.utils.calendar import now_et
 
     notifier: Notifier
@@ -174,7 +185,8 @@ def _dispatcher(
         notifier = LogNotifier()
     else:
         notifier = SlackDayThreadNotifier(conn)
-    locks = NullLocks() if dry else LockManager(args.lock_dir)
+    lock_dir = env_lock_dir(args.lock_dir, live=is_live_store(conn))
+    locks = NullLocks() if dry else LockManager(lock_dir)
     # E5.2b: a real (un-pinned) run hands steps the wall clock, so data age and
     # proposal expiry are judged when the step runs, not when the tick started.
     # ``--now`` replays keep the frozen time for every step.
@@ -183,13 +195,13 @@ def _dispatcher(
     run_env = RunEnv(
         db_path=getattr(args, "db", None),
         config_path=getattr(args, "config", None),
-        lock_dir=None if dry else str(getattr(args, "lock_dir", "") or "") or None,
+        lock_dir=None if dry else str(lock_dir),
         slack=not (dry or getattr(args, "no_slack", False)),
     )
     # D39: only a live tick hands `lane: background` slots to detached children.
     spawner = None
     if background and not dry:
-        from arc.routines.spawn import spawn_detached
+        from arc.utils.spawn import spawn_detached
 
         spawner = spawn_detached
     return _Dispatcher(
@@ -288,6 +300,8 @@ def _tick(
     if conn is None:
         conn = _conn(args, memory=args.dry_run and args.db is None)
     disp = _dispatcher(args, conn, dry=args.dry_run, background=correlation is not None)
+    if not args.dry_run:
+        _live_inputs(args, conn, disp, now)
     report = disp.tick(now, dry_run=args.dry_run, since=since)
     approvals = None if args.dry_run else _approval_sweep(args, conn, report.now)
     if correlation is not None:
@@ -326,15 +340,42 @@ def _tick(
     return 1 if any(o.status == "failed" for o in report.outcomes) else 0
 
 
+def _live_inputs(
+    args: argparse.Namespace, conn: sqlite3.Connection, disp: Dispatcher, now: _dt.datetime
+) -> None:
+    """E29.6b (D142): a live tick first copies paper's market data (never fails the tick).
+
+    Missing or stale data stops new opens (:func:`arc.live_inputs.refresh_live_inputs`)
+    and posts one ``[Ops]`` notice per ET day. No-op on a paper store."""
+    from arc.store.identity import is_live_store
+
+    if not is_live_store(conn):
+        return
+    from arc.live_inputs import notice_due, refresh_live_inputs
+
+    try:
+        rep = refresh_live_inputs(conn, disp.routines, now=now)
+        if rep.problems and notice_due(conn, now):
+            disp.heartbeats.card(
+                now,
+                ":warning: `[Ops] Live market data missing or stale: new opens stopped, "
+                f"exits keep running. {'; '.join(rep.problems)}`",
+            )
+    except Exception:  # noqa: BLE001 - exits must still run
+        structlog.get_logger(__name__).exception("live_inputs.tick_failed")
+
+
 def _spawn_arms(args: argparse.Namespace, conn: sqlite3.Connection) -> None:
     """E10.2 (D44): after control's live tick, the experiment arms run detached.
 
     ``arc experiment arms-tick`` holds its own lock and the arms' own lock dirs, so
     it never lengthens this tick nor holds control's ``llm`` lock. Never fails the tick.
     """
-    if args.dry_run:
+    from arc.store.identity import is_live_store
+
+    if args.dry_run or is_live_store(conn):  # experiments run on paper only (D142)
         return
-    from arc.routines.handlers import RunEnv
+    from arc.jobs import RunEnv
 
     try:
         from arc.experiments.cli_arms import spawn_arms_tick
@@ -457,13 +498,39 @@ def _run_claimed(args: argparse.Namespace) -> int:
     return 1 if any(o.status == "failed" for o in outcomes) else 0
 
 
+def _exit_retry(args: argparse.Namespace) -> int:
+    """D218: the one-minute retry child of ``exits.mandatory`` (see arc.positions.retry)."""
+    from arc.monitoring import correlation
+    from arc.monitoring.logs import configure
+    from arc.positions.retry import RETRY_JOB, RETRY_LOCK, retry_closes
+    from arc.routines.locks import LockBusyError
+    from arc.utils.calendar import now_et
+
+    configure(_load(args).monitoring.log, base_dir=_db_dir(args))
+    conn = _conn(args)
+    disp = _dispatcher(args, conn)
+    disp.quiet = True  # only alerts and proposals reach Slack, not a summary every minute
+
+    def run_chain(now: _dt.datetime) -> object:
+        return disp.run_job(RETRY_JOB, now, reason="retry:close_quote", now=now)
+
+    try:
+        with correlation.bind(**correlation.from_env()), disp.locks.hold(RETRY_LOCK):
+            runs = retry_closes(conn, run_chain, clock=now_et, sleep=time.sleep)
+    except LockBusyError:
+        _write("exit retry already running")
+        return 0
+    _write(f"exit retry: {runs} run(s)")
+    return 0
+
+
 def _simulate(args: argparse.Namespace, now: _dt.datetime, since: _dt.datetime | None) -> int:
     """``tick --dry-run --step 5m``: what each cron tick in ``(since, now]`` would run.
 
     Pure planning over an in-memory DB (nothing runs, nothing is written);
     each simulated tick's window is the previous simulated tick.
     """
-    from arc.context.ttl import parse_duration
+    from arc.utils.timestamps import parse_duration
 
     if not args.dry_run:
         _write("error: --step is only valid with --dry-run")
@@ -514,6 +581,8 @@ def run_routines(args: argparse.Namespace) -> int:
             f"OK: {len(cfg.sources)} sources, {len(cfg.personas)} personas, "
             f"{len(cfg.all_triggers())} triggers, {len(jobs)} enabled jobs"
         )
+        for paused in cfg.paused_inputs():
+            _write(f"WARNING: {paused.message}")
         return 0
 
     if cmd == "list":
@@ -577,6 +646,9 @@ def run_routines(args: argparse.Namespace) -> int:
 
     if cmd == "run-claimed":
         return _run_claimed(args)
+
+    if cmd == "exit-retry":
+        return _exit_retry(args)
 
     if cmd == "history":
         from arc.routines.runs import RoutineRunRepo

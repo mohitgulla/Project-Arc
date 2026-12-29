@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 import pytest
 from fastapi.testclient import TestClient
 
+from arc.book.account import account_baseline, account_snapshot
 from arc.broker.base import AccountInfo
 from arc.config import ArcSettings
 from arc.context import ContextStore
@@ -23,7 +24,6 @@ from arc.gate.halt import HaltSwitch
 from arc.gate.rules import check_daily_loss
 from arc.monitoring.store import HeartbeatRepo
 from arc.pipeline.env import PipelineEnv
-from arc.pipeline.market import account_baseline, account_snapshot
 from arc.pipeline.portfolio_context import build_portfolio_context
 from arc.reconcile.baseline import Baseline, day_pnl, start_of_day_equity
 from arc.reconcile.engine import reconcile

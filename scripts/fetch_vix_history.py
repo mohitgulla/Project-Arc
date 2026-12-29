@@ -23,8 +23,8 @@ from scripts.loss_attribution import DATA  # noqa: E402
 
 
 def main(argv: list[str] | None = None) -> int:
-    from arc.backtest.market_index import write_index_closes
     from arc.ingest.options_data import fetch_index_closes
+    from arc.research.closes import write_index_closes
 
     ap = argparse.ArgumentParser(description="Store Cboe VIX daily closes for the backtest (E28.6)")
     ap.add_argument("--data-dir", type=Path, default=DATA)

@@ -93,6 +93,7 @@ def refresh_betas(
     corr_window: int = CORR_WINDOW,
     corr_min_obs: int = CORR_MIN_OBS,
     clock: Callable[[], float] = time.perf_counter,
+    only: Sequence[str] | None = None,
 ) -> RefreshResult:
     """Compute and store *day*'s beta vs SPY and pair correlations for *tickers*.
 
@@ -101,6 +102,10 @@ def refresh_betas(
     A SPY fetch failure aborts the run (no benchmark); one ticker's failure is
     recorded in ``errors`` and the rest continue (that ticker gets no beta row and
     no pairs). *clock* only times the correlation step (``corr_seconds``).
+
+    *only* (E29.6b, the live store): store just these names' betas and the pairs that
+    include one of them, next to the rows copied from paper. Every name's closes are
+    still read, because a new name's correlations need them.
     """
     out = RefreshResult(day=day)
     start, end = day - _dt.timedelta(days=LOOKBACK_DAYS), day - _dt.timedelta(days=1)
@@ -126,11 +131,16 @@ def refresh_betas(
             continue
         series[t] = s
         out.rows.append(row_from_result(t, day, beta_vs(s, bench, window, min_days)))
+    keep = None if only is None else {t.upper() for t in only}
+    if keep is not None:
+        out.rows = [r for r in out.rows if r.ticker in keep]
     upsert(conn, out.rows, now=now)
     t0 = clock()
     cut = {t: {d: c for d, c in s.items() if d < day} for t, s in series.items()}
     out.corr_rows = compute_rows(cut, day, window=corr_window, min_obs=corr_min_obs)
-    replace_day(conn, day, out.corr_rows, now=now)
+    if keep is not None:
+        out.corr_rows = [r for r in out.corr_rows if r.a in keep or r.b in keep]
+    replace_day(conn, day, out.corr_rows, now=now, only=keep)
     out.corr_seconds = clock() - t0
     log.info(
         "betas.refreshed",

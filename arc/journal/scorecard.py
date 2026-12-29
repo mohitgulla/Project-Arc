@@ -4,7 +4,7 @@ Everything here is read-only and deterministic (no LLM, no network, no broker).
 One :func:`build_scorecard` call reads the SQLite audit store for a window
 (default: the ET trading week that contains ``as_of``) and returns a typed
 :class:`Scorecard`; :func:`render_markdown` turns it into the report committed
-under ``docs/RESEARCH/weekly/`` and :func:`arc.slack.scorecard.scorecard_card`
+under ``data/reports/scorecards/`` and :func:`arc.slack.scorecard.scorecard_card`
 into the Friday post in #arc-investor. The tower's Performance page (E8.7c)
 calls the same functions.
 
@@ -52,7 +52,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from arc.backtest.costs import CostModel
+from arc.costs import CostModel
 from arc.journal.attribution import MULTIPLIER, calibration, expiry_value, realised_pnl, slippage
 from arc.journal.reasons import Choice, ReasonCode, Stage
 from arc.journal.store import JournalStore
@@ -1332,7 +1332,7 @@ def calibration_points(
 
 
 # ---------------------------------------------------------------------------
-# Markdown (docs/RESEARCH/weekly/<monday>.md)
+# Markdown (data/reports/scorecards/<monday>.md)
 # ---------------------------------------------------------------------------
 
 

@@ -1,9 +1,9 @@
-# Transaction costs (PLAN D23; card E6.1a). Validated by arc.backtest.costs.CostModel.
+# Transaction costs (PLAN D23; card E6.1a). Validated by arc.costs.CostModel.
 #
 # ONE cost model for the whole system: the proposal card's Net EV, the E2.4 exit
 # model (managed / hold-to-expiry Net EV), the Quant exit step, the
 # scanner's ev_proxy and the backtester's defaults all load this file via
-# arc.backtest.costs.load_cost_model(). Changing a fee here needs no code change.
+# arc.costs.load_cost_model(). Changing a fee here needs no code change.
 #
 # Fees: Alpaca Securities "Brokerage Fee Schedule", revised 2026-09-17,
 #   https://files.alpaca.markets/disclosures/library/BrokFeeSched.pdf

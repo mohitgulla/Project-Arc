@@ -16,6 +16,8 @@ Selection (deterministic):
 * *exhausted*: every lookback session missing from the series already has an
   ``alpaca_backfill`` row in ``iv_skips`` (the backfill tried and could not rebuild
   it), so a re-run cannot add anything: not selected;
+* SPY / QQQ / IWM are also picked when the lookback has any gap left to try, however many
+  days they have (E32.4), so a day ``iv.record`` missed is rebuilt the next morning;
 * capped at ``max_tickers``.
 """
 
@@ -79,14 +81,15 @@ def select(
 ) -> tuple[list[str], list[Coverage], list[Coverage]]:
     """``(picked, short, exhausted)``: short names in *names* order, capped at *max_tickers*.
 
-    ``short`` lists every short name with something left to try (picked or not);
-    ``exhausted`` the short names whose every missing day is a recorded skip.
+    ``short`` lists every short name with something left to try (picked or not), and the
+    market-reference ETFs with a gap left to try; ``exhausted`` the short names whose every
+    missing day is a recorded skip.
     """
     short: list[Coverage] = []
     exhausted: list[Coverage] = []
     for t in names:
         c = coverage(store, t, lookback)
-        if not c.short(min_obs):
+        if not c.short(min_obs) and not (c.ticker in MARKET_REFERENCE and c.unskipped):
             continue
         (short if c.unskipped else exhausted).append(c)
     return [c.ticker for c in short[:max_tickers]], short, exhausted

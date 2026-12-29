@@ -7,9 +7,10 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from arc.backtest.costs import load_cost_model
 from arc.backtest.report import DEFAULT_R, closes_for, label_closes_for, run_report
+from arc.costs import load_cost_model
 from arc.data.history.store import ParquetHistoryStore
+from arc.research.cli import add_index_args, run_index
 
 if TYPE_CHECKING:
     import argparse
@@ -241,6 +242,11 @@ def add_backtest_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]
     from arc.backtest.study_cli import add_study_parser
 
     add_study_parser(bs)
+    ix = bs.add_parser(
+        "index",
+        help="Moved: same as `arc research index` (removed in E37.4)",
+    )
+    add_index_args(ix)
     rc = bs.add_parser(
         "recon",
         help="E7.22: replay live fills/proposals/exits/stances through the sim (read-only)",
@@ -250,11 +256,11 @@ def add_backtest_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]
     rc.add_argument("--arm", choices=["control", "all"], default="control")
     rc.add_argument("--data-dir", type=Path, default=Path("data"))
     rc.add_argument("--out", type=Path, default=Path("data/backtest/recon"))
-    rc.add_argument("--report", type=Path, default=Path("docs/RESEARCH/live-sim-recon.md"))
+    rc.add_argument("--report", type=Path, default=Path("data/reports/live-sim-recon.md"))
     rc.add_argument(
         "--reconciliation",
         type=Path,
-        default=Path("docs/RESEARCH/studies/reconciliation.json"),
+        default=Path("data/reports/reconciliation.json"),
         help="The Analyst's drift slot (E7.14/E7.15) the summary is written to",
     )
     rc.add_argument("--config", type=Path, default=None, help="Ranking config file")
@@ -547,6 +553,8 @@ def run_backtest_cli(args: argparse.Namespace) -> int:
         from arc.backtest.study_cli import run_study_cli
 
         return run_study_cli(args)
+    if getattr(args, "backtest_command", None) == "index":
+        return run_index(args)
     if getattr(args, "backtest_command", None) == "rank":
         return run_rank_cli(args)
     if getattr(args, "backtest_command", None) == "rank-compare":

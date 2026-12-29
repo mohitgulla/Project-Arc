@@ -29,6 +29,10 @@ only taken by jobs whose persona routes to a local model (D39; none today).
 D39 / E5.10 background lane: a job with ``lane: background`` is planned and claimed
 by the tick as above, then run by a detached ``arc routines run-claimed <run_id>``
 child (same ``_execute`` path), so the tick never waits on it.
+
+E29.4c / D142: on the live store a clicked ``approval`` is claimed by the tick and worked
+by a detached ``arc routines run broker --event <id>`` (the D34 path): its ladder may
+wait 15 min for the owner's in-app approval, and exits and kill switches must not.
 """
 
 from __future__ import annotations
@@ -49,9 +53,7 @@ from typing import TYPE_CHECKING, Any
 import structlog
 
 from arc.context.store import ContextSnapshot, ContextStore
-from arc.context.ttl import to_db
 from arc.monitoring.correlation import bind as bind_ids
-from arc.routines.conditions import evaluate_condition
 from arc.routines.config import JobKind, Lane, Notify
 from arc.routines.handlers import (
     Handler,
@@ -74,7 +76,9 @@ from arc.routines.runs import (
     owner_lock,
 )
 from arc.routines.schedule import catch_up_slots, catchup_deadline, slots_between
+from arc.rules.conditions import evaluate_condition
 from arc.utils.calendar import ET, now_et, session_phase
+from arc.utils.timestamps import to_db
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -83,7 +87,7 @@ if TYPE_CHECKING:
     from arc.llm_routing import LLMRouting
     from arc.routines.config import JobSpec, RoutinesConfig, StepSpec
 
-    # D39: (argv, env) -> pid of a detached child (arc.routines.spawn.spawn_detached).
+    # D39: (argv, env) -> pid of a detached child (arc.utils.spawn.spawn_detached).
     Spawner = Callable[[Sequence[str], Mapping[str, str] | None], int]
 
 log = structlog.get_logger(__name__)
@@ -294,6 +298,7 @@ class Dispatcher:
         self.last_loop_wall_ms: int | None = None  # D63: the latest loop chain's wall time
         # E5.2b: fresh wall clock handed to steps (None = the tick's frozen ``now``).
         self._clock = clock
+        self.quiet = False  # D218: the exit retry posts notices, no per-run summaries
         self._manifest_alerted = False
         self._loop_root_ts: str | None = None  # D36: set while a loop chain's root is open
         self._loop_no_change = (
@@ -613,7 +618,7 @@ class Dispatcher:
         )
         if claimed is None:
             return Outcome(d.job, d.slot, "duplicate", "already ran for this slot")
-        from arc.routines.spawn import arc_command
+        from arc.utils.spawn import arc_command
 
         argv = arc_command(self.run_env, ["routines", "run-claimed", claimed.run_id])
         assert self._spawner is not None  # _background() checked it
@@ -665,7 +670,7 @@ class Dispatcher:
             self.state.delete(_BG_OWNER.format(run=run_id))
 
     def _own_claim(self, run_id: str) -> bool:
-        from arc.context.ttl import to_db
+        from arc.utils.timestamps import to_db
 
         with self.conn:
             cur = self.conn.execute(
@@ -717,7 +722,7 @@ class Dispatcher:
             self._sleep(min(2.0, max(0.0, deadline - time.monotonic())) or 0.01)
 
     def _running_sources(self, now: _dt.datetime) -> list[str]:
-        from arc.context.ttl import to_db
+        from arc.utils.timestamps import to_db
 
         names = [n for n, spec in self.routines.sources.items() if spec.lane is Lane.BACKGROUND]
         if not names:
@@ -1714,7 +1719,9 @@ class Dispatcher:
         if in_loop_thread and run.step_index == 0:
             # D36 thread item 1: the Scalp context Research read, before its own card.
             posts.append(self._post_scalp_context(now, ctx))
-        if notify is Notify.QUIET:
+        if self.quiet:  # D218: notices only
+            log.info("routines.quiet", job=run.job, run_id=run.run_id, summary=summary)
+        elif notify is Notify.QUIET:
             new_docs = result.metrics.get("new_docs")
             self.heartbeats.queue_source(
                 run.job, summary, new_docs=new_docs if isinstance(new_docs, int) else None
@@ -1910,6 +1917,8 @@ class Dispatcher:
           Broker subprocess owns it, until E6.2e reclaims it (*reclaimed*: its
           Broker never started within ``tick.dispatch_grace``). A reclaimed
           approval past its proposal's TTL lapses on the record instead of running.
+        - E29.4c: on the live store an ``approval`` is handed to its own Broker process
+          the same way (:meth:`_spawn_approval`); on paper it runs here, inline.
         - An ``approval`` that arrives (or is still waiting) while halted is
           ``deferred`` until its proposal's ``expires_at``; after ``!resume`` inside
           that TTL the Broker runs. Past it the event is consumed with a journal
@@ -1927,6 +1936,9 @@ class Dispatcher:
                 out.extend(held)
                 continue
             env = {**ev.payload, "session": session_phase(now), "event": ev.name}
+            if self._detached_approval(ev, env):
+                out.extend(self._spawn_approval(ev, now))
+                continue
             results = self._fire(ev.name, env, ev.created_at, now, 0, event=ev)
             if any(o.status == "deferred" for o in results):
                 out.extend(results)
@@ -1935,6 +1947,60 @@ class Dispatcher:
             self.state.delete(_HALT_DEFERRED.format(event=ev.id))
             out.extend(results)
         return out
+
+    def _detached_approval(self, ev: RoutineEvent, env: dict[str, Any]) -> bool:
+        """E29.4c: True when *ev* is a live approval the Broker works in its own process.
+
+        Without a spawner (tests, replays) it runs inline, like the D39 lane.
+        """
+        from arc.store.identity import is_live_store
+
+        if ev.name != "approval" or self._spawner is None or not is_live_store(self.conn):
+            return False
+        jobs = self.routines.jobs()
+        fires = [
+            r.run
+            for r in self.routines.triggers_for(ev.name)
+            if r.run in jobs and evaluate_condition(r.condition, env)
+        ]
+        return fires == ["broker"]
+
+    def _spawn_approval(self, ev: RoutineEvent, now: _dt.datetime) -> list[Outcome]:
+        """E29.4c: claim *ev*, then hand it to ``arc routines run broker --event <id>``.
+
+        Claim before spawn, as in ``broker.execute`` (D34), so no other tick starts a
+        second ladder. A failed spawn releases the claim: the next tick retries, and past
+        the proposal's TTL the approval lapses on the record. A child that dies before it
+        claims its run is reclaimed by E6.2e.
+        """
+        from arc.broker.ladder_job import broker_command
+
+        assert self._spawner is not None  # _detached_approval() checked it
+        tick_id = structlog.contextvars.get_contextvars().get("tick_id")
+        # The grace counts from the spawn, not from the start of a long tick.
+        at = self._clock() if self._clock else now
+        if not self.events.dispatch(ev.id, by=str(tick_id or "tick"), now=at):
+            return [Outcome("broker", ev.created_at, "duplicate", "event already dispatched")]
+        try:
+            pid = self._spawner(broker_command(self.run_env, ev.id), _child_env())
+        except Exception as exc:  # noqa: BLE001 - alerted; the event stays retryable
+            self.events.release(ev.id)
+            error = f"spawn failed: {type(exc).__name__}: {exc}"
+            log.error("routines.spawn_failed", job="broker", event_id=ev.id, error=error)
+            self.heartbeats.alert(now, "broker", error)
+            failed = Outcome("broker", ev.created_at, "failed", error)
+            return [failed, *(self._reclaimed_lapse(ev, now) or [])]
+        self.state.delete(_HALT_DEFERRED.format(event=ev.id))
+        log.info("routines.spawned", job="broker", event_id=ev.id, pid=pid)
+        return [
+            Outcome(
+                "broker",
+                ev.created_at,
+                "spawned",
+                f"live approval; own Broker process, pid {pid}",
+                metrics={"pid": pid},
+            )
+        ]
 
     def _halt_targets(self, ev: RoutineEvent) -> list[str]:
         """Jobs *ev* would start that a halt stops (not ``halt_exempt``)."""
@@ -2063,13 +2129,14 @@ class Dispatcher:
         """``arc routines run <job> --event <id>``: run *job* for one queued event.
 
         Used by the in-chain ``broker.execute`` step to hand an auto-approved proposal to
-        a Broker subprocess. The run joins the chain (``chain_run_id``, next step
+        a Broker subprocess, and by a live tick for a clicked approval (E29.4c, no
+        chain). With a chain, the run joins it (``chain_run_id``, next step
         index) so ``arc context trace <chain>`` shows it, holds a per-event lock
         (``<job>:<event id>``) rather than the job's lock, and never the LLM lock, so
         ladders run in parallel with the next loop.
 
-        E6.2d: the event is normally already ``dispatched`` (claimed by ``broker.execute``
-        before the spawn); that is accepted. The run is keyed by the event id, so a
+        E6.2d: the event is normally already ``dispatched`` (claimed by whoever
+        spawned this process); that is accepted. The run is keyed by the event id, so a
         second invocation for the same event is a ``duplicate`` and never a second
         ladder. A consumed event is refused. While halted (and *job* is not
         ``halt_exempt``) nothing runs: the event is released back to the tick's
@@ -2125,6 +2192,9 @@ class Dispatcher:
         if found is None:
             msg = f"unknown job {job!r}"
             raise KeyError(msg)
+        if not self.routines.runs(job):
+            msg = f"{job} does not run on the live store (config/live_inputs.yaml)"
+            raise KeyError(msg)
         if chain and not fresh:
             failed = self.runs.latest_failed_chain(job, now.date())
             if failed:
@@ -2132,7 +2202,7 @@ class Dispatcher:
         outcomes: list[Outcome] = []
         if found[0] is JobKind.PERSONA and found[1].after_sources:
             for source in self.routines.sources:
-                if self.routines.sources[source].enabled:
+                if self.routines.sources[source].enabled and self.routines.runs(source):
                     outcomes.extend(self.run_job(source, now, reason="manual", now=now))
         return outcomes + self.run_job(job, now, reason="manual", now=now, chain=chain)
 

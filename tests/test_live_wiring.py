@@ -45,6 +45,12 @@ def live_cfg(**kw: object) -> ArcSettings:
         )
 
 
+@pytest.fixture(autouse=True)
+def _no_host_scan(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The kill switches never read this machine's real agent configs in tests."""
+    monkeypatch.setattr("arc.broker.robinhood.foreign_clients.scan_local_agent_configs", lambda: [])
+
+
 def _mem() -> sqlite3.Connection:
     c = connect(":memory:")
     migrate(c)
@@ -63,6 +69,7 @@ def test_committed_caps_are_the_owner_decisions() -> None:
     assert lim.daily_loss_halt_pct == D("0.10")
     assert lim.equity_floor == D(2000)
     assert lim.expect_trade_approvals is True
+    assert lim.approval_wait_seconds == 900  # E29.4b
 
 
 @pytest.mark.parametrize(
@@ -74,6 +81,7 @@ def test_committed_caps_are_the_owner_decisions() -> None:
         ("max_contracts", 6),
         ("daily_loss_halt_pct", 0.21),
         ("equity_floor", 999),
+        ("approval_wait_seconds", 1201),
     ],
 )
 def test_no_file_or_override_passes_a_hard_limit(key: str, value: object) -> None:
@@ -249,6 +257,7 @@ def _wrap(data: dict[str, Any]) -> dict[str, Any]:
 def fake() -> Iterator[FakeRobinhood]:
     with FakeRobinhood() as f:
         f.tool_answers["get_option_orders"] = _wrap({"orders": [], "next": None})
+        f.tool_answers["get_equity_orders"] = _wrap({"orders": [], "next": None})
         f.tool_answers["get_trade_approvals"] = _wrap({"approvals": [], "next": None})
         f.tool_answers["get_option_positions"] = _wrap({"positions": [], "next": None})
         f.tool_answers["get_portfolio"] = _wrap(
@@ -291,11 +300,75 @@ def test_halt_cancels_only_arcs_working_orders(fake: FakeRobinhood, tmp_path: Pa
     assert [a["order_id"] for a in _calls(fake, "cancel_option_order")] == ["o-arc"]
 
 
+def test_stop_opens_leaves_closing_orders_working(fake: FakeRobinhood, tmp_path: Path) -> None:
+    """E34.4: exits still run under `!stop opens`, so a working close is not cancelled."""
+    conn = _mem()
+    b = _broker(fake, conn, tmp_path)
+    repo = IntentRepo(conn)
+    for name, effects in {
+        "open": ["open", "open"], "close": ["close", "close"], "mixed": ["close", "open"],
+        "unknown": [],
+    }.items():  # fmt: skip
+        legs = [{"position_effect": e} for e in effects]
+        repo.create(ref_id=f"ref-{name}", mode="live", request={"legs": legs}, now=PRE)
+    orders = [
+        {"id": f"o-{n}", "ref_id": f"ref-{n}", "state": "confirmed"}
+        for n in ("open", "close", "mixed", "unknown")
+    ]
+    fake.tool_answers["get_option_orders"] = _wrap({"orders": orders, "next": None})
+    assert b.cancel_open_orders(opens_only=True) == 3
+    sent = [a["order_id"] for a in _calls(fake, "cancel_option_order")]
+    assert sent == ["o-open", "o-mixed", "o-unknown"]
+
+
+def test_stop_opens_leaves_a_pending_close_approval(fake: FakeRobinhood, tmp_path: Path) -> None:
+    conn = _mem()
+    b = _broker(fake, conn, tmp_path)
+    repo = IntentRepo(conn)
+    for name in ("open", "close"):
+        legs = [{"position_effect": name}]
+        repo.create(ref_id=f"ref-{name}", mode="live", request={"legs": legs}, now=PRE)
+        conn.execute(
+            "UPDATE robinhood_order_intents SET approval_id = ? WHERE ref_id = ?",
+            (f"ap-{name}", f"ref-{name}"),
+        )
+    conn.commit()
+    pending = [
+        {"approval_id": f"ap-{n}", "state": "APPROVAL_STATE_PENDING"}
+        for n in ("open", "close", "owner")
+    ]
+    fake.tool_answers["get_trade_approvals"] = _wrap({"approvals": pending, "next": None})
+    fake.tool_answers["decline_trade_approval"] = _wrap({})
+    assert b.decline_own_pending(opens_only=True) == 1
+    assert [a["approval_id"] for a in _calls(fake, "decline_trade_approval")] == ["ap-open"]
+
+
+@pytest.mark.parametrize(
+    ("text", "want"), [("!stop opens", [True]), ("!stop all", [False]), ("!resume", [])]
+)
+def test_the_slack_command_says_which_orders_to_cancel(
+    text: str, want: list[bool], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from arc import cli
+
+    seen: list[bool] = []
+
+    def cancel(*, opens_only: bool) -> str:
+        seen.append(opens_only)
+        return "Robinhood: done"
+
+    monkeypatch.setattr(cli, "_cancel_live_orders", cancel)
+    monkeypatch.setenv("ARC_ENV", "paper")
+    db = ["--db", str(tmp_path / "a.db"), "--engine-db", str(tmp_path / "none.db")]
+    assert cli.main(["slack-command", "--user", "U1", "--text", text, *db]) == 0
+    assert seen == want
+
+
 def test_cancel_venue_orders_never_raises() -> None:
     from arc.live_safety import cancel_venue_orders
 
     class Boom:
-        def cancel_open_orders(self) -> int:
+        def cancel_open_orders(self, *, opens_only: bool = False) -> int:
             raise RuntimeError("down")
 
     assert "FAILED" in cancel_venue_orders(Boom())
@@ -382,7 +455,7 @@ def _exec(conn: sqlite3.Connection, phash: str, at: dt.datetime) -> None:
 
 
 def test_live_opens_today_counts_this_et_day_only() -> None:
-    from arc.pipeline.market import live_opens_today
+    from arc.book.account import live_opens_today
 
     conn = _mem()
     paper = ArcSettings(_env_file=None)  # type: ignore[call-arg]
@@ -403,8 +476,8 @@ def test_live_opens_today_counts_this_et_day_only() -> None:
 def test_first_live_day_baseline_lets_the_gate_evaluate(
     fake: FakeRobinhood, tmp_path: Path
 ) -> None:
+    from arc.book.account import account_baseline, account_snapshot
     from arc.gate.rules import RuleCode
-    from arc.pipeline.market import account_baseline, account_snapshot
     from tests.test_gate import codes, run
     from tests.test_gate_live_limits import one
 
@@ -424,6 +497,45 @@ def test_first_live_day_baseline_lets_the_gate_evaluate(
     assert account_baseline(late, info2, MID) is None
     snap2 = account_snapshot(info2, MID, baseline=None, live_opens_today=0)
     assert RuleCode.DAILY_LOSS.value in codes(run(one(), snap2, config=live_cfg()))
+
+
+def test_research_portfolio_context_accepts_the_venue_baseline(
+    fake: FakeRobinhood, tmp_path: Path
+) -> None:
+    """Research's account view builds on live, where the baseline is ``venue_sod``."""
+    from arc.pipeline.env import PipelineEnv
+    from arc.pipeline.portfolio_context import build_portfolio_context
+
+    conn = _mem()
+    info = _broker(fake, conn, tmp_path, now=PRE).account()
+    env = PipelineEnv.fixtures()
+    env.account = lambda: info
+    env.positions = lambda: []
+    pc = build_portfolio_context(
+        conn, env, live_cfg(), info=info, now=MID, halted=False, budget_tier="normal"
+    )
+    assert pc.account.prev_close_source == "venue_sod"
+    assert pc.account.prev_close == 5000.0
+    assert pc.account.day_pnl == 0.0
+    assert type(pc).model_validate_json(pc.model_dump_json()) == pc  # stored and re-read
+
+
+def test_portfolio_account_accepts_every_baseline_source() -> None:
+    from typing import get_args
+
+    from arc.positions.portfolio import PortfolioAccount
+    from arc.reconcile.baseline import BaselineSource
+
+    for source in get_args(BaselineSource):
+        acct = PortfolioAccount(
+            equity=5000.0,
+            prev_close_source=source,
+            cash=5000.0,
+            buying_power=5000.0,
+            halted=False,
+            order_budget_tier="normal",
+        )
+        assert acct.prev_close_source == source
 
 
 @pytest.mark.parametrize(

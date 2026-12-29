@@ -27,7 +27,8 @@ Cron pre-run gate (no args):
      synced against the registry by ``proposal_ref``), ranked by value; arm capacity per area; the
      sessions-needed grid at K=3 (``arc experiment plan --k 3``, D108); the idea-seed leads
      not yet proposed or dropped; quick changes shipped since the last run (to
-     review); and strategy PRs merged since the last run with their XP-advisory line.
+     review); and strategy PRs merged since the last run with their Study / Fix line
+     (E34.6; before it, their XP-advisory line).
      E7.15 (D84) adds, read-only: the backtest studies (``data/backtest/ledger.jsonl`` +
      ``docs/RESEARCH/studies/*.json``, each spec's hash from ``arc backtest study show
      --json``), the E7.9 checkpoints and the E7.14 backtest<->live drift. A holdout
@@ -291,7 +292,13 @@ MAX_ARMS_KEY = "experiments.runner.max_parallel_arms"
 # XP-1 A/A write-up documents, labelled as such.
 AA_DOC = Path("docs") / "RESEARCH" / "experiments" / "XP-1-aa.md"
 AA_DOC_SIGMA_RE = re.compile(r"sigma\(d_t\)\s*=\s*([0-9.]+)%\s*of t0 equity")
+# Lines of the rule before E34.6; still read for PRs from that time.
 MERGED_PR_LINE_RE = re.compile(r"^\s*(XP-advisory|Experiment|Flag|Lane):.*$", re.MULTILINE)
+# D86 (E34.6): copied from scripts/strategy_lane_check.py, which this script cannot import.
+# tests/test_analyst_gate.py runs both on the same bodies.
+STUDY_RE = re.compile(r"^\s*(?:[-*>]\s*)?study\s*:(.*)$", re.I | re.M)
+FIX_RE = re.compile(r"^\s*(?:[-*>]\s*)?fix\s*:(.*)$", re.I | re.M)
+NO_REASON_RE = re.compile(r"^(<.*>|none|n/?a|tbd|todo|-*)\.?$", re.I)
 
 # ---- E21.3 (D86): quick changes (ship now, no XP), reviewed by the next run ----
 MAX_QUICK_CHANGES = 3
@@ -301,7 +308,11 @@ QC_EVIDENCE = ("live", "flaw", "cost-model", "xp-winner")
 QC_FIELDS = ("change", "kind", "evidence_kind", "expected_effect", "risk", "rollback", "apply")
 QC_REVIEW = ("keep", "roll-back", "too-early")
 QC_CONFIG_PREFIXES = ("!arc config set ", "arc config set ")
-QC_PR_LINE = "XP-advisory: none — Analyst quick change"
+# The PR body line that traces a shipped code change back to its A-<n>.
+QC_TRACE = "Analyst quick change A-"
+# What a draft card may not ask for. Any "fix:" counts, because CI accepts it in any case.
+QC_ASKS_ADVISORY_RE = re.compile(r"\bxp-advisory\s*:", re.I)
+QC_ASKS_FIX_RE = re.compile(r"\bfix\s*:", re.I)
 QC_REVIEW_STATUS = {"keep": "kept", "roll-back": "rolled-back"}
 # E21.2 (D86): the idea seed. `#` comment lines, then JSON (valid YAML; stdlib has no YAML).
 IDEA_SEED_FILE = "idea_seed.yaml"
@@ -1275,6 +1286,32 @@ def validate_proposal(
     return errs
 
 
+def lane_ask(evidence_kind: str | None) -> str:
+    """The line the ``strategy-lane`` CI check wants when a change touches a file it covers."""
+    return "Fix: <reason>" if evidence_kind == "flaw" else "Study: <name>"
+
+
+def validate_qc_card(body: str, evidence_kind: str | None, i: int) -> list[str]:
+    """What a code quick change's draft card may ask for in the PR body (D86, E34.6). Whether
+    the change touches a covered file, and whether the study fits, is for CI to check."""
+    where = f"findings[{i}] draft_card.body"
+    body = re.sub(r"\*\*|__|`", "", body)
+    errs = []
+    if QC_TRACE not in body:
+        errs.append(f"{where} must ask for the PR line `{QC_TRACE}<n>`")
+    if QC_ASKS_ADVISORY_RE.search(body):
+        errs.append(
+            f"{where} asks for the retired `XP-advisory:` line; if the change touches a file the "
+            f"strategy-lane check covers, ask for `{lane_ask(evidence_kind)}`"
+        )
+    if evidence_kind != "flaw" and QC_ASKS_FIX_RE.search(body):
+        errs.append(
+            f"{where} asks for `Fix:`, which is only for evidence_kind flaw (D86); ask for "
+            "`Study: <name>`, and reword any other 'fix:' in the text"
+        )
+    return errs
+
+
 def validate_quick_change(f: dict, i: int) -> list[str]:
     """A ``quick-change`` finding: ship now, no XP; the next run reviews it (D86)."""
     where = f"findings[{i}] quick_change"
@@ -1317,10 +1354,8 @@ def validate_quick_change(f: dict, i: int) -> list[str]:
                 f"findings[{i}] a code/YAML quick change is action new-card with draft_card "
                 "title and body (shipped with `create A-<n>`)"
             )
-        elif QC_PR_LINE not in str(draft.get("body")):
-            errs.append(
-                f"findings[{i}] draft_card.body must ask for the PR line `{QC_PR_LINE} A-<n>`"
-            )
+        else:
+            errs += validate_qc_card(str(draft["body"]), ev, i)
     watch = q.get("watch")
     if (
         not isinstance(watch, dict)
@@ -4482,7 +4517,9 @@ def cmd_ship(p: Paths, aid: str, note: str, now: dt.datetime) -> int:
         print(f"apply (owner, in Slack): {q['apply']}")
     else:
         print(
-            f"apply: `create {aid}` (draft card; PR body `{QC_PR_LINE} {aid}`)\n"
+            f"apply: `create {aid}` (draft card; PR body `{QC_TRACE}{aid[2:]}`, plus "
+            f"`{lane_ask(q.get('evidence_kind'))}` if the change touches a file the strategy-lane "
+            "check covers)\n"
             f"plan: {q.get('apply')}"
         )
     print(f"rollback: {q.get('rollback')}")
@@ -5270,9 +5307,28 @@ def regime_panel_lines(text: str, run_dir: Path) -> list[str]:
     return out
 
 
+def parse_study_fix(body: str) -> tuple[tuple[str, ...], str | None]:
+    """``(studies, fix)``, the same result as ``parse_body`` in the strategy-lane CI check."""
+    body = re.sub(r"\*\*|__|`", "", body.replace("\r", ""))
+    names = [n for m in STUDY_RE.findall(body) for n in re.split(r"[,\s]+", m) if n]
+    reasons = [m.strip() for m in FIX_RE.findall(body)]
+    real = [r for r in reasons if not NO_REASON_RE.match(r)]
+    return tuple(dict.fromkeys(names)), real[0] if real else None
+
+
+def lane_lines(body: str) -> list[str]:
+    """The Study / Fix lines of a PR body, then the lines of the rule before E34.6. Nothing
+    else of the body is passed on."""
+    studies, fix = parse_study_fix(body)
+    out = ["Study: " + ", ".join(studies)] if studies else []
+    out += [f"Fix: {fix}"] if fix else []
+    return out + [m.group(0).strip() for m in MERGED_PR_LINE_RE.finditer(body)]
+
+
 def merged_pr_lines(p: Paths, since: str | None, run_dir: Path) -> list[str]:
-    """Strategy PRs merged since the last run with their XP-advisory / lane lines (D86): an
-    advisory-flagged PR is a lead for a proposal. Read-only ``gh``; skipped without it."""
+    """Strategy PRs merged since the last run with their Study / Fix line (D86, E34.6), which
+    says why the change shipped. A PR from before E34.6 shows its XP-advisory / lane lines
+    instead. Read-only ``gh``; skipped without it."""
     if not p.gh or not since:
         return ["- skipped (no gh, or first run)"]
     day = since[:10]
@@ -5303,8 +5359,8 @@ def merged_pr_lines(p: Paths, since: str | None, run_dir: Path) -> list[str]:
             text += "\n" + r.stderr
     except (subprocess.TimeoutExpired, FileNotFoundError) as e:
         text, code = str(e), 1
-    (run_dir / "merged-prs.log").write_text(text)
-    if code:
+    if code:  # the log holds the error only, never the PR bodies
+        (run_dir / "merged-prs.log").write_text(text)
         return [f"- gh failed (exit {code}; see {run_dir}/merged-prs.log)"]
     try:
         prs = json.loads(text)
@@ -5312,14 +5368,14 @@ def merged_pr_lines(p: Paths, since: str | None, run_dir: Path) -> list[str]:
         return ["- gh returned no JSON"]
     out = []
     for pr in sorted(prs, key=lambda x: x.get("mergedAt") or ""):
-        lines = [m.group(0).strip() for m in MERGED_PR_LINE_RE.finditer(pr.get("body") or "")]
+        lines = lane_lines(pr.get("body") or "")
         if not lines:
             continue
         out.append(
             f"- #{pr['number']} {clip(pr['title'], 90)} (merged {pr.get('mergedAt', '')[:10]}): "
             + " | ".join(clip(x, 160) for x in lines[:3])
         )
-    return out or ["- none with an XP-advisory / lane line"]
+    return out or ["- none with a Study / Fix line (or an older XP-advisory / lane line)"]
 
 
 def ledger_lines(ledger: dict) -> list[str]:
@@ -5578,7 +5634,8 @@ def build_context(
         "too-early)",
         *review_lines(ledger),
         "",
-        "## Strategy PRs merged since the last run (XP-advisory lines are proposal leads)",
+        "## Strategy PRs merged since the last run (Study / Fix says why each shipped, not a "
+        "proposal lead)",
         *merged,
         "",
         "## Scorecard attribution, this week",

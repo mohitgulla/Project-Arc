@@ -1,0 +1,11 @@
+# E30.2 (D146): exercises every part of the index study harness. NOT a study: E30.3 fixes
+# its own cells. Run: arc backtest index --spec config/index_studies/harness-check.yaml
+name: harness-check
+question: Does the harness price every supported structure, width and DTE from raw quotes?
+underlyings: [SPY, QQQ, IWM]
+structures:
+  - {kind: bull_put, delta: 0.30}
+  - {kind: bull_call, delta: 0.50, anchor: long}
+  - {kind: iron_condor, delta: 0.16}
+widths: [5, 3, 2]
+dte_targets: [14, 30, 45]

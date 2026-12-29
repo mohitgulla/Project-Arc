@@ -27,7 +27,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from arc.backtest.costs import CostModel  # noqa: TC001 - runtime default arg type
+from arc.costs import CostModel  # noqa: TC001 - runtime default arg type
 from arc.exits.policy import ExitConfig, ExitReason, ResolvedRules, resolve_rules
 from arc.exits.position import OpenPosition, PositionMarks, evaluate_position
 from arc.models import Structure  # noqa: TC001 - pydantic field

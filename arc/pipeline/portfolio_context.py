@@ -22,7 +22,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import structlog
-import yaml
 from pydantic import ConfigDict
 
 from arc.gate.caps import AllocTier, OpenRisk, alloc_tier, deployed_max_loss
@@ -43,6 +42,7 @@ from arc.positions.portfolio import (
 )
 from arc.structures import parse_occ, structure_stance
 from arc.utils.calendar import ET, dte_calendar
+from arc.utils.yamlload import safe_load
 
 if TYPE_CHECKING:
     import sqlite3
@@ -89,7 +89,7 @@ UNKNOWN_SECTOR = "unknown"
 def load_sectors(path: Path | str | None = None) -> dict[str, str]:
     """``ticker -> sector`` from ``config/sectors.yaml`` (unknown names map to ``unknown``)."""
     p = Path(path) if path is not None else DEFAULT_SECTORS_PATH
-    data = yaml.safe_load(p.read_text()) or {}
+    data = safe_load(p.read_text()) or {}
     out: dict[str, str] = {}
     for sector, tickers in (data.get("sectors") or {}).items():
         for t in tickers or []:
@@ -107,7 +107,7 @@ def load_sector_etfs(path: Path | str | None = None) -> dict[str, str]:
     ``sectors:`` and every value a ticker (raises ``ValueError`` otherwise).
     """
     p = Path(path) if path is not None else DEFAULT_SECTORS_PATH
-    data = yaml.safe_load(p.read_text()) or {}
+    data = safe_load(p.read_text()) or {}
     sectors = set((data.get("sectors") or {}).keys())
     out: dict[str, str] = {}
     for sector, etf in (data.get("sector_etf") or {}).items():
@@ -125,7 +125,7 @@ def load_industries(path: Path | str | None = None) -> dict[str, str]:
     two industries is a config error.
     """
     p = Path(path) if path is not None else DEFAULT_SECTORS_PATH
-    data = yaml.safe_load(p.read_text()) or {}
+    data = safe_load(p.read_text()) or {}
     out: dict[str, str] = {}
     for industry, tickers in (data.get("industries") or {}).items():
         for t in tickers or []:
@@ -264,7 +264,7 @@ def _computed_review(
     from arc.positions.marks import stored_peak_pnl
 
     try:
-        priced = price_close(env.market, st, as_of=today, r=settings.scanner_risk_free_rate)
+        priced = price_close(env.market, st, as_of=today)
         peak = (
             None
             if conn is None
@@ -434,7 +434,7 @@ def build_portfolio_context(
 ) -> PortfolioContext:
     """Assemble Research's portfolio view from the audit DB and the market.
 
-    *portfolio* is the gate ``Portfolio`` (:func:`arc.pipeline.market.build_portfolio`)
+    *portfolio* is the gate ``Portfolio`` (:func:`arc.book.open_book.build_portfolio`)
     when the caller could value the book; its net Greeks are used. Otherwise Greeks
     are the sum of each structure's as-opened Greeks (``greeks_source=as_opened``).
 
@@ -447,7 +447,7 @@ def build_portfolio_context(
     *reviews_out* (when given) collects the ``computed`` reviews (no fresh stored
     one), keyed by structure id, for the caller to store as ``position_review``.
     """
-    from arc.pipeline.market import account_baseline
+    from arc.book.account import account_baseline
     from arc.reconcile.baseline import day_pnl
     from arc.store.execution import OpenStructureRepo
 
@@ -507,7 +507,7 @@ def build_portfolio_context(
     open_pnl = 0.0
     earnings: Mapping[str, _dt.date | None] = {}
     if facts:
-        from arc.pipeline.market import next_earnings
+        from arc.book.gate_inputs import next_earnings
 
         earnings = next_earnings(conn, sorted({str(r["ticker"]) for r in rows}), today)
     fsnap = facts_snapshot if facts_snapshot is not None else snapshot

@@ -69,7 +69,7 @@ import structlog
 
 from arc.approvals.card import CardView, render_card, render_resolved, ticker_of
 from arc.approvals.trail import load_trail
-from arc.context.ttl import from_db, require_aware, to_db
+from arc.config import ArcEnv
 from arc.gate.rules import proposal_hash as hash_proposal
 from arc.journal.reasons import Choice, JournalPersona, ReasonCode, Stage
 from arc.journal.scorecard import (
@@ -82,6 +82,7 @@ from arc.journal.store import JournalStore
 from arc.models import ApprovalDecision, ApprovalRecord, GateDecision, Proposal
 from arc.structures import is_defined_risk
 from arc.utils.calendar import ET
+from arc.utils.timestamps import from_db, require_aware, to_db
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -441,6 +442,7 @@ class ApprovalService:
                 else (_gated_note(gated) if gated is not None else reason),
                 trail=load_trail(self.conn, phash, row["ticker"], ml=self.settings.ml_card_line),
                 kind=row["kind"],
+                live=self.settings.env is ArcEnv.LIVE,
             )
             day_date = _dt.date.fromisoformat(row["day"])
             posted = self._post(day_date, view, phash)
@@ -525,6 +527,7 @@ class ApprovalService:
                 note=self._pending_note(phash),
                 trail=load_trail(self.conn, phash, req.ticker, ml=self.settings.ml_card_line),
                 kind=self._kind(phash),
+                live=self.settings.env is ArcEnv.LIVE,
             )
             posted = self._post(_dt.date.fromisoformat(req.day), view, phash, quiet=True)
             if posted is None:

@@ -24,6 +24,8 @@ _FAKE_LIVE = Path(__file__)
 def _env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("arc.config._LIVE_ENV_PATH", _FAKE_LIVE)
     monkeypatch.delenv("ARC_DB_PATH", raising=False)
+    # The fixture store has no betas; a live store drops such names (tests/test_live_inputs.py).
+    monkeypatch.setattr("arc.pipeline.steps.missing_betas", lambda *_a: [])
 
 
 def _sizing(conn: sqlite3.Connection) -> tuple[int, dict[str, object]]:

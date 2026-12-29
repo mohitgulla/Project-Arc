@@ -1,7 +1,7 @@
 // E8.8b (D48): Overview status row model, Greeks used/cap, and the "Orders today" grep.
 import { describe, expect, it } from "vitest";
 
-import { accountLabel, envLabel, haltWhen, shortAge, statusRow, statusWord, stripTone, usedOfCap, type Overview } from "./overview";
+import { accountLabel, envLabel, haltLines, haltWhen, shortAge, statusRow, statusWord, stripTone, usedOfCap, type Overview } from "./overview";
 
 const NOW = Date.parse("2026-09-28T19:40:00Z"); // Mon 15:40 ET
 const min = (m: number) => new Date(NOW - m * 60_000).toISOString();
@@ -105,6 +105,18 @@ describe("E8.8b status row", () => {
       CTX,
     );
     expect(full[1]).toMatchObject({ label: "HALTED", tone: "neg" });
+  });
+
+  it("E34.4: with two halts, every one is listed with scope, reason, actor and start", () => {
+    const h = { id: "a", kind: "manual", scope: "all", reason: "mismatch", actor: "arc:reconcile", at: min(70), active: true };
+    const s = status({
+      halted: true, active_halts: 2, halt: h, halts: [h, { ...h, id: "b", scope: "opens", reason: "not flat", actor: "arc:expiry" }],
+    } as Partial<Overview["status"]>).status;
+    expect(haltLines(s).map((l) => l.text)).toEqual([
+      "Everything (exits too) · mismatch · arc:reconcile · since Mon 09-28 14:30",
+      "Opens only (exits run) · not flat · arc:expiry · since Mon 09-28 14:30",
+    ]);
+    expect(haltLines({ ...s, halts: [h] } as Overview["status"])).toEqual([]);
   });
 
   it("stale or non-ok heartbeats turn --warn (no pill), with the threshold in the title", () => {

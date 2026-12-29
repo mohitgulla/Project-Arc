@@ -37,8 +37,8 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
-from arc.routines.handlers import JobResult, JobSkippedError
-from arc.routines.spawn import arc_command, spawn_detached
+from arc.jobs import JobResult, JobSkippedError
+from arc.utils.spawn import arc_command, spawn_detached
 
 if TYPE_CHECKING:
     import sqlite3
@@ -49,8 +49,8 @@ if TYPE_CHECKING:
     from arc.config import TickRules
     from arc.data.base import MarketDataProvider
     from arc.execution.ladder import ExecutionOutcome
+    from arc.jobs import JobContext, RunEnv
     from arc.models import GateDecision, Proposal
-    from arc.routines.handlers import JobContext, RunEnv
     from arc.slack.blocks import CardView
 
 __all__ = [
@@ -211,10 +211,10 @@ def broker_card(
     card reads "Filled on attempt k+1 of max_steps+1" (D28: attempts, not steps).
     The planned ladder is drawn on the order's exchange grid (D66, *ticks*).
     """
+    from arc.broker.reports import BrokerPlan, ImprovementStep
     from arc.config import TickRules as _TickRules
     from arc.execution.ladder import reprice_note
     from arc.gate.ticks import legs_grid
-    from arc.personas.schemas import BrokerPlan, ImprovementStep
     from arc.slack.digests import ExecutionResult
     from arc.slack.digests import broker_card as render_card
 
@@ -267,19 +267,31 @@ def priced_at_of(conn: sqlite3.Connection, proposal_hash: str) -> _dt.datetime |
 
 
 def fresh_mid_of(
-    market: MarketDataProvider, proposal: Proposal, *, as_of: _dt.date, r: float
+    market: MarketDataProvider,
+    proposal: Proposal,
+    *,
+    as_of: _dt.date,
+    r: float,
+    close_ticks: TickRules | None = None,
 ) -> Callable[[], Decimal | None]:
     """A thunk that re-prices the proposal's legs at the current mid (D34 freshness).
 
-    Uses :func:`arc.pipeline.market.price_structure` with ``require_iv=False``: an
-    execution needs mids only. ``None`` when any leg has no usable quote.
+    Uses :func:`arc.book.pricing.price_structure` with ``require_iv=False``: an
+    execution needs mids only. ``None`` when any leg has no usable quote. *close_ticks*
+    (the settings' tick rules) marks a close: D218 pricing, held at the close's cap.
     """
-    from arc.pipeline.market import price_structure
+    from arc.book.pricing import price_close_legs, price_structure
+    from arc.gate.rules import close_limit
+    from arc.gate.ticks import legs_grid
 
     legs = [(leg.occ_symbol, leg.side, leg.ratio) for leg in proposal.structure.legs]
 
     def _mid() -> Decimal | None:
         try:
+            if close_ticks is not None:
+                st = price_close_legs(market, legs, as_of=as_of).structure
+                mid = Decimal(st.net_debit_credit)
+                return close_limit(mid, st.legs, legs_grid(st.legs, close_ticks))
             priced = price_structure(market, legs, as_of=as_of, r=r, require_iv=False)
         except LookupError as exc:
             log.warning("broker.reprice_no_quote", error=str(exc))
@@ -336,14 +348,23 @@ def broker_execute(
     quotes = regate = None
     approval = approval_record(ctx.conn, phash)
     if market is not None:
+        close_ticks = ctx.settings.ticks if kind == "close" else None  # D218 pricing
         fresh_mid = fresh_mid_of(
-            market, proposal, as_of=clock().date(), r=ctx.settings.scanner_risk_free_rate
+            market,
+            proposal,
+            as_of=clock().date(),
+            r=ctx.settings.scanner_risk_free_rate,
+            close_ticks=close_ticks,
         )
         if ctx.settings.execution_regate_max > 0:  # D101: between-step check + re-gate
             from arc.broker.regate import quote_reader, regater
 
             quotes = quote_reader(
-                market, proposal, clock=clock, r=ctx.settings.scanner_risk_free_rate
+                market,
+                proposal,
+                clock=clock,
+                r=ctx.settings.scanner_risk_free_rate,
+                close_ticks=close_ticks,
             )
             regate = regater(
                 conn=ctx.conn,
@@ -516,16 +537,22 @@ def approval_events(conn: sqlite3.Connection, proposal_hashes: Sequence[str]) ->
 
 
 def broker_command(
-    env: RunEnv, event_id: str, *, chain_run_id: str, parent_run_id: str
+    env: RunEnv,
+    event_id: str,
+    *,
+    chain_run_id: str | None = None,
+    parent_run_id: str | None = None,
 ) -> list[str]:
-    """The ``arc routines run broker --event`` argv a spawned ladder runs with."""
-    return arc_command(
-        env,
-        [
-            "routines", "run", "broker", "--event", event_id,
-            "--chain-run-id", chain_run_id, "--parent-run-id", parent_run_id,
-        ],
-    )  # fmt: skip
+    """The ``arc routines run broker --event`` argv a spawned ladder runs with.
+
+    A clicked live approval (E29.4c) belongs to no chain, so it passes no run ids.
+    """
+    args = ["routines", "run", "broker", "--event", event_id]
+    if chain_run_id:
+        args += ["--chain-run-id", chain_run_id]
+    if parent_run_id:
+        args += ["--parent-run-id", parent_run_id]
+    return arc_command(env, args)
 
 
 spawn_broker = spawn_detached  # D34 name (was spawn_investor), kept for callers and tests

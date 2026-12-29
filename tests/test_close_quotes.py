@@ -1,4 +1,7 @@
-"""E6.2a: the close quote check (fresh, synced, tight, on the strike curve) and its wiring.
+"""E6.2a, D218: the close quote check and its wiring.
+
+Only a missing or stale leg quote blocks a close. A wide, skewed or off-curve quote is a
+warning: those three blocked a losing position until it expired (E34.3).
 
 The live evidence is pinned in ``tests/data/e62a_spy_indicative_reads.json``: two
 reads of the SPY Oct-30 call chain from Alpaca's indicative feed, 5 minutes
@@ -21,19 +24,14 @@ from hypothesis import given
 from hypothesis import settings as hsettings
 from hypothesis import strategies as st
 
+from arc.book.gate_inputs import market_snapshot
+from arc.book.pricing import limit_price, price_structure
+from arc.book.quotes import LegQuote, close_quote_sanity, close_quote_warnings, curve_mid
 from arc.config import ArcSettings
 from arc.data.base import OptionContract, UnderlyingQuote
 from arc.gate.inputs import MarketSnapshot, Quote
 from arc.gate.rules import combo_nbbo, grid_for, price_band
 from arc.models import Leg, LegIntent
-from arc.pipeline.market import (
-    LegQuote,
-    close_quote_sanity,
-    curve_mid,
-    limit_price,
-    market_snapshot,
-    price_structure,
-)
 
 FIXTURE = Path(__file__).parent / "data" / "e62a_spy_indicative_reads.json"
 EXP = dt.date(2026, 10, 30)
@@ -75,6 +73,7 @@ def codes(problems: list[str]) -> list[str]:
 
 def test_sane_quotes_pass() -> None:
     assert close_quote_sanity(sane(), NOW, cfg()) == []
+    assert close_quote_warnings(sane(), cfg()) == []
 
 
 def test_stale_leg_blocks_with_its_own_timestamp() -> None:
@@ -109,7 +108,7 @@ def test_replayed_close_quotes_age_on_the_paired_chain_clock() -> None:
 
 
 def test_leg_quotes_and_snapshot_carry_tape_lags() -> None:
-    from arc.pipeline.market import PricedStructure
+    from arc.book.pricing import PricedStructure
     from arc.structures import analyze
 
     c = OptionContract.model_validate(
@@ -128,26 +127,32 @@ def test_leg_quotes_and_snapshot_carry_tape_lags() -> None:
     assert PricedStructure(st, {C768: c}).leg_quotes()[0].tape_lag_s is None
 
 
-def test_skewed_legs_block() -> None:
+def warns(q: list[LegQuote], c: ArcSettings) -> list[str]:
+    """The warnings of quotes that must not block the close (D218)."""
+    assert close_quote_sanity(q, NOW, c) == []
+    return close_quote_warnings(q, c)
+
+
+def test_skewed_legs_warn() -> None:
     q = sane()
     q[1] = lq(C769, 10.35, 10.36, age=40, curve=10.40)  # fresh, but 39 s after the other leg
-    out = close_quote_sanity(q, NOW, cfg())
+    out = warns(q, cfg())
     assert codes(out) == ["skew"]
     assert "39s apart (max 30s)" in out[0]
 
 
-def test_wide_spread_blocks() -> None:
+def test_wide_spread_warns() -> None:
     q = sane()
     q[0] = lq(C768, 10.40, 11.70, side=LegIntent.SHORT, curve=11.03)  # 11.8% of mid, $1.30
-    out = close_quote_sanity(q, NOW, cfg())
+    out = warns(q, cfg())
     assert codes(out) == ["spread"]
     assert C768 in out[0]
 
 
 def test_cheap_wing_passes_on_the_dollar_cap() -> None:
     q = [lq("SPY261030C00800000", 0.05, 0.10), lq("SPY261030C00805000", 0.01, 0.03)]
-    assert close_quote_sanity(q, NOW, cfg()) == []  # 67% / 100% of mid, but <= $0.10
-    assert codes(close_quote_sanity(q, NOW, cfg(close_quote_max_spread_abs=0.02))) == ["spread"]
+    assert warns(q, cfg()) == []  # 67% / 100% of mid, but <= $0.10
+    assert codes(warns(q, cfg(close_quote_max_spread_abs=0.02))) == ["spread"]
 
 
 def test_missing_or_crossed_quote_blocks() -> None:
@@ -158,10 +163,10 @@ def test_missing_or_crossed_quote_blocks() -> None:
     assert "missing" in codes(close_quote_sanity(q, NOW, cfg()))
 
 
-def test_combo_off_the_strike_curve_blocks() -> None:
+def test_combo_off_the_strike_curve_warns() -> None:
     q = sane()
     q[1] = lq(C769, 10.10, 10.12, curve=10.40)  # vertical mid 0.925 vs curve 0.63
-    out = close_quote_sanity(q, NOW, cfg())
+    out = warns(q, cfg())
     assert codes(out) == ["off_curve"]
     assert "(max $0.15)" in out[0]
 
@@ -169,7 +174,7 @@ def test_combo_off_the_strike_curve_blocks() -> None:
 def test_curve_check_skipped_without_a_curve_value() -> None:
     q = sane()
     q[1] = lq(C769, 10.10, 10.12, curve=None)  # chain edge: no neighbours on one side
-    assert close_quote_sanity(q, NOW, cfg()) == []
+    assert warns(q, cfg()) == []
 
 
 def test_every_problem_is_reported_at_once() -> None:
@@ -177,9 +182,10 @@ def test_every_problem_is_reported_at_once() -> None:
         lq(C768, 10.0, 12.0, side=LegIntent.SHORT, age=200, curve=11.0),
         lq(C769, 10.35, 10.36, curve=10.40),
     ]
-    assert sorted(codes(close_quote_sanity(q, NOW, cfg()))) == [
-        "skew", "spread", "stale"
-    ]  # fmt: skip
+    assert codes(close_quote_sanity(q, NOW, cfg())) == ["stale"]
+    assert sorted(codes(close_quote_warnings(q, cfg()))) == ["skew", "spread"]
+    gone = LegQuote(symbol=C768, side=LegIntent.SHORT, ratio=1, bid=None, ask=None, mid=None)
+    assert close_quote_warnings([gone, q[1]], cfg()) == []  # missing blocks; it never warns
 
 
 def test_thresholds_are_config_driven() -> None:
@@ -200,12 +206,12 @@ def test_control_panel_override_reaches_the_check() -> None:
     svc = ControlService(conn, base=cfg(approver_slack_user_ids=[owner]), now=lambda: NOW)
     q = sane()
     q[1] = lq(C769, 10.35, 10.36, age=45, curve=10.40)
-    assert codes(close_quote_sanity(q, NOW, svc.settings())) == ["skew"]
+    assert codes(warns(q, svc.settings())) == ["skew"]
     res = svc.set("close_quote.max_skew_seconds", "60", actor=owner, source="slack")
     assert res.outcome == "pending"  # a looser guard is the riskier direction
     assert res.pending is not None
     assert svc.confirm(res.pending.code, actor=owner, source="slack").outcome == "applied"
-    assert close_quote_sanity(q, NOW, svc.settings()) == []
+    assert warns(q, svc.settings()) == []
 
 
 # ---------------------------------------------------------------------------
@@ -285,8 +291,8 @@ def test_bad_read_is_fresh_synced_and_tight_but_off_the_curve() -> None:
     quotes = priced.leg_quotes()
     assert all((fetched - q.quote_ts).total_seconds() <= 2 for q in quotes if q.quote_ts)
     assert all(q.spread_pct is not None and q.spread_pct < 0.02 for q in quotes)
-    problems = close_quote_sanity(quotes, fetched, cfg())
-    assert codes(problems) == ["off_curve"], problems
+    assert close_quote_sanity(quotes, fetched, cfg()) == []  # D218: it no longer blocks
+    assert codes(close_quote_warnings(quotes, cfg())) == ["off_curve"]
     # the one read's combo is ~$0.25 richer than its neighbours say
     assert priced.structure.net_debit_credit == D("-0.805")
 

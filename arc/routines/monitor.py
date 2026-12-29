@@ -4,7 +4,7 @@ Runs every 5 min during the session (``personas.monitor`` in
 ``config/routines.yaml``; D35 moved it from 30 min so it is the control tower's
 mark source). Deterministic and read-only: it reads the paper
 account and positions, values open option positions with the same
-:func:`~arc.pipeline.market.build_portfolio` the gate uses (max loss per
+:func:`~arc.book.open_book.build_portfolio` the gate uses (max loss per
 underlying + net Greeks), and applies the E3.3 daily-loss auto-halt.
 
 It never submits anything. E6.2: it evaluates every open structure against the
@@ -21,7 +21,7 @@ session, or positions that cannot be valued. A notice is posted once per
 distinct message per day, not every run.
 
 Broker request budget (E5.3a): one run makes 1 account + 1 positions request,
-then per open underlying (:func:`~arc.pipeline.market.build_portfolio`) 1 stock
+then per open underlying (:func:`~arc.book.open_book.build_portfolio`) 1 stock
 quote + 1 option-chain snapshot + >=1 contracts page (open interest) + 1 raw
 snapshot (volume), i.e. :func:`broker_requests` = ``2 + 4 * roots`` plus
 pagination (34 at the default 8 ``max_open_positions``), plus D87's 2 per benchmark
@@ -40,7 +40,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import structlog
 
-from arc.routines.handlers import JobResult
+from arc.jobs import JobResult
 from arc.routines.runs import RoutineStateRepo
 from arc.utils.calendar import ET, dte_calendar
 
@@ -49,8 +49,8 @@ if TYPE_CHECKING:
 
     from arc.broker.base import AccountInfo, BrokerPosition
     from arc.gate.halt import DailyLossTicks
+    from arc.jobs import JobContext
     from arc.pipeline.env import PipelineEnv
-    from arc.routines.handlers import JobContext
 
 log = structlog.get_logger(__name__)
 
@@ -254,13 +254,9 @@ def _record_heartbeat(
 
 
 def monitor(ctx: JobContext, env: PipelineEnv) -> JobResult:
+    from arc.book.account import account_baseline, account_snapshot
+    from arc.book.open_book import PortfolioError, build_portfolio, held_portfolio
     from arc.gate.halt import HaltSwitch, daily_loss_breach, session_rollover_notice
-    from arc.pipeline.market import (
-        PortfolioError,
-        account_baseline,
-        account_snapshot,
-        build_portfolio,
-    )
     from arc.reconcile.baseline import day_pnl
     from arc.store.repos import HaltRepo
 
@@ -272,7 +268,8 @@ def monitor(ctx: JobContext, env: PipelineEnv) -> JobResult:
     info = env.account()
     switch = HaltSwitch(HaltRepo(ctx.conn), now=now)
     # E29.5 (D142): live kill switches (schema drift, auth, pin, unknown intent,
-    # equity floor, trade-approval setting) each stop new opens and post [Ops].
+    # equity floor, trade-approval setting, another AI agent or client) each stop new
+    # opens and post [Ops].
     kills = _live_kill_switches(ctx, env)
     notices.extend(f"LIVE kill switch: {k.reason}" for k in kills)
     # E3.9a (D137): last session's daily-loss halt ends at this session (the tick
@@ -359,7 +356,13 @@ def monitor(ctx: JobContext, env: PipelineEnv) -> JobResult:
             + (f"; Δ {g.delta:+.1f} Γ {g.gamma:+.3f} ν {g.vega:+.1f} Θ {g.theta:+.1f}" if n else "")
         )
 
-    if portfolio is not None and ctx.options.get("exits", True):
+    held = None
+    if ctx.options.get("exits", True):
+        try:  # D218: a close needs only the held legs, not a valued book
+            held = held_portfolio(ctx.conn, positions, now=now)
+        except PortfolioError as exc:
+            notices.append(f"exits not checked: {exc}")
+    if held is not None:
         from arc.execution.exits import propose_exits
 
         eod_from = _dt.time.fromisoformat(str(ctx.options.get("eod_marks_from", "15:30")))
@@ -368,7 +371,7 @@ def monitor(ctx: JobContext, env: PipelineEnv) -> JobResult:
             market=env.market,
             settings=settings,
             account=switch.apply(account_snapshot(info, now, baseline=baseline)),
-            portfolio=portfolio,
+            portfolio=held,
             switch=switch,
             now=now,
             run_id=ctx.run_id,
@@ -387,7 +390,7 @@ def monitor(ctx: JobContext, env: PipelineEnv) -> JobResult:
     metrics["expiring"] = len(expiring)
     # D32: the day's order budget, for the heartbeat detail (tower) and the manifest.
     try:
-        from arc.pipeline.budget import read_budget
+        from arc.book.order_budget import read_budget
 
         budget = read_budget(ctx, env, settings, now=now).budget
         metrics["order_budget"] = budget.brief()
@@ -420,9 +423,9 @@ def monitor_step(ctx: JobContext) -> JobResult:
 
     Paper: Alpaca. ``ARC_ENV=live`` (E29.5, D142): the pinned Robinhood account.
     """
-    from arc.pipeline.steps import _LazyEnv
+    from arc.pipeline.env import LazyEnv
 
-    return monitor(ctx, cast("PipelineEnv", _LazyEnv(ctx)))
+    return monitor(ctx, cast("PipelineEnv", LazyEnv(ctx)))
 
 
 def _live_kill_switches(ctx: JobContext, env: PipelineEnv) -> list[Any]:

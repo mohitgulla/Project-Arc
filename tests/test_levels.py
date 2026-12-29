@@ -10,9 +10,10 @@ import pytest
 from arc.account_profiles import DteSleeve
 from arc.config import ArcSettings
 from arc.context import ContextStore
-from arc.context.kinds import KINDS, RegimePayload, validate_payload
+from arc.context.kinds import KINDS, validate_payload
 from arc.data.base import HistoryBar, OptionContract
 from arc.features.levels import LevelsPayload
+from arc.features.payloads import RegimePayload
 from arc.levels.refresh import (
     CHAIN_CALLS,
     level_tickers,

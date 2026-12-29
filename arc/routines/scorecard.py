@@ -5,7 +5,7 @@ Fridays 16:45 ET (after the Broker's reconcile). Deterministic, no LLM:
 1. :func:`arc.journal.scorecard.build_scorecard` over the ET week containing the
    run's logical time, read from the audit store;
 2. write the Markdown report to ``<report_dir>/<monday>.md`` (default
-   ``docs/RESEARCH/weekly/``, relative to the repo root);
+   ``data/reports/scorecards/``, relative to the repo root);
 3. return the ``[Ops] Scorecard`` card, which the dispatcher posts to the
    #arc-investor day thread (``notify: card``).
 
@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 
 import structlog
 
-from arc.routines.handlers import JobResult
+from arc.jobs import JobResult
 
 if TYPE_CHECKING:
     import datetime as _dt
@@ -30,15 +30,15 @@ if TYPE_CHECKING:
     from decimal import Decimal
 
     from arc.config import ArcSettings
+    from arc.jobs import JobContext
     from arc.journal.scorecard import OrderBudgetLimits
-    from arc.routines.handlers import JobContext
 
 __all__ = ["REPO_ROOT", "budget_limits", "report_path", "scorecard", "scorecard_step"]
 
 log = structlog.get_logger(__name__)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_REPORT_DIR = "docs/RESEARCH/weekly"
+DEFAULT_REPORT_DIR = "data/reports/scorecards"  # E32.2: outside git
 
 
 def budget_limits(settings: ArcSettings) -> OrderBudgetLimits:

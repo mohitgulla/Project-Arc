@@ -118,6 +118,7 @@ from arc.gate.rules import (
 )
 from arc.models import Proposal, Structure
 from arc.pricing.bs import price_vectorized
+from arc.research.quotes import quote_marks
 from arc.scanner.rank import Ranker, RankFilters, passes_filters, rank, sort_key
 from arc.sizing import size_contracts
 from arc.structures import analyze
@@ -351,41 +352,6 @@ def _num(x: object) -> float | None:
 
 #: A ratio within this relative distance of a whole number is that whole-number split.
 _SPLIT_TOL = 0.005
-
-
-def quote_marks(
-    raw: pd.DataFrame, closes: pd.Series, *, dte_max: int
-) -> dict[dt.date, pd.DataFrame]:
-    """Per session, ``symbol``/``mid``/``spread`` of every two-sided closing quote.
-
-    The exit book (E7.17): live marks a held position on its legs' quotes whatever their
-    width, so the sim must too. A quote counts when bid and ask are finite, ``ask > 0``
-    and ``bid <= ask`` (a zero bid is a valid mark for a long leg). Entry selection still
-    reads the stricter marked chain (:func:`arc.backtest.marks.quoted_marks`); only
-    sessions with an underlying close are kept, like the chains.
-    """
-    if raw.empty:
-        return {}
-    df = raw[["date", "symbol", "expiration", "bid", "ask"]]
-    dte = (pd.to_datetime(df["expiration"]) - pd.to_datetime(df["date"])).dt.days
-    bid = pd.to_numeric(df["bid"], errors="coerce")
-    ask = pd.to_numeric(df["ask"], errors="coerce")
-    ok = (dte >= 1) & (dte <= dte_max) & bid.notna() & ask.notna() & (ask > 0) & (bid >= 0)
-    ok &= bid <= ask
-    df = pd.DataFrame(
-        {
-            "date": df["date"][ok],
-            "symbol": df["symbol"][ok].astype(str),
-            "mid": ((bid + ask) / 2.0)[ok],
-            "spread": (ask - bid)[ok],
-        }
-    )
-    have = set(closes.index)
-    return {
-        d: g[["symbol", "mid", "spread"]].reset_index(drop=True)
-        for d, g in df.groupby("date", sort=True)
-        if d in have
-    }
 
 
 def split_ratios(closes: pd.Series, adj_closes: pd.Series) -> dict[dt.date, float]:

@@ -20,7 +20,7 @@ run. :func:`run_study` runs it through the E7.11 live-shaped simulator
    applied to the holdout and printed verbatim with its bootstrap CI. A verdict only
    recommends; live changes go through D44 (``Experiment: XP-<n>``) or an owner waiver.
 
-Hashing reuses the E10.1 pre-registration lock (:func:`arc.experiments.models.document_hash`,
+Hashing reuses the E10.1 pre-registration lock (:func:`arc.utils.hashing.document_hash`,
 the canonical-JSON SHA-256 of ``spec_hash``), and arm overlays are validated by the
 same per-file validators as ``arc experiment`` (:func:`arc.experiments.overlay.validate_target`)
 and merged with the same :func:`arc.utils.yamlpatch.deep_merge` as ``--experiment``.
@@ -56,8 +56,10 @@ from arc.backtest.ranking import (
     summarize,
 )
 from arc.backtest.stance import CONTROL_PROXY, StanceProxy, labels_needed
-from arc.experiments.models import document_hash
+from arc.research.data import StudyRefusedError
 from arc.scanner.rank import Ranker, applicable, incumbent_for
+from arc.utils.hashing import document_hash
+from arc.utils.yamlload import safe_load
 from arc.utils.yamlpatch import deep_merge
 
 if TYPE_CHECKING:
@@ -144,10 +146,6 @@ NOT_REPLAYABLE = (
     "paths (EOD marks only; exits fire on closes)."
 )
 PrimaryMetric = Literal["net_pnl", "sharpe", "sortino", "cagr", "return_pct", "profit_factor"]
-
-
-class StudyRefusedError(RuntimeError):
-    """The protocol refuses this run (second holdout, too many variants, bad universe)."""
 
 
 # ---------------------------------------------------------------------------
@@ -506,7 +504,7 @@ def retired_from_text(text: str | None, where: str = RETIRED_FILE) -> dict[str, 
     if not text or not text.strip():
         return {}
     try:
-        data = yaml.safe_load(text) or {}
+        data = safe_load(text) or {}
         doc = RetiredFile.model_validate(data)
     except (yaml.YAMLError, ValueError) as exc:
         msg = f"{where}: {exc}"
@@ -536,7 +534,7 @@ def retired_message(r: RetiredStudy) -> str:
 
 def _base(target: str, paths: Mapping[str, Path | None]) -> dict[str, Any]:
     p = paths.get(target) or REPO_ROOT / "config" / f"{target}.yaml"
-    return yaml.safe_load(Path(p).read_text()) or {}
+    return safe_load(Path(p).read_text()) or {}
 
 
 def arm_configs(
@@ -566,7 +564,7 @@ def arm_configs(
 def load_study(path: Path | str, *, paths: Mapping[str, Path | None] | None = None) -> StudySpec:
     """Parse a spec and check every arm's overlay still validates on the base files."""
     p = Path(path)
-    data = yaml.safe_load(p.read_text()) or {}
+    data = safe_load(p.read_text()) or {}
     if not isinstance(data, dict):
         msg = f"{p}: top level must be a mapping"
         raise ValueError(msg)
@@ -1038,7 +1036,7 @@ def regime_call(verdicts: Mapping[str, Mapping[str, Mapping[str, Any]]], treatme
 def load_sectors(path: Path | None = None) -> dict[str, str]:
     """``ticker -> sector`` from ``config/sectors.yaml`` (the E5.9 map; unknown = unmapped)."""
     p = path or REPO_ROOT / "config" / "sectors.yaml"
-    data = yaml.safe_load(p.read_text()) or {}
+    data = safe_load(p.read_text()) or {}
     return {
         str(t).upper(): str(sector)
         for sector, names in (data.get("sectors") or {}).items()

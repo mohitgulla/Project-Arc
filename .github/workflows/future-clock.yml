@@ -1,0 +1,60 @@
+name: Future clock
+
+# D145: runs the suite with the machine's clock 60 days ahead, so a test whose hard-coded
+# date is about to pass fails here first, not on every PR on the day it expires.
+# Never a required check. A failure means: pin the test's date (docs/RUNBOOK.md §12).
+on:
+  schedule:
+    - cron: "30 9 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths: [".github/workflows/future-clock.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: future-clock-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  future-clock:
+    name: +60 days (${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      ARC_TEST_SHARD: ${{ matrix.shard }}/4
+      # Only the date moves; timeouts and sleeps keep using the real monotonic clock.
+      FAKETIME_DONT_FAKE_MONOTONIC: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install dependencies (fails if uv.lock is stale)
+        run: uv sync --locked
+
+      - name: Install faketime
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq faketime
+
+      - name: The clock really is ahead
+        run: |
+          real=$(date +%s)
+          fake=$(faketime -f +60d .venv/bin/python -c "import time; print(int(time.time()))")
+          echo "ahead by $(( (fake - real) / 86400 )) days"
+          test $(( fake - real )) -gt $(( 59 * 86400 ))
+
+      - name: pytest, 60 days from now
+        run: >-
+          faketime -f +60d .venv/bin/python -m pytest -n auto -q
+          -m "not serial and not integration and not live_exec"

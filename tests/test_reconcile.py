@@ -15,6 +15,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from arc.book.open_book import _group_legs
 from arc.broker.base import AccountInfo, BrokerOrderStatus, BrokerPosition, Fill
 from arc.broker.reconcile_job import broker_reconcile, reconcile_output
 from arc.config import ArcSettings
@@ -23,7 +24,6 @@ from arc.context.ttl import to_db
 from arc.gate import HaltSwitch
 from arc.journal.reasons import ReasonCode
 from arc.models import LegIntent, OrderState, Structure
-from arc.pipeline.market import _group_legs
 from arc.reconcile.attribution import BrokerLeg, StructureHolding, attribute, broker_legs
 from arc.reconcile.engine import RECONCILE_ACTOR, MismatchKind, reconcile
 from arc.reconcile.performance import DailyEquity, performance, performance_from
@@ -828,9 +828,10 @@ def test_intraday_job_still_unknown_halts_and_alerts(conn: sqlite3.Connection) -
     pos = unconfirmed_order(conn)
     b = ClientIdBroker(by_coid={}, lookup_error=True)
     res = intraday_reconcile(_intraday_ctx(conn, pos["phash"]), broker=b)
-    assert res.metrics["halted"] and "HALTED" in res.notice and "!resume" in res.notice
+    assert res.metrics["halted"] and "!resume" in res.notice
+    assert "exits still run" in res.notice  # E34.4: opens only
     state = HaltSwitch(HaltRepo(conn)).state()
-    assert state.halted and state.active[0].actor == RECONCILE_ACTOR
+    assert state.opens_only and state.active[0].actor == RECONCILE_ACTOR
     assert "intraday reconciliation" in state.active[0].reason
 
 
@@ -951,15 +952,16 @@ def test_inferred_classification_without_activities_adapter(conn: sqlite3.Connec
     assert "buy 200 SPY at the broker" in rep.expiry_events[0]
 
 
-def test_unclassified_shares_still_total_halt(conn: sqlite3.Connection) -> None:
+def test_unclassified_shares_freeze_the_position(conn: sqlite3.Connection) -> None:
     st = put_debit()
-    open_position(conn, st=st, entry="1.00", opened=OPENED - dt.timedelta(days=10))
+    pos = open_position(conn, st=st, entry="1.00", opened=OPENED - dt.timedelta(days=10))
     rep = run(conn, FakeBroker(positions=[shares(-300)]), settle_price=lambda r, d: D("269"))
     kinds = {m.kind for m in rep.mismatches}
     assert MismatchKind.POSITION_NON_OPTION in kinds and MismatchKind.POSITION_MISSING in kinds
     assert rep.halted
     scope = conn.execute("SELECT scope FROM halts WHERE actor = ?", (RECONCILE_ACTOR,))
-    assert scope.fetchone()[0] == "all"
+    assert scope.fetchone()[0] == "opens"  # E34.4: other exits keep running
+    assert list(rep.in_doubt) == [pos["sid"]]
     assert asn_rows(conn) == []
 
 

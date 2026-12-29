@@ -18,231 +18,43 @@ Resolution order for a job/step name (see :func:`resolve_handler`):
 from __future__ import annotations
 
 import importlib
-from collections.abc import Callable
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import structlog
 
-from arc.context.store import ContextEntry, ContextSnapshot, ContextStore
+from arc.context.store import ContextStore
+from arc.jobs import (  # noqa: F401 # remove in E37
+    ContractViolationError,
+    Handler,
+    JobContext,
+    JobResult,
+    JobSkippedError,
+    RunEnv,
+)
 from arc.utils.calendar import ET
 
 if TYPE_CHECKING:
     import datetime as _dt
     import sqlite3
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
     from pydantic import BaseModel
 
     from arc.config import ArcSettings
-    from arc.context.kinds import ScoutReadPayload
     from arc.context.ttl import Ttl
     from arc.data.base import MarketDataProvider
+    from arc.ingest.earnings_check import DataReader
     from arc.ingest.llm import PersonaLLM
     from arc.ingest.scalp import ScalpRunResult
     from arc.models import RawDoc
-    from arc.routines.config import JobKind, RoutinesConfig, StepSpec
-    from arc.routines.manifest import ExternalInput
-    from arc.routines.runs import RoutineEvent
-    from arc.slack.blocks import CardView
+    from arc.monitoring.alerts import OpsNotifier
+    from arc.personas.payloads import ScoutReadPayload
+    from arc.routines.config import RoutinesConfig, StepSpec
     from arc.universe.guard import UniverseGuard
     from arc.universe.tiers import ActiveUniverse
 
 log = structlog.get_logger(__name__)
-
-
-class JobSkippedError(Exception):
-    """Raised by a handler to record its run as ``skipped`` (not a failure).
-
-    ``notice`` (optional) is posted to the day thread like :attr:`JobResult.notice`:
-    for a skip a human must act on (E4.1d: no earnings API key), deduped by the handler.
-    """
-
-    def __init__(self, *args: object, notice: str = "", continue_chain: bool = False) -> None:
-        super().__init__(*args)
-        self.notice = notice
-        # E13.9: an optional chain step (quant.revise) skipping itself does not stop
-        # the chain; the next step runs as if it had succeeded.
-        self.continue_chain = continue_chain
-
-
-class ContractViolationError(RuntimeError):
-    """A job wrote a context kind outside its declared ``writes`` (D27, fail-closed).
-
-    Not caught by handlers: the dispatcher records the run as ``failed`` and alerts.
-    """
-
-
-@dataclass
-class JobResult:
-    """What a handler reports back. ``metrics`` feed trigger conditions.
-
-    ``summary`` is the one-line heartbeat (and the notification fallback text);
-    ``card`` is the optional E5.5 digest card posted under ``notify: card``.
-    ``notice`` (optional) is posted to the day thread immediately, even for a
-    quiet job: use it for things a human must see now (e.g. a daily-loss halt).
-    """
-
-    summary: str = ""
-    metrics: dict[str, Any] = field(default_factory=dict)
-    card: CardView | None = None
-    notice: str = ""
-    # E5.9 (D33): an OK result that ends the chain here (e.g. Research found no trade:
-    # no Quant/Risk LLM calls). Recorded as ``metrics["stop_chain"]`` for the audit trail.
-    stop_chain: bool = False
-    # E10.5 (D44): further cards posted to the day thread after this run's own post,
-    # one message each (e.g. one stop card per stopped experiment).
-    extra_cards: list[CardView] = field(default_factory=list)
-
-
-@dataclass(frozen=True)
-class RunEnv:
-    """How this dispatcher process was started (D34: what a spawned Broker inherits).
-
-    ``db_path`` / ``config_path`` / ``lock_dir`` are the CLI's ``--db`` /
-    ``--config`` / ``--lock-dir`` (None = the defaults); ``slack`` is False under
-    ``--no-slack`` or a dry run.
-    """
-
-    db_path: str | None = None
-    config_path: str | None = None
-    lock_dir: str | None = None
-    slack: bool = False
-
-
-@dataclass
-class JobContext:
-    """Everything a handler may use. Created by the dispatcher per run."""
-
-    job: str
-    kind: JobKind
-    spec: StepSpec
-    run_id: str
-    chain_run_id: str | None
-    scheduled_for: _dt.datetime
-    now: _dt.datetime
-    conn: sqlite3.Connection
-    snapshot: ContextSnapshot
-    routines: RoutinesConfig
-    event: RoutineEvent | None = None
-    settings_factory: Callable[[], ArcSettings] | None = None
-    outputs: list[str] = field(default_factory=list)
-    external_inputs: list[ExternalInput] = field(default_factory=list)
-    _settings: ArcSettings | None = None
-    # Wall clock for steps that judge data age (E5.2b). ``now`` is the tick/chain
-    # start time and stays the idempotency key; ``clock()`` is "now, really".
-    clock_fn: Callable[[], _dt.datetime] | None = None
-    # D34: the process environment a handler needs to hand work to a subprocess.
-    run_env: RunEnv = field(default_factory=RunEnv)
-    # Why this run started: schedule | manual | manual:<what> | event:<name> | chain:<root>.
-    reason: str = "schedule"
-    # E11.2 (D72): "this run is still working" (a ladder calls it on every poll);
-    # the dispatcher wires it to ``routine_runs.heartbeat_at``.
-    heartbeat: Callable[[], None] = field(default=lambda: None)
-
-    @property
-    def is_loop_run(self) -> bool:
-        """D31: a scheduled slot of the trading-loop persona (never a manual run)."""
-        return self.reason == "schedule" and self.routines.is_loop(self.job)
-
-    @property
-    def clock(self) -> Callable[[], _dt.datetime]:
-        """Fresh time source; defaults to the frozen ``now`` (tests, replays, ``--now``)."""
-        if self.clock_fn is not None:
-            return self.clock_fn
-        return lambda: self.now
-
-    @property
-    def settings(self) -> ArcSettings:
-        if self._settings is None:
-            if self.settings_factory is not None:
-                self._settings = self.settings_factory()
-            else:
-                from arc.control.effective import effective_settings
-
-                self._settings = effective_settings(self.conn)  # D26 overrides
-        return self._settings
-
-    @property
-    def options(self) -> dict[str, Any]:
-        return self.spec.options
-
-    def record_input(
-        self,
-        name: str,
-        source: str,
-        payload: object,
-        *,
-        as_of: _dt.datetime | None = None,
-        count: int | None = None,
-        digest: str | None = None,
-    ) -> ExternalInput:
-        """Record market/broker/DB data this run used (D27 run manifest).
-
-        Only the sha256 of *payload*'s canonical JSON is kept, never the data.
-        *digest* (E12.2) records a digest the caller computed instead, e.g. the
-        sha256 of a fetched page's raw bytes.
-        """
-        from arc.routines.manifest import ExternalInput
-        from arc.routines.manifest import digest as _digest
-
-        item = ExternalInput(
-            name=name,
-            source=source,
-            as_of=as_of,
-            digest=digest or _digest(payload),
-            count=count,
-        )
-        self.external_inputs.append(item)
-        return item
-
-    def write(
-        self,
-        kind: str,
-        subject: str,
-        payload: BaseModel | Mapping[str, object],
-        *,
-        valid_from: _dt.datetime | None = None,
-        ttl: Ttl | None = None,
-    ) -> ContextEntry:
-        """Append a context entry using this job's TTL/supersede policy.
-
-        *ttl* (D47) shortens the policy TTL for this one entry (e.g. a story built
-        from 6h-fresh news); it can never lengthen it: the earlier expiry wins.
-
-        Raises :class:`ContractViolationError` (nothing is written) when *kind*
-        is not in the job's declared ``writes`` (D27, fail-closed).
-        """
-        declared = list(self.spec.writes or [])
-        if kind not in declared:
-            log.error("context.write_rejected", job=self.job, kind=kind, declared=declared)
-            msg = f"job {self.job!r} wrote kind {kind!r} not in its declared writes {declared}"
-            raise ContractViolationError(msg)
-        policy = self.routines.context_policy(kind, self.job)
-        eff = policy.ttl
-        if ttl is not None:
-            from arc.context.categories import earliest_ttl
-
-            at = valid_from or self.now
-            eff = earliest_ttl([t for t in (policy.ttl, ttl) if t is not None], at)
-        entry = ContextStore(self.conn).write(
-            kind=kind,
-            subject=subject,
-            payload=payload,
-            produced_by=self.job,
-            ttl=eff,
-            supersede=policy.supersede,
-            run_id=self.run_id,
-            chain_run_id=self.chain_run_id,
-            valid_from=valid_from,
-            now=self.now,
-        )
-        self.outputs.append(entry.id)
-        return entry
-
-
-Handler = Callable[[JobContext], JobResult]
 
 
 # ---------------------------------------------------------------------------
@@ -346,45 +158,92 @@ def _data_result(ctx: JobContext, name: str, source: str, payload: object, n: in
     ctx.record_input(name, source, payload, as_of=ctx.now, count=n)
 
 
-def _vol_term_session_check(ctx: JobContext, as_of: str) -> None:
-    """E14.2 (D60): with a per-session ``catch_up`` (``vol_term:{day}``), a slot stores
-    only the session it reads (:func:`arc.utils.calendar.completed_session`). Cboe's
-    CSV still ending on an older close = not published yet: a skip on the evening slot
-    (the session is today), a failure on the morning catch-up (it should be there)."""
+def _store_file(conn: sqlite3.Connection) -> Path | None:
+    """The file behind the store connection (``main`` database); ``None`` in memory."""
+    for row in conn.execute("PRAGMA database_list").fetchall():
+        if row[1] == "main" and row[2]:
+            return Path(row[2])
+    return None
+
+
+def _update_vix_history(ctx: JobContext, cboe: Mapping[str, Mapping[_dt.date, float]]) -> str:
+    """E32.4: merge Cboe's VIX and VIX3M closes into ``market_index/`` next to the store."""
+    from arc.ingest.options_data import FRED_SERIES
+    from arc.research.closes import update_index_closes
+
+    store = _store_file(ctx.conn)
+    if store is None:
+        return ""
+    added = [
+        f"{index} +{update_index_closes(store.parent, index, cboe[index])} to {max(cboe[index])}"
+        for index in FRED_SERIES
+        if cboe.get(index)
+    ]
+    return " · history " + ", ".join(added) if added else ""
+
+
+def vol_term_source(ctx: JobContext, get: Callable[[str, str], bytes] | None = None) -> JobResult:
+    """E4.5: VIX9D / VIX / VIX3M / VVIX closes -> one ``vol_term`` entry, and the VIX and
+    VIX3M history files the research code reads (E32.4).
+
+    E14.2 (D60): a slot wants one session (:func:`arc.utils.calendar.completed_session`).
+    Cboe is read first, then FRED for VIX and VIX3M. When that session's VIX or VIX3M is
+    still missing, the evening slot is skipped and the morning one fails, so it alerts.
+    An older close newer than the stored one is still stored, under its own date; it does
+    not count as the session's, so the next slot still runs.
+    """
+    from arc.ingest.options_data import fetch_vol_closes, vol_term_payload
     from arc.utils.calendar import completed_session
 
-    cu = getattr(ctx.spec, "catch_up", None)  # chain steps (StepSpec) carry none
-    if cu is None or not cu.per_session:
-        return
     slot = ctx.scheduled_for.astimezone(ET)
-    day = completed_session(slot)
-    if as_of >= day.isoformat():
-        return
-    if day == slot.date():
-        msg = f"not published yet: Cboe VIX history ends {as_of}, want {day.isoformat()}"
-        raise JobSkippedError(msg)
-    msg = f"catch-up: Cboe VIX history still ends {as_of}, want {day.isoformat()}"
-    raise RuntimeError(msg)
-
-
-def vol_term_source(ctx: JobContext) -> JobResult:
-    """E4.5: VIX9D / VIX / VIX3M / VVIX closes (Cboe) -> one ``vol_term`` entry."""
-    from arc.ingest.options_data import fetch_vol_term
-
-    band = float(ctx.options.get("flat_band", 0.02))
-    payload = fetch_vol_term(band=band)
+    cu = getattr(ctx.spec, "catch_up", None)  # chain steps (StepSpec) carry none
+    want = completed_session(slot) if cu is not None and cu.per_session else None
+    closes = fetch_vol_closes(want, get=get, contact_ua=ctx.settings.edgar_user_agent)
+    payload = vol_term_payload(
+        closes,
+        until=want,
+        band=float(ctx.options.get("flat_band", 0.02)),
+        fetched_at=ctx.clock().astimezone(ET),
+    )
+    evening = want == slot.date()
+    problem = ""
     if payload is None:
-        msg = "Cboe VIX history unavailable"
-        raise JobSkippedError(msg)
-    _vol_term_session_check(ctx, payload.as_of)
-    _data_result(ctx, "vol_term", "cboe", payload.model_dump(mode="json"), 4)
-    ctx.write("vol_term", "market", payload)
+        problem = "Cboe and FRED have no VIX close"
+    elif want and payload.as_of < want.isoformat():
+        problem = f"VIX ends {payload.as_of} at Cboe and FRED"
+    elif want and payload.vix3m is None:
+        problem = f"no VIX3M close for {payload.as_of} at Cboe or FRED"
+
+    if payload is not None:
+        row = ctx.conn.execute(
+            "SELECT MAX(json_extract(payload, '$.as_of')) FROM context_entries "
+            "WHERE kind = 'vol_term'"
+        ).fetchone()
+        newer = payload.as_of > (row[0] or "")
+        # An entry for the wanted day would cancel the morning slot, so VIX without VIX3M waits.
+        wait = evening and want is not None and payload.as_of == want.isoformat()
+        if not problem or (newer and not wait):
+            _data_result(ctx, "vol_term", payload.source, payload.model_dump(mode="json"), 4)
+            ctx.write("vol_term", "market", payload)
+            if problem:
+                problem += f"; stored the {payload.as_of} close ({payload.source}) as late"
+    history = _update_vix_history(ctx, closes.cboe)  # last: a bad file must not cost the entry
+    if problem or payload is None:
+        if want is None or evening:
+            msg = f"not published yet: {problem}" + (f", want {want}" if want else "")
+            raise JobSkippedError(msg + history)
+        msg = f"catch-up: {problem}, want {want}"
+        raise RuntimeError(msg)
     return JobResult(
         summary=(
             f"VIX {payload.vix:.2f} · VIX3M/VIX {payload.ratio_3m_1m} ({payload.structure})"
-            f" · as of {payload.as_of}"
+            f" · as of {payload.as_of} · {payload.source}{history}"
         ),
-        metrics={"vix": payload.vix, "ratio_3m_1m": payload.ratio_3m_1m or 0.0},
+        metrics={
+            "vix": payload.vix,
+            "ratio_3m_1m": payload.ratio_3m_1m or 0.0,
+            "sources": payload.sources,
+        },
     )
 
 
@@ -836,7 +695,11 @@ def market_movers_source(
 
 
 def macro_calendar_source(ctx: JobContext) -> JobResult:
-    """E4.5/E4.10: FOMC + BLS (CPI/PPI/NFP/JOLTS/ECI) + BEA (GDP/PCE) -> ``macro_calendar``."""
+    """E4.5/E4.10: FOMC + BLS (CPI/PPI/NFP/JOLTS/ECI) + BEA (GDP/PCE) -> ``macro_calendar``.
+
+    E32.3: FOMC and CPI also come from a committed file; ``arc health check`` alerts on
+    what this stores (:func:`arc.monitoring.checks.macro_dates`).
+    """
     from arc.ingest.options_data import fetch_macro_calendar
     from arc.routines.config import horizon_days_option
 
@@ -847,23 +710,35 @@ def macro_calendar_source(ctx: JobContext) -> JobResult:
         horizon,
         contact_ua=ctx.settings.edgar_user_agent,
         status=status,
+        fetched_at=ctx.now,
+        conflict_days=int(ctx.options.get("conflict_days", 45)),
     )
     if not any(counts.values()):
-        msg = "FOMC, BLS and BEA calendars all unavailable"
+        msg = "FOMC, BLS and BEA calendars and the committed dates all unavailable"
         raise JobSkippedError(msg)
     _data_result(
-        ctx, "macro_calendar", "fed+bls+bea", payload.model_dump(mode="json"), len(payload.events)
+        ctx,
+        "macro_calendar",
+        "fed+bls+bea+file",
+        payload.model_dump(mode="json"),
+        len(payload.events),
     )
     ctx.write("macro_calendar", "market", payload)
     nxt = payload.events[0] if payload.events else None
+    by_kind = [[e for e in payload.events if e.kind == k] for k in ("cpi", "fomc")]
+    firsts = [found[0] for found in by_kind if found]
+    disputes = sum(bool(e.dispute) for e in payload.events)
     return JobResult(
         summary=(
             f"{len(payload.events)} events in {horizon}d"
             + (f" · next {nxt.kind.upper()} {nxt.date}" if nxt else "")
+            + "".join(f" · {e.kind.upper()} {e.date} ({e.source})" for e in firsts)
+            + (f" · {disputes} disputed" if disputes else "")
             + "".join(f" · {k} unavailable" for k, v in counts.items() if not v)
         ),
         metrics={
             "events": len(payload.events),
+            "disputes": disputes,
             **{f"{k}_events": v for k, v in counts.items()},
             **{f"{k}_status": v for k, v in status.items()},
         },
@@ -886,6 +761,18 @@ def _data_tickers(ctx: JobContext) -> list[str]:
     return list(dict.fromkeys([*tickers, *open_underlyings(ctx.conn), *(str(r[0]) for r in rows)]))
 
 
+def _paper_covered(ctx: JobContext) -> bool:
+    """E29.6b: *ctx.job* runs on the live store only for names paper's copy lacks."""
+    from arc.live_plan import load_live_inputs
+    from arc.store.identity import is_live_store
+
+    return is_live_store(ctx.conn) and ctx.job in load_live_inputs().jobs.fill
+
+
+def _covered_result() -> JobResult:
+    return JobResult(summary="every name is covered by the paper copy", metrics={"tickers": 0})
+
+
 def iv_record_source(
     ctx: JobContext,
     market: MarketDataProvider | None = None,
@@ -894,13 +781,37 @@ def iv_record_source(
     """E4.12 (D55): today's 30-DTE IV per ticker -> ``iv_daily`` (``alpaca_cm30``),
     cross-checked against Robinhood's IV (E2.5c) for SPY, QQQ and a few pool names.
 
+    E32.4: SPY, QQQ and IWM are always asked for. The later slots of the day ask only for
+    names with no row since the first one; the last slot fails when one of the three still
+    has none. Nothing is filled in here: the next ``iv.backfill`` rebuilds the day from
+    bars, under its own source.
+
     No context kind is written (``writes: []``): the regime step reads ``iv_daily``.
     A cross-check breach is flagged on the row; the monitor's ``iv_crosscheck`` check
     opens the [Ops] alert. Diffs are in the run's ``metrics.crosscheck``.
     """
     from arc.iv.record import record_day
+    from arc.iv.store import FORWARD
+    from arc.iv.topup import MARKET_REFERENCE
+    from arc.utils.timestamps import to_db
 
     s = ctx.settings
+    slot = ctx.scheduled_for.astimezone(ET)
+    day = ctx.now.astimezone(ET).date()
+    times = sorted(getattr(ctx.spec, "schedule", None) or [slot.time()])
+    first = slot.replace(hour=times[0].hour, minute=times[0].minute, second=0, microsecond=0)
+    done = {
+        str(r[0])
+        for r in ctx.conn.execute(
+            "SELECT ticker FROM iv_daily WHERE day = ? AND source = ? AND created_at >= ?",
+            (day.isoformat(), FORWARD, to_db(first)),
+        )
+    }
+    wanted = list(dict.fromkeys([*MARKET_REFERENCE, *_data_tickers(ctx)]))
+    tickers = [t for t in wanted if t not in done]
+    if not tickers:
+        msg = f"already recorded today: {', '.join(wanted)}"
+        raise JobSkippedError(msg)
     if market is None:  # pragma: no cover - live Alpaca (integration)
         from arc.data.alpaca import AlpacaMarketData
 
@@ -910,12 +821,11 @@ def iv_record_source(
 
         reference = robinhood_reader(s, conn=ctx.conn).implied_vols
 
-    tickers = _data_tickers(ctx)
     res = record_day(
         ctx.conn,
         market,
         tickers,
-        ctx.now.astimezone(ET).date(),
+        day,
         now=ctx.now,
         max_spread_pct=s.spot_max_spread_pct,
         reference=reference,
@@ -929,9 +839,15 @@ def iv_record_source(
         [{"ticker": r.ticker, "iv30": r.iv30, "spot": r.spot} for r in res.rows],
         len(res.rows),
     )
-    if not res.rows and res.errors:
-        msg = f"no IV recorded ({len(res.errors)} errors, e.g. {next(iter(res.errors.items()))})"
+    left = [t for t in tickers if t in res.errors]
+    later = next((t for t in times if t > slot.time()), None)
+    gaps = ", ".join(f"{t} ({res.errors[t][:80]})" for t in left[:5])
+    if left and later is None and (not res.rows or set(left) & set(MARKET_REFERENCE)):
+        msg = f"no IV recorded today for {gaps}"
         raise RuntimeError(msg)
+    if left and not res.rows:
+        msg = f"no IV recorded for {gaps}; next try {later:%H:%M}"
+        raise JobSkippedError(msg)
     checks = " · ".join(
         f"{c.ticker} {c.ours * 100:.1f}/{'n/a' if c.ref is None else f'{c.ref * 100:.1f}'}"
         for c in res.checks
@@ -939,7 +855,8 @@ def iv_record_source(
     return JobResult(
         summary=(
             f"{len(res.rows)} tickers recorded"
-            + (f" · {len(res.errors)} errors" if res.errors else "")
+            + (f" · {len(left)} missing: {gaps}" if left else "")
+            + (f"; next try {later:%H:%M}" if left and later else "")
             + (f" · ours/Robinhood iv30 {checks}" if checks else "")
             + (f" · BREACH {', '.join(c.ticker for c in res.breaches)}" if res.breaches else "")
         ),
@@ -1109,6 +1026,154 @@ def history_topup_source(
     return JobResult(summary=res.summary(), metrics=res.metrics())
 
 
+def store_backup_source(ctx: JobContext) -> JobResult:
+    """E32.5: the nightly database copies. Only the main store's own tick makes them, so a
+    scratch or worktree run never writes to (or rotates) the real backup folder."""
+    from arc.store.backup import run_backup
+    from arc.store.db import DEFAULT_DB_PATH
+
+    cfg = ctx.routines.monitoring.backup
+    if not cfg.enabled:
+        msg = "monitoring.backup.enabled is off"
+        raise JobSkippedError(msg)
+    if _store_path(ctx.conn).resolve() != DEFAULT_DB_PATH.resolve():
+        msg = "not the main store; `arc store backup --dir` copies a scratch one"
+        raise JobSkippedError(msg)
+    res = run_backup(cfg, data_dir=DEFAULT_DB_PATH.parent, now=ctx.now)
+    return JobResult(
+        summary=res.summary(),
+        metrics={"bytes": res.backup.total_bytes, "removed": len(res.removed)},
+    )
+
+
+INDEX_SPREADS_DOWN_DAY = "index_spreads:down_notice"
+
+
+def index_spreads_source(
+    ctx: JobContext,
+    alpaca: Any | None = None,
+    robinhood: Any | None = None,
+    sleep: Callable[[float], None] | None = None,
+) -> JobResult:
+    """E30.6 (D146): log quoted $5-wide SPY/QQQ/IWM spreads every 5 minutes. Never orders.
+
+    One 10-minute slot takes ``samples`` samples ``sample_gap_s`` apart, each only while
+    the market is open. A run that reads no spread at all is a skip with one notice per
+    day (an expired Robinhood login would otherwise alert every 10 minutes).
+
+    E38.1: after each sample is on disk, ``paired_tickers`` (XSP) are read on the same
+    expiries into their own folder. Their result never changes this job's outcome.
+    """
+    import datetime as _dt
+    import time as _time
+
+    from arc.data.spread_log import (
+        Record,
+        SpreadLogSettings,
+        append_records,
+        paired_dir,
+        sample,
+        sample_paired,
+    )
+    from arc.routines.runs import RoutineStateRepo
+    from arc.utils.calendar import is_open
+
+    # The generic source keys share the block with this job's own options.
+    cfg = SpreadLogSettings.model_validate(
+        {k: v for k, v in ctx.options.items() if k not in ("label", "about", "reference")}
+    )
+    data_dir = cfg.data_dir if cfg.data_dir.is_absolute() else _REPO_ROOT / cfg.data_dir
+    if not is_open(ctx.clock()):
+        msg = "market closed"
+        raise JobSkippedError(msg)
+    if alpaca is None:  # pragma: no cover - live Alpaca keys
+        from alpaca.data.historical.option import OptionHistoricalDataClient
+
+        from arc.data.alpaca import AlpacaMarketData, _get_keys
+
+        key, secret = _get_keys()
+        # An injected option client turns off the open-interest and volume requests:
+        # only the chain snapshot is read.
+        alpaca = AlpacaMarketData(
+            OptionHistoricalDataClient(api_key=key, secret_key=secret), options_feed="indicative"
+        )
+    if robinhood is None:  # pragma: no cover - live OAuth token store
+        from arc.data.source import robinhood_market
+
+        robinhood = robinhood_market(ctx.settings, conn=ctx.conn, now=ctx.clock)
+    records: list[Record] = []
+    paired: list[Record] = []
+    taken = 0
+    for i in range(cfg.samples):
+        slot = ctx.scheduled_for + _dt.timedelta(seconds=i * cfg.sample_gap_s)
+        wait = (slot - ctx.clock()).total_seconds()
+        if wait > 0:
+            (sleep or _time.sleep)(wait)
+        if not is_open(ctx.clock()):
+            break
+        ctx.heartbeat()
+        got = sample(
+            alpaca,
+            robinhood,
+            tickers=cfg.tickers,
+            dte_targets=cfg.dte_targets,
+            slot=slot,
+            clock=ctx.clock,
+        )
+        append_records(data_dir, got)
+        records += got
+        taken += 1
+        for ticker, partner in cfg.paired_tickers.items():
+            try:
+                extra = sample_paired(
+                    alpaca,
+                    robinhood,
+                    ticker=ticker,
+                    partner=partner,
+                    partner_records=got,
+                    dte_targets=cfg.dte_targets,
+                    slot=slot,
+                    deadline=slot + _dt.timedelta(seconds=cfg.sample_gap_s / 2),
+                    clock=ctx.clock,
+                )
+                append_records(paired_dir(data_dir, ticker), extra)
+            except Exception as exc:  # noqa: BLE001 - must not cost SPY its next sample
+                log.warning("index_spreads.paired_failed", ticker=ticker, error=str(exc)[:200])
+            else:
+                paired += extra
+    rh = [r.robinhood.status if r.robinhood else "missed" for r in records]
+    al = [r.alpaca.status if r.alpaca else "missed" for r in records]
+    metrics = {
+        "samples": taken,
+        "spreads": len(records),
+        "robinhood_ok": rh.count("ok"),
+        "robinhood_stale": rh.count("stale"),
+        "alpaca_ok": al.count("ok"),
+        "alpaca_stale": al.count("stale"),
+        "missed": rh.count("missed"),
+        "paired_spreads": len(paired),
+        "paired_ok": sum(r.robinhood is not None and r.robinhood.status == "ok" for r in paired),
+    }
+    if not metrics["robinhood_ok"]:
+        why = next((r.miss for r in records if r.miss), "no usable Robinhood quote")
+        state = RoutineStateRepo(ctx.conn)
+        day = ctx.now.astimezone(ET).date().isoformat()
+        notice = ""
+        if state.get(INDEX_SPREADS_DOWN_DAY) != day:
+            state.set(INDEX_SPREADS_DOWN_DAY, day, now=ctx.now)
+            notice = f"index spread log has no usable quotes ({why}); today may not count"
+        msg = f"no usable quotes: {why}"
+        raise JobSkippedError(msg, notice=notice)
+    ctx.record_input("index_spreads", "robinhood+alpaca", metrics, count=len(records))
+    return JobResult(
+        summary=(
+            f"{taken} samples, {metrics['robinhood_ok']}/{len(records)} spreads quoted "
+            f"({metrics['robinhood_stale']} stale)"
+        ),
+        metrics=metrics,
+    )
+
+
 def _topup_running(conn: sqlite3.Connection) -> bool:
     """A ``history.topup`` run still ``running`` with a live pid (E26.3 yields to it)."""
     from arc.routines.runs import pid_alive
@@ -1217,9 +1282,9 @@ def ml_refresh_source(
     ``ml_health`` record. Fail-open per step; context only (never a gate, sizing,
     ranking or prompt input).
     """
+    from arc.book.gate_inputs import ETF_UNDERLYINGS
     from arc.ml.refresh import refresh_tickers, run_refresh
     from arc.ml.serve import family_for_profile
-    from arc.pipeline.market import ETF_UNDERLYINGS
 
     opts = ctx.spec.options
     out = data_dir or _ml_data_dir(ctx)
@@ -1354,11 +1419,9 @@ def ml_retrain_source(
 
 
 def _store_path(conn: sqlite3.Connection) -> Path:
-    """The file behind the routine's store connection (``main`` database)."""
-    for row in conn.execute("PRAGMA database_list").fetchall():
-        if row[1] == "main" and row[2]:
-            return Path(row[2])
-    msg = "backtest.recon needs a file-backed audit store"
+    if (path := _store_file(conn)) is not None:
+        return path
+    msg = "this job needs a file-backed audit store"
     raise RuntimeError(msg)
 
 
@@ -1369,8 +1432,8 @@ def backtest_recon_source(
 
     Reads the audit store (and with ``arm: all`` the D69 arm stores) read-only, replays
     them through the sim on the EOD history and writes the report
-    (``docs/RESEARCH/live-sim-recon.md``), the Analyst's drift slot
-    (``docs/RESEARCH/studies/reconciliation.json``) and the per-row detail
+    (``data/reports/live-sim-recon.md``), the Analyst's drift slot
+    (``data/reports/reconciliation.json``) and the per-row detail
     (``data/backtest/recon/``, gitignored). Never touches a config default.
     """
     from arc.backtest.cli import _git_sha
@@ -1399,8 +1462,8 @@ def backtest_recon_source(
     )
     write_outputs(
         rep,
-        report_md=_p("report", "docs/RESEARCH/live-sim-recon.md"),
-        reconciliation_json=_p("reconciliation", "docs/RESEARCH/studies/reconciliation.json"),
+        report_md=_p("report", "data/reports/live-sim-recon.md"),
+        reconciliation_json=_p("reconciliation", "data/reports/reconciliation.json"),
         out_dir=_p("out_dir", "data/backtest/recon"),
     )
     metrics = {
@@ -1431,8 +1494,17 @@ def betas_source(
     E28.4 (D131): the same closes give every pair's 60-session return correlation ->
     ``correlations`` (read through ``arc.betas.corr_store.corr_matrix``).
     """
-    from arc.betas.refresh import BARS_ADJUSTMENT, refresh_betas
+    from arc.betas.refresh import BARS_ADJUSTMENT, refresh_betas, refresh_tickers
 
+    day = ctx.now.astimezone(ET).date()
+    names = _data_tickers(ctx)
+    only: list[str] | None = None
+    if _paper_covered(ctx):
+        from arc.live_inputs import uncovered_betas
+
+        only = uncovered_betas(ctx.conn, refresh_tickers(names), day)
+        if not only:
+            return _covered_result()
     if market is None:  # pragma: no cover - live Alpaca (integration)
         from arc.data.alpaca import AlpacaMarketData
 
@@ -1446,8 +1518,7 @@ def betas_source(
             calls_per_minute=ctx.settings.alpaca_data_calls_per_minute,
             key=RATE_STATE_KEY,
         ).acquire
-    day = ctx.now.astimezone(ET).date()
-    res = refresh_betas(ctx.conn, market, _data_tickers(ctx), day, now=ctx.now, take=take)
+    res = refresh_betas(ctx.conn, market, names, day, now=ctx.now, take=take, only=only)
     _data_result(
         ctx,
         "betas",
@@ -1493,6 +1564,13 @@ def levels_source(
     if not (r.volume_profile.enabled or r.oi_walls.enabled):
         msg = "volume_profile and oi_walls are off (strategy.yaml)"
         raise JobSkippedError(msg)
+    names = _data_tickers(ctx)
+    if _paper_covered(ctx):
+        from arc.live_inputs import uncovered_subjects
+
+        names = uncovered_subjects(ctx.conn, "levels", names, ctx.now)
+        if not names:
+            return _covered_result()
     if market is None:  # pragma: no cover - live Alpaca (integration)
         from arc.data.alpaca import AlpacaMarketData
 
@@ -1509,7 +1587,7 @@ def levels_source(
     day = ctx.now.astimezone(ET).date()
     res = refresh_levels(
         market,
-        _data_tickers(ctx),
+        names,
         day,
         vp_cfg=r.volume_profile,
         oi_cfg=r.oi_walls,
@@ -1536,6 +1614,12 @@ def ex_dividend_source(ctx: JobContext) -> JobResult:
 
     horizon = horizon_days_option(ctx.job, ctx.options)
     tickers = _data_tickers(ctx)
+    if _paper_covered(ctx):
+        from arc.live_inputs import uncovered_subjects
+
+        tickers = uncovered_subjects(ctx.conn, "ex_dividend", tickers, ctx.now)
+        if not tickers:
+            return _covered_result()
     found = fetch_ex_dividends(tickers, ctx.now.astimezone(ET).date(), horizon)
     _data_result(
         ctx,
@@ -1549,6 +1633,59 @@ def ex_dividend_source(ctx: JobContext) -> JobResult:
     return JobResult(
         summary=f"{len(found)} ex-dividend dates within {horizon}d of {len(tickers)} tickers",
         metrics={"ex_dividends": len(found), "tickers": len(tickers)},
+    )
+
+
+def earnings_robinhood_source(
+    ctx: JobContext, client: DataReader | None = None, notifier: OpsNotifier | None = None
+) -> JobResult:
+    """E29.11 (D143): Robinhood's report dates next to Finnhub's -> ``earnings_dates``.
+
+    Schema drift, a lapsed login or an unreadable answer fails the run and writes
+    nothing (the monitor's ``feed:earnings_robinhood`` alert). Posts per
+    :func:`arc.ingest.earnings_check.post_updates`.
+    """
+    import datetime as dt
+    from collections import Counter
+
+    from arc.book.gate_inputs import ETF_UNDERLYINGS, next_earnings
+    from arc.context.kinds import EarningsDatesPayload
+    from arc.ingest import earnings_check as ec
+    from arc.monitoring.alerts import LogOpsNotifier, SlackOpsNotifier
+    from arc.routines.config import horizon_days_option
+    from arc.universe.tiers import core_tickers
+
+    today = ctx.now.astimezone(ET).date()
+    end = today + dt.timedelta(days=horizon_days_option(ctx.job, ctx.options))
+    asked = sorted({*_data_tickers(ctx), *core_tickers(ctx.settings)} - ETF_UNDERLYINGS)
+    if not asked:
+        msg = "no stocks to check"
+        raise JobSkippedError(msg)
+    if client is None:  # pragma: no cover - live OAuth token store + network
+        from arc.broker.robinhood.data import market_data_client
+
+        client = market_data_client(now=ctx.clock)
+    found = ec.fetch_calendar(client, asked, today, end)
+    rows = ec.compare(asked, found, next_earnings(ctx.conn, asked, today), end)
+    payload = EarningsDatesPayload(
+        as_of=today, window_end=end, fetched_at=ctx.clock(), asked=asked, rows=rows
+    )
+    _data_result(ctx, ec.TOOL, "robinhood", payload.model_dump(mode="json"), len(found))
+    ctx.write(ec.KIND, ec.SUBJECT, payload)
+    if notifier is None:
+        slack = ctx.run_env.slack
+        channel = ctx.routines.monitoring.alert_channel
+        notifier = SlackOpsNotifier(channel) if slack else LogOpsNotifier()
+    gate_on = ctx.settings.earnings_robinhood_gate
+    ec.post_updates(ctx.conn, payload, notifier, gate_on=gate_on, now=ctx.now)
+    n = Counter(r.status for r in rows)
+    one = n["robinhood_only"] + n["finnhub_only"]
+    return JobResult(
+        summary=(
+            f"{len(rows)} of {len(asked)} stocks report by {end}: {n['agree']} agree, "
+            f"{n['differ']} differ, {one} in one source only"
+        ),
+        metrics={"asked": len(asked), "reports": len(rows), **n},
     )
 
 
@@ -1744,6 +1881,7 @@ def _finnhub_run(ctx: JobContext, kind: str, *, recent_only: bool = False) -> Jo
     """
     import time
 
+    from arc.book.gate_inputs import ETF_UNDERLYINGS
     from arc.ingest.finnhub import DbRateLimiter, FinnhubClient, FinnhubError, FinnhubNoKey
     from arc.ingest.finnhub_context import (
         InsiderRules,
@@ -1751,7 +1889,6 @@ def _finnhub_run(ctx: JobContext, kind: str, *, recent_only: bool = False) -> Jo
         recent_reporters,
         ticker_scope,
     )
-    from arc.pipeline.market import ETF_UNDERLYINGS
     from arc.routines.runs import RoutineStateRepo
     from arc.universe.ingest import IngestUniverse
 
@@ -1798,6 +1935,12 @@ def _finnhub_run(ctx: JobContext, kind: str, *, recent_only: bool = False) -> Jo
     if recent_only:
         lo, hi = (int(x) for x in ctx.options.get("recent_report_days", [1, 3]))
         tickers = recent_reporters(ctx.conn, tickers, today, lo, hi)
+    if _paper_covered(ctx):
+        from arc.live_inputs import uncovered_subjects
+
+        tickers = uncovered_subjects(ctx.conn, kind, tickers, ctx.now)
+        if not tickers:
+            return _covered_result()
     rules = InsiderRules(
         window_days=s.finnhub_insider_window_days,
         cluster_buyers=s.finnhub_cluster_buyers,
@@ -2008,7 +2151,7 @@ def run_momentum(
     (E20.4, D85); *options* ``source_order`` (the CLI's ``--source``) overrides the order.
     Raises :class:`arc.universe.momentum.MomentumError` when every source fails.
     """
-    from arc.pipeline.market import ETF_UNDERLYINGS
+    from arc.book.gate_inputs import ETF_UNDERLYINGS
     from arc.universe import load_symbol_master
     from arc.universe.config import universe_config
     from arc.universe.momentum import fetch_momentum
@@ -2672,9 +2815,9 @@ def _journal_tape_corroborations(ctx: JobContext, result: ScalpRunResult) -> int
         return 0
     import datetime as dt
 
-    from arc.context.ttl import to_db
     from arc.journal.reasons import Choice, JournalPersona, ReasonCode, Stage
     from arc.journal.store import JournalStore
+    from arc.utils.timestamps import to_db
 
     day = ctx.now.astimezone(ET).date()
     start = dt.datetime(day.year, day.month, day.day, tzinfo=ET)
@@ -2728,9 +2871,9 @@ def _journal_floor_rejects(ctx: JobContext, result: ScalpRunResult) -> int:
         return 0
     import datetime as dt
 
-    from arc.context.ttl import to_db
     from arc.journal.reasons import Choice, JournalPersona, ReasonCode, Stage
     from arc.journal.store import JournalStore
+    from arc.utils.timestamps import to_db
 
     day = ctx.now.astimezone(ET).date()
     start = dt.datetime(day.year, day.month, day.day, tzinfo=ET)
@@ -2780,8 +2923,8 @@ def scalp_persona(
     *llm* overrides the Hermes backend and *guard* the D28 universe policy
     (``arc propose --fixtures``, tests).
     """
-    from arc.context.kinds import CandidatePayload
     from arc.ingest.scalp import run_scalp
+    from arc.personas.payloads import CandidatePayload
 
     kwargs: dict[str, Any] = {"now": ctx.now, "run_id": ctx.run_id, "routines": ctx.routines}
     if llm is not None:
@@ -2905,18 +3048,19 @@ def scout_persona(
 
     from pydantic import ValidationError
 
-    from arc.context.kinds import (
-        CandidatePayload,
-        ScoutCategoryPresence,
-        ScoutInputsPresence,
-        ScoutReadPayload,
-    )
+    from arc.book.gate_inputs import ETF_UNDERLYINGS
     from arc.ingest.channels.daily import JOB as BRIEFS_JOB
     from arc.ingest.channels.daily import configured_channels
     from arc.ingest.llm import HermesScalpLLM, ScalpLLMError
     from arc.ingest.scalp import extract_json_object, parse_catalyst_date, store_candidate
     from arc.journal.models import PersonaCallMeta
     from arc.models import Candidate
+    from arc.personas.payloads import (
+        CandidatePayload,
+        ScoutCategoryPresence,
+        ScoutInputsPresence,
+        ScoutReadPayload,
+    )
     from arc.personas.schemas import ScoutOutput
     from arc.personas.scout import (
         build_scout_prompt,
@@ -2926,7 +3070,6 @@ def scout_persona(
         scout_rules,
         validate_calls,
     )
-    from arc.pipeline.market import ETF_UNDERLYINGS
     from arc.pipeline.steps import _with_constraints
     from arc.pipeline.store import PersonaCallRepo, sha256
     from arc.slack.digests import TrendingFact, scout_card
@@ -3383,10 +3526,10 @@ def scout_rescreen(ctx: JobContext, guard: UniverseGuard | None = None) -> JobRe
     """
     import datetime as dt
 
-    from arc.context.kinds import ScoutReadPayload
+    from arc.book.gate_inputs import ETF_UNDERLYINGS
     from arc.context.ttl import Ttl as _Ttl
+    from arc.personas.payloads import ScoutReadPayload
     from arc.personas.scout import DROP_SCREENED, discovery_rules
-    from arc.pipeline.market import ETF_UNDERLYINGS
     from arc.universe.config import universe_config
     from arc.universe.guard import UniverseGuard
     from arc.universe.tiers import Tier, TierMember, market_reference, tier_membership
@@ -3526,9 +3669,9 @@ def _rescreen_journal(
     a manual re-run journals nothing twice. Never commits."""
     import datetime as dt
 
-    from arc.context.ttl import to_db
     from arc.journal.reasons import Choice, JournalPersona, ReasonCode, Stage
     from arc.journal.store import Recorder
+    from arc.utils.timestamps import to_db
 
     local = ctx.now.astimezone(ET)
     start = dt.datetime(local.year, local.month, local.day, tzinfo=ET)
@@ -3603,9 +3746,12 @@ BUILTIN_HANDLERS: Mapping[str, str] = {
     "market_movers": "arc.routines.handlers:market_movers_source",  # E14.3 (D60)
     "macro_calendar": "arc.routines.handlers:macro_calendar_source",
     "ex_dividend": "arc.routines.handlers:ex_dividend_source",
+    "earnings.robinhood": "arc.routines.handlers:earnings_robinhood_source",
     "iv.record": "arc.routines.handlers:iv_record_source",  # E4.12 (D55) daily 30-DTE IV
     "iv.backfill": "arc.routines.handlers:iv_backfill_source",  # E16.1 (D76) / D81 pre-market
     "history.topup": "arc.routines.handlers:history_topup_source",  # E7.13 (D84) nightly Theta
+    "store.backup": "arc.routines.handlers:store_backup_source",  # E32.5 nightly copies
+    "index.spreads": "arc.routines.handlers:index_spreads_source",  # E30.6 (D146) quotes only
     "backtest.studies": "arc.routines.handlers:backtest_studies_source",  # E26.3 (D121)
     "backtest.recon": "arc.routines.handlers:backtest_recon_source",  # E7.22 (D125) weekly
     "ml.refresh": "arc.routines.handlers:ml_refresh_source",  # E27.4 (D126) nightly

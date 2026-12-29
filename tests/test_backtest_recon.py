@@ -18,12 +18,12 @@ import pandas as pd
 import pytest
 
 from arc.backtest import recon as R
-from arc.backtest.costs import load_cost_model
 from arc.backtest.data import DataSettings, HistoryView
 from arc.backtest.ranking import load_ranking_file
 from arc.backtest.regime import label_trend_v2
 from arc.backtest.strategies import StrategyKind
 from arc.config import ArcSettings
+from arc.costs import load_cost_model
 from arc.exits.policy import load_exit_config
 from arc.scanner.rank import RankFilters
 from arc.utils.calendar import ET
@@ -621,7 +621,7 @@ def test_routine_is_registered_weekly_background() -> None:
     assert spec.days == [Weekday.SAT] and spec.schedule == [dt.time(10, 0)]  # type: ignore[union-attr]
     assert spec.ttl is not None and spec.ttl.duration == dt.timedelta(hours=2)  # type: ignore[union-attr]
     assert spec.options["arm"] == "all"
-    assert spec.options["reconciliation"] == "docs/RESEARCH/studies/reconciliation.json"
+    assert spec.options["reconciliation"] == "data/reports/reconciliation.json"
 
 
 def test_routine_handler_writes_the_report(
@@ -649,8 +649,8 @@ def test_routine_handler_writes_the_report(
     res = backtest_recon_source(ctx, repo_root=tmp_path, view=view)
     assert res.metrics == {"fills": 3, "proposals": 2, "closed": 1, "stances": 2, "stores": 1}
     assert "3 fills" in res.summary
-    assert (tmp_path / "docs/RESEARCH/live-sim-recon.md").exists()
-    assert (tmp_path / "docs/RESEARCH/studies/reconciliation.json").exists()
+    assert (tmp_path / "data/reports/live-sim-recon.md").exists()
+    assert (tmp_path / "data/reports/reconciliation.json").exists()
     assert (tmp_path / "data/backtest/recon/recon.json").exists()
     conn.close()
 

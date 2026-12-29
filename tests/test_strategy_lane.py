@@ -1,15 +1,13 @@
-"""E21.1 (D86, revising E10.7 / D44): the strategy-lane CI check.
+"""E34.6: the strategy-lane CI check, one test per path.
 
-Dev changes ship to every arm; the one hard rule is that a PR may not change a config
-leaf an *open* experiment tests, except as that experiment's promotion. Everything else
-is advisory. Pure tests drive :func:`evaluate` with fixture diffs and PR bodies; the
-end-to-end tests build a throwaway git repo and run :func:`main` on it. No network.
+A strategy, exit or cost change needs a committed study with a matching hash, or a ``Fix:``
+line. Each test builds a small git repository and runs :func:`main` on it. No network.
 """
 
 from __future__ import annotations
 
 import importlib.util
-import subprocess
+import json
 import sys
 from pathlib import Path
 from typing import Any
@@ -17,7 +15,17 @@ from typing import Any
 import pytest
 import yaml
 
+from arc.strategies.assumptions import assumption_hashes, content_hash
+from arc.strategies.files import load_strategy
+from tests.research_log import commit, git
+
 REPO = Path(__file__).resolve().parent.parent
+COSTS = "config/costs.yaml"
+STAGES = "config/strategy_stages.yaml"
+LOG = "docs/RESEARCH/trials.jsonl"
+S1 = "config/strategies/s1.v1.yaml"
+S2 = "config/strategies/s1.v2.yaml"
+APPROVED = {"by": "owner", "at": "2027-01-02T10:00:00-05:00"}
 
 
 def _load(name: str, path: Path) -> Any:
@@ -32,414 +40,27 @@ def _load(name: str, path: Path) -> Any:
 lane = _load("strategy_lane_check", REPO / "scripts" / "strategy_lane_check.py")
 CFG = lane.load_lane_config(REPO / "config" / "strategy_lane.yaml")
 
-# XP-2: v1 spec (one treatment = t1) on exits; XP-24: v2 spec with three arms on exits.
-TP = ("exits", "kinds", "long_call", "take_profit_pct_of_debit")
-X2_ARMS = {"t1": {"exits": {"kinds": {"long_call": {"take_profit_pct_of_debit": 0.75}}}}}
-X24_ARMS = {
-    "t1": {"exits": {"pipeline": {"menu_measure": "rorc_day_full"}}},
-    "t2": {"exits": {"pipeline": {"menu_measure": "rorc_day_tilted", "direction_tilt": 0.25}}},
-    "t3": {"exits": {"pipeline": {"menu_measure": "managed_net_ev_full"}}},
-}
 
-
-def _exp(xid: str, arms: dict[str, Any], **kw: Any) -> Any:
-    return lane.Experiment(id=xid, arms=arms, **kw)
-
-
-OPEN = {"XP-2": _exp("XP-2", X2_ARMS), "XP-24": _exp("XP-24", X24_ARMS)}
-
-
-def _eval(
-    changed: list[str],
-    body: str,
-    deltas: dict[str, Any] | None = None,
-    experiments: dict[str, Any] | None = None,
-    **kw: Any,
-) -> Any:
-    return lane.evaluate(
-        changed, body, deltas or {}, OPEN if experiments is None else experiments, CFG, **kw
-    )
-
-
-def _exits(old: Any, new: Any) -> dict[str, Any]:
-    return {"exits": lane.yaml_delta("exits", old, new)}
-
-
-BASE = {
-    "pipeline": {"menu_measure": "control", "direction_tilt": 0.0},
-    "kinds": {"long_call": {"take_profit_pct_of_debit": 1.0, "close_at_dte": 7}},
-}
-
-
-def _with(**pipeline: Any) -> dict[str, Any]:
-    return {**BASE, "pipeline": {**BASE["pipeline"], **pipeline}}
-
-
-def _tp(v: Any) -> dict[str, Any]:
-    return {**BASE, "kinds": {"long_call": {"take_profit_pct_of_debit": v, "close_at_dte": 7}}}
-
-
-# -- strategy paths -----------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "path",
-    [
-        "arc/exits/policy.py",
-        "arc/scanner/rank.py",
-        "arc/sizing.py",
-        "arc/pipeline/steps.py",
-        "arc/personas/builders.py",
-        "hermes/skills/arc-research/SKILL.md",
-        "config/exits.yaml",
-        "config/ranking.yaml",
-        "config/account_profiles.yaml",
-        "config/universe.yaml",
-        "config/costs.yaml",
-        "config/strategy_lane.yaml",
-    ],
-)
-def test_strategy_paths_are_strategy_lane(path: str) -> None:
-    assert lane.strategy_files([path], CFG) == [path]
-
-
-@pytest.mark.parametrize(
-    "path",
-    [
-        "arc/gate/rules.py",
-        "arc/budget/orders.py",
-        "arc/pipeline/market_guard.py",
-        "arc/execution/ladder.py",
-        "arc/reconcile/baseline.py",
-        "config/routines.yaml",
-        "docs/PLAN.md",
-        "tests/test_exits.py",
-        "arc/exits/__pycache__/policy.cpython-312.pyc",
-    ],
-)
-def test_gate_safety_and_other_paths_are_not(path: str) -> None:
-    assert lane.strategy_files([path], CFG) == []
-
-
-def test_non_strategy_pr_passes_silently() -> None:
-    r = _eval(["arc/gate/rules.py", "docs/OPS.md"], "")
-    assert r.ok and r.status == "none" and "no strategy paths" in r.render()
-    assert r.annotations() == [] and not r.warnings
-
-
-# -- rule 3: advisory, never fails ---------------------------------------------
-
-
-def test_non_locked_strategy_change_passes_with_an_advisory() -> None:
-    deltas = _exits(BASE, {**_tp(1.0), "default": {"close_at_dte": 5}})
-    r = _eval(["arc/scanner/rank.py", "config/exits.yaml"], "Refactor.", deltas)
-    assert r.ok and r.status == "advisory"
-    assert r.strategy_files == ["arc/scanner/rank.py", "config/exits.yaml"]
-    assert r.leaves == ["exits.default.close_at_dte"]
-    assert any("XP-advisory" in w for w in r.warnings)
-    notes = r.annotations()
-    assert notes[0].startswith("::warning title=strategy-lane advisory::")
-    assert "arc/scanner/rank.py" in notes[0] and "XP-advisory: none" in notes[0]
-    md = r.summary_markdown()
-    assert "`config/exits.yaml`" in md and "No `XP-advisory:` line" in md
-    assert "PASS (advisory)" in r.render()
-
-
-@pytest.mark.parametrize(
-    ("line", "text"),
-    [
-        ("XP-advisory: none", "none"),
-        ("- **XP-advisory:** menu ranking change, worth an XP", "menu ranking change, worth an XP"),
-        ("xp-advisory: — none", "none"),
-    ],
-)
-def test_advisory_line_is_read_and_shown(line: str, text: str) -> None:
-    r = _eval(["arc/scanner/rank.py"], f"Body.\n{line}\n")
-    assert r.ok and r.advisory == text and not r.warnings
-    assert r.annotations()[0].startswith("::notice title=strategy-lane advisory::")
-    assert f"XP-advisory: {text}" in r.render() and f"XP-advisory: {text}" in r.summary_markdown()
-
-
-def test_empty_advisory_line_is_a_warning_only() -> None:
-    r = _eval(["arc/scanner/rank.py"], "XP-advisory:")
-    assert r.ok and r.advisory == "" and r.warnings
-
-
-@pytest.mark.parametrize(
-    "body",
-    [
-        "Flag: exits.pipeline.skip_iv_crush",
-        "Lane: fast — fix NaN in the scanner IV filter",
-        "Lane: fast",  # a reason used to be required; now ignored
-        "Experiment: XP-1",
-        "Experiment: XP-99",  # unknown ids are a note, not an error
-        "- **Flag:** `x.y`\nLane: fast — owner-directed (PLAN D78)",
-    ],
-)
-def test_old_style_bodies_pass(body: str) -> None:
-    r = _eval(["arc/scanner/rank.py"], body)
-    assert r.ok and r.status == "advisory", r.errors
-
-
-def test_old_flag_default_on_now_passes() -> None:
-    # E10.7 failed a `Flag:` key defaulting on; D86 ships dev changes on.
-    deltas = _exits(BASE, _with(skip_iv_crush=True))
-    r = _eval(["config/exits.yaml"], "Flag: exits.pipeline.skip_iv_crush", deltas)
-    assert r.ok and r.leaves == ["exits.pipeline.skip_iv_crush"]
-
-
-def test_value_flip_of_a_non_locked_leaf_passes() -> None:
-    # E10.7 called this a promotion needing a win verdict; D86 lets it ship.
-    deltas = {"ranking": lane.yaml_delta("ranking", {"w": {"ev": 1.0}}, {"w": {"ev": 0.5}})}
-    r = _eval(["config/ranking.yaml"], "XP-advisory: none", deltas)
-    assert r.ok and r.leaves == ["ranking.w.ev"]
-
-
-def test_unknown_experiment_is_a_note() -> None:
-    r = _eval(["arc/scanner/rank.py"], "Experiment: XP-99\nXP-advisory: none")
-    assert r.ok and any("XP-99 has no spec" in n for n in r.notes)
-
-
-# -- rules 1 + 2: locked leaves ---------------------------------------------------
-
-
-def test_locked_leaf_change_fails() -> None:
-    r = _eval(["config/exits.yaml"], "XP-advisory: none", _exits(BASE, _with(direction_tilt=0.1)))
-    assert not r.ok and r.status == "locked"
-    assert "XP-24 is open" in r.errors[0] and "exits.pipeline.direction_tilt" in r.errors[0]
-    assert any(a.startswith("::error title=strategy-lane::") for a in r.annotations())
-    assert "FAIL (locked)" in r.render()
-
-
-def test_locked_v1_leaf_change_fails_in_a_non_strategy_yaml_too() -> None:
-    exp = {"XP-3": _exp("XP-3", {"t1": {"routines": {"personas": {"x": "relaxed"}}}})}
-    deltas = {
-        "routines": lane.yaml_delta("routines", {"personas": {"x": "strict"}}, {"personas": {}})
-    }
-    r = _eval(["config/routines.yaml"], "", deltas, exp)
-    assert not r.ok and "routines.personas.x" in r.errors[0]
-    assert r.strategy_files == []  # routines.yaml is not strategy lane; the lock still holds
-
-
-def test_adding_a_locked_leaf_fails() -> None:
-    base = {**BASE, "pipeline": {"menu_measure": "control"}}
-    r = _eval(["config/exits.yaml"], "", _exits(base, _with()))
-    assert not r.ok and len(r.errors) == 1 and "exits.pipeline.direction_tilt" in r.errors[0]
-
-
-def test_replacing_a_locked_parent_fails() -> None:
-    # The whole `pipeline` mapping replaced by a scalar: the locked leaves go with it.
-    r = _eval(["config/exits.yaml"], "", _exits(BASE, {**BASE, "pipeline": "off"}))
-    assert not r.ok and "XP-24" in r.errors[0]
-
-
-def test_locked_leaf_untouched_when_a_sibling_changes() -> None:
-    r = _eval(["config/exits.yaml"], "", _exits(BASE, _with(menu_pool_max=40)))
-    assert r.ok
-
-
-def test_lock_lifts_with_a_verdict_on_the_base() -> None:
-    closed = {"XP-24": _exp("XP-24", X24_ARMS, verdict="futility", open_at_base=False)}
-    r = _eval(["config/exits.yaml"], "", _exits(BASE, _with(direction_tilt=0.1)), closed)
-    assert r.ok
-
-
-def test_empty_overlay_locks_nothing() -> None:
-    aa = {"XP-1": _exp("XP-1", {"t1": {}})}
-    assert _eval(["config/exits.yaml"], "", _exits(BASE, _tp(0.5)), aa).ok
-
-
-# -- promotion -------------------------------------------------------------------
-
-
-def _won(xid: str, arms: dict[str, Any], winner: str | None) -> dict[str, Any]:
-    return {xid: _exp(xid, arms, verdict="win", winner=winner)}
-
-
-def test_promotion_with_the_winner_arm_passes() -> None:
-    exp = _won("XP-24", X24_ARMS, "t2")
-    deltas = _exits(BASE, _with(menu_measure="rorc_day_tilted", direction_tilt=0.25))
-    r = _eval(["config/exits.yaml"], "Experiment: XP-24\nXP-advisory: none", deltas, exp)
-    assert r.ok and r.status == "promotion" and "promotes XP-24 (t2)" in r.notes
-
-
-def test_promotion_of_part_of_the_winner_arm_passes() -> None:
-    exp = _won("XP-24", X24_ARMS, "t2")
-    deltas = _exits(BASE, _with(direction_tilt=0.25))
-    assert _eval(["config/exits.yaml"], "Experiment: XP-24", deltas, exp).ok
-
-
-def test_promotion_with_a_wrong_arm_value_fails() -> None:
-    exp = _won("XP-24", X24_ARMS, "t2")
-    deltas = _exits(BASE, _with(menu_measure="rorc_day_full"))  # t1's value, t2 won
-    r = _eval(["config/exits.yaml"], "Experiment: XP-24", deltas, exp)
-    assert not r.ok and "not arm t2's overlay value ('rorc_day_tilted')" in r.errors[0]
-
-
-def test_promotion_of_a_leaf_the_winner_did_not_test_fails() -> None:
-    exp = _won("XP-24", X24_ARMS, "t1")
-    deltas = _exits(BASE, _with(menu_measure="rorc_day_full", direction_tilt=0.25))
-    r = _eval(["config/exits.yaml"], "Experiment: XP-24", deltas, exp)
-    assert not r.ok and "direction_tilt" in r.errors[0] and "untested" in r.errors[0]
-
-
-def test_v1_verdict_without_winner_maps_to_t1() -> None:
-    exp = _won("XP-2", X2_ARMS, None)
-    assert exp["XP-2"].winning_arm() == "t1"
-    r = _eval(["config/exits.yaml"], "Experiment: XP-2", _exits(BASE, _tp(0.75)), exp)
-    assert r.ok and "promotes XP-2 (t1)" in r.notes
-    r = _eval(["config/exits.yaml"], "Experiment: XP-2", _exits(BASE, _tp(0.5)), exp)
-    assert not r.ok
-
-
-@pytest.mark.parametrize(
-    ("verdict", "body", "why"),
-    [
-        ("win", "XP-advisory: none", "XP-2 is open"),  # no Experiment: line
-        ("futility", "Experiment: XP-2", "verdict is futility"),
-        (None, "Experiment: XP-2", "not committed"),
-    ],
-)
-def test_promotion_needs_the_citation_and_a_win(verdict: Any, body: str, why: str) -> None:
-    exp = {"XP-2": _exp("XP-2", X2_ARMS, verdict=verdict)}
-    r = _eval(["config/exits.yaml"], body, _exits(BASE, _tp(0.75)), exp)
-    assert not r.ok and why in r.errors[0]
-
-
-def test_promotion_never_removes_a_locked_value() -> None:
-    exp = _won("XP-2", X2_ARMS, None)
-    gone = {**BASE, "kinds": {"long_call": {"close_at_dte": 7}}}
-    r = _eval(["config/exits.yaml"], "Experiment: XP-2", _exits(BASE, gone), exp)
-    assert not r.ok and "never a promotion" in r.errors[0]
-
-
-def test_winner_that_is_not_an_arm_fails() -> None:
-    exp = _won("XP-2", X2_ARMS, "t3")
-    r = _eval(["config/exits.yaml"], "Experiment: XP-2", _exits(BASE, _tp(0.75)), exp)
-    assert not r.ok and "not an arm" in r.errors[0]
-
-
-def test_deleted_open_spec_is_a_warning() -> None:
-    r = _eval(["config/experiments/live/xp2.yaml"], "", removed_specs=["config/x/xp2.yaml (XP-2)"])
-    assert r.ok and r.status == "advisory" and "XP-2" in r.warnings[0]
-    assert "warning: deletes open experiment spec" in r.render()  # shown without strategy files
-    assert r.annotations() == [f"::warning title=strategy-lane::{r.warnings[0]}"]
-
-
-# -- build_experiments (base vs head) --------------------------------------------
-
-
-V1 = {"id": "XP-2", "arms": {"control": {"overlay": {}}, "treatment": {"overlay": X2_ARMS["t1"]}}}
-V2 = {
-    "id": "XP-24",
-    "arms": {
-        "control": {"overlay": {}},
-        "treatments": {k: {"overlay": v} for k, v in X24_ARMS.items()},
-    },
-}
-WIN = lane.Verdict(verdict="win", winner=None)
-
-
-def test_build_experiments_reads_v1_and_v2_arms() -> None:
-    specs = {"a.yaml": V1, "b.yaml": V2, "c.yaml": {"not": "a spec"}}
-    xs, removed = lane.build_experiments(specs, specs, {}, {})
-    assert set(xs) == {"XP-2", "XP-24"} and removed == []
-    assert xs["XP-2"].arms == X2_ARMS and xs["XP-24"].arms == X24_ARMS
-    assert all(x.open_at_base for x in xs.values())
-
-
-def test_spec_added_by_the_pr_locks_nothing() -> None:
-    xs, _ = lane.build_experiments({}, {"a.yaml": V1}, {}, {})
-    assert not xs["XP-2"].open_at_base
-
-
-def test_spec_deleted_by_the_pr_is_reported() -> None:
-    xs, removed = lane.build_experiments({"a.yaml": V1}, {}, {}, {})
-    assert xs == {} and removed == ["a.yaml (XP-2)"]
-    xs, removed = lane.build_experiments({"a.yaml": V1}, {}, {"XP-2": WIN}, {"XP-2": WIN})
-    assert removed == [] and not xs["XP-2"].open_at_base
-
-
-def test_editing_an_open_spec_keeps_the_base_lock() -> None:
-    edited = {**V1, "arms": {"control": {"overlay": {}}, "treatment": {"overlay": {}}}}
-    xs, _ = lane.build_experiments({"a.yaml": V1}, {"a.yaml": edited}, {}, {})
-    assert lane.locked_leaves(xs["XP-2"]) == {TP}
-
-
-def test_verdict_comes_from_the_head() -> None:
-    v = lane.Verdict(verdict="win", winner="t2")
-    xs, _ = lane.build_experiments({"b.yaml": V2}, {"b.yaml": V2}, {}, {"XP-24": v})
-    assert xs["XP-24"].open_at_base and xs["XP-24"].winning_arm() == "t2"
-
-
-def test_parse_verdict_is_strict() -> None:
-    with pytest.raises(ValueError, match="needs experiment_id"):
-        lane.parse_verdict({"verdict": "win"}, "f")
-    with pytest.raises(ValueError, match="winner must be"):
-        lane.parse_verdict(
-            {"experiment_id": "XP-2", "verdict": "win", "report_hash": "a", "winner": "x"}, "f"
-        )
-    xid, v = lane.parse_verdict(
-        {"experiment_id": "xp-2", "verdict": "WIN", "report_hash": "a", "winner": "t4"}, "f"
-    )
-    assert (xid, v) == ("XP-2", lane.Verdict(verdict="win", winner="t4"))
-
-
-# -- yaml_delta / config ------------------------------------------------------
-
-
-def test_yaml_delta_leaves() -> None:
-    d = lane.yaml_delta(
-        "s", {"a": {"b": 1, "c": [1, 2]}, "d": 1}, {"a": {"b": 2, "c": [1, 2]}, "e": 0}
-    )
-    assert d.changed == {("s", "a", "b"): (1, 2)}
-    assert d.added == {("s", "e"): 0}
-    assert d.removed == {("s", "d"): 1}
-    assert lane.yaml_delta("s", None, {"x": 1}).added == {("s", "x"): 1}
-
-
-def test_lane_config_rejects_unknown_and_retired_keys() -> None:
-    with pytest.raises(ValueError, match="unknown keys"):
-        lane.LaneConfig.from_mapping({"strategy_paths": ["a"], "bogus": 1})
-    for gone in ("promotion_stems", "owner_waivers", "flag_off_values", "fast_reason_min_chars"):
-        with pytest.raises(ValueError, match="unknown keys"):
-            lane.LaneConfig.from_mapping({"strategy_paths": ["a"], gone: []})
-    with pytest.raises(ValueError, match="strategy_paths is empty"):
-        lane.LaneConfig.from_mapping({})
-
-
-def test_repo_lane_config_has_only_the_d86_keys() -> None:
-    raw = yaml.safe_load((REPO / "config" / "strategy_lane.yaml").read_text())
-    assert set(raw) == {"strategy_paths", "exclude_paths", "experiments_dir", "verdicts_dir"}
-
-
-def test_every_strategy_path_glob_matches_a_real_file() -> None:
-    files = [p.relative_to(REPO).as_posix() for p in REPO.rglob("*") if p.is_file()]
-    files = [f for f in files if not f.startswith((".venv/", ".git/", "web/node_modules/"))]
-    for glob in CFG.strategy_paths:
-        one = lane.LaneConfig.from_mapping({"strategy_paths": [glob]})
-        assert lane.strategy_files(files, one), f"{glob} matches nothing in the repo"
-
-
-def test_repo_experiments_load() -> None:
-    xs = lane.load_experiments(REPO, CFG)
-    assert "XP-1" in xs and lane.locked_leaves(xs["XP-1"]) == set()
-
-
-def test_repo_open_experiment_leaves_are_overlay_targets() -> None:
-    from arc.experiments.models import OVERLAY_TARGETS
-
-    for x in lane.load_experiments(REPO, CFG).values():
-        assert {leaf[0] for leaf in lane.locked_leaves(x)} <= set(OVERLAY_TARGETS), x.id
-
-
-# -- end to end on a scratch git repo -----------------------------------------
-
-
-def _git(root: Path, *args: str) -> str:
-    return subprocess.run(
-        ["git", "-C", str(root), *args], check=True, capture_output=True, text=True
-    ).stdout.strip()
+@pytest.fixture(autouse=True)
+def _not_under_github_actions(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    """The covered files of this repository on ``main``, with an empty trial log."""
+    root = tmp_path / "r"
+    config = ("config/strategy_lane.yaml", STAGES, "config/exits.yaml", "config/rules.yaml")
+    for rel in (*config, *CFG.study_paths, S1, "arc/exits/policy.py"):
+        _write(root, rel, (REPO / rel).read_text())
+    stages = yaml.safe_load((root / STAGES).read_text())
+    _write(root, STAGES, {"strategies": {"s1.v1": stages["strategies"]["s1.v1"]}})
+    _write(root, LOG, "")
+    git(root, "init", "-q", "-b", "main")
+    commit(root)
+    git(root, "checkout", "-qb", "pr")
+    return root
 
 
 def _write(root: Path, rel: str, data: Any) -> None:
@@ -448,132 +69,253 @@ def _write(root: Path, rel: str, data: Any) -> None:
     p.write_text(data if isinstance(data, str) else yaml.safe_dump(data))
 
 
-@pytest.fixture(autouse=True)
-def _not_under_github_actions(monkeypatch: pytest.MonkeyPatch) -> None:
-    # CI sets GITHUB_ACTIONS=true, which makes the check print ::warning:: annotations;
-    # tests opt in explicitly (test_github_annotations_and_summary).
-    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
-    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+def _edit(root: Path, rel: str, old: str, new: str) -> None:
+    text = (root / rel).read_text()
+    assert old in text
+    _write(root, rel, text.replace(old, new))
+
+
+def _new_version(root: Path) -> str:
+    """Add s1.v2 with another delta; returns its hash."""
+    _write(root, S2, (root / S1).read_text())
+    _edit(root, S2, "version: 1\n", "version: 2\n")
+    _edit(root, S2, "short_delta: 0.16", "short_delta: 0.20")
+    return load_strategy(root / S2).hash
+
+
+def _log(root: Path, study: str, strategy_hash: str | None, *, result: bool) -> None:
+    """Append a study to the trial log, as ``arc research index`` does."""
+    shared = {"study": study, "spec_hash": f"spec-{study}", "data_years": "dev"}
+    shared |= {"at": "2026-12-28T18:00:00-05:00", "git_sha": "abc"}
+    cell = {**shared, "kind": "cell", "cell": "SPY:x", "version": study, "corrected_for": 1}
+    cell |= {"start": "2020-01-01", "end": "2023-12-29", "read": "x", "source": "x"}
+    cell |= {"strategy_hash": strategy_hash}
+    lines = [cell]
+    if result:
+        done = {**shared, "kind": "result", "inputs_sha256": "x", "result_sha256": "x"}
+        lines.append({**done, "result_file": "x", "assumptions": assumption_hashes(root)})
+    with (root / LOG).open("a") as fh:
+        fh.writelines(json.dumps(x) + "\n" for x in lines)
+
+
+def _promote(root: Path, label: str = "s1.v1", stage: str = "paper", **extra: Any) -> None:
+    doc = yaml.safe_load((root / STAGES).read_text())
+    account = {"paper": "alpaca-paper", "live": "robinhood"}[stage]
+    limits = {"account_usd": 5000, "max_loss_per_trade_usd": 500, "max_open": 1}
+    line = {"stage": stage, "account": account, "limits": limits, "approval": APPROVED, **extra}
+    doc["strategies"].setdefault(label, {}).update(line)
+    _write(root, STAGES, doc)
 
 
 @pytest.fixture
-def repo(tmp_path: Path) -> Path:
-    root = tmp_path / "r"
-    root.mkdir()
-    _git(root, "init", "-q", "-b", "main")
-    _git(root, "config", "user.email", "t@example.com")
-    _git(root, "config", "user.name", "t")
-    _write(root, "config/strategy_lane.yaml", (REPO / "config/strategy_lane.yaml").read_text())
-    _write(root, "config/exits.yaml", BASE)
-    _write(root, "arc/scanner/rank.py", "x = 1\n")
-    _write(root, "config/experiments/live/xp2.yaml", V1)
-    _write(root, "config/experiments/live/xp14.yaml", V2)
-    _git(root, "add", "-A")
-    _git(root, "commit", "-qm", "base")
-    _git(root, "checkout", "-qb", "pr")
-    return root
+def run(repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Any:
+    def go(body: str = "") -> tuple[int, str]:
+        commit(repo, merged=False)
+        text = tmp_path / "body.md"
+        text.write_text(body)
+        args = ["--base", "main", "--head", "pr", "--body-file", str(text), "--repo", str(repo)]
+        code = lane.main(args)
+        got = capsys.readouterr()
+        return code, got.out + got.err
+
+    return go
 
 
-def _run(
-    root: Path, body: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> tuple[int, str]:
-    _git(root, "add", "-A")
-    _git(root, "commit", "-qm", "pr", "--allow-empty")
-    bf = tmp_path / "body.md"
-    bf.write_text(body)
-    rc = lane.main(["--base", "main", "--head", "pr", "--body-file", str(bf), "--repo", str(root)])
-    return rc, capsys.readouterr().out
+# --- strategy files ---------------------------------------------------------------------------
 
 
-def _verdict(root: Path, xid: str, **extra: Any) -> None:
-    _write(
-        root,
-        f"config/experiments/live/verdicts/{xid}.yaml",
-        {"experiment_id": xid, "verdict": "win", "report_hash": "ab" * 32, **extra},
-    )
-
-
-def test_e2e_code_change_is_advisory(repo: Path, tmp_path: Path, capsys: Any) -> None:
-    _write(repo, "arc/scanner/rank.py", "x = 2\n")
-    rc, out = _run(repo, "no lane", tmp_path, capsys)
-    assert rc == 0 and "PASS (advisory)" in out and "arc/scanner/rank.py" in out
-    assert "::" not in out  # annotations only under GitHub Actions
-
-
-def test_e2e_locked_leaf_then_promotion(repo: Path, tmp_path: Path, capsys: Any) -> None:
-    _write(repo, "config/exits.yaml", _with(menu_measure="managed_net_ev_full"))
-    rc, out = _run(repo, "XP-advisory: none", tmp_path, capsys)
-    assert rc == 1 and "XP-24 is open" in out
-    rc, out = _run(repo, "Experiment: XP-24", tmp_path, capsys)
-    assert rc == 1 and "not committed" in out
-    _verdict(repo, "XP-24", winner="t3")
-    rc, out = _run(repo, "Experiment: XP-24", tmp_path, capsys)
-    assert rc == 0 and "PASS (promotion)" in out and "promotes XP-24 (t3)" in out
-
-
-def test_e2e_v1_verdict_is_t1(repo: Path, tmp_path: Path, capsys: Any) -> None:
-    _write(repo, "config/exits.yaml", _tp(0.75))
-    _verdict(repo, "XP-2")
-    rc, out = _run(repo, "Experiment: XP-2", tmp_path, capsys)
-    assert rc == 0 and "promotes XP-2 (t1)" in out
-
-
-def test_e2e_closed_experiment_frees_its_leaves(repo: Path, tmp_path: Path, capsys: Any) -> None:
-    _verdict(repo, "XP-2")
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-qm", "verdict")
-    _git(repo, "checkout", "-q", "main")
-    _git(repo, "merge", "-q", "--ff-only", "pr")
-    _git(repo, "checkout", "-qb", "pr2")
-    _write(repo, "config/exits.yaml", _tp(0.6))
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-qm", "pr2")
-    bf = tmp_path / "b.md"
-    bf.write_text("XP-advisory: none")
-    rc = lane.main(["--base", "main", "--head", "pr2", "--body-file", str(bf), "--repo", str(repo)])
-    assert rc == 0, capsys.readouterr().out
-
-
-def test_e2e_deleting_an_open_spec_warns(repo: Path, tmp_path: Path, capsys: Any) -> None:
-    (repo / "config/experiments/live/xp2.yaml").unlink()
-    _write(repo, "config/exits.yaml", _tp(0.6))
-    rc, out = _run(repo, "", tmp_path, capsys)
-    assert rc == 0 and "deletes open experiment spec" in out and "XP-2" in out
-
-
-def test_e2e_spec_added_by_the_pr_locks_nothing(repo: Path, tmp_path: Path, capsys: Any) -> None:
-    _write(repo, "config/experiments/live/xp9.yaml", {**V1, "id": "XP-9"})
-    _write(repo, "config/exits.yaml", {**_tp(1.0), "default": {"x": 1}})
-    rc, out = _run(repo, "", tmp_path, capsys)
-    assert rc == 0, out
-
-
-def test_e2e_non_strategy(repo: Path, tmp_path: Path, capsys: Any) -> None:
+def test_other_files_need_nothing(repo: Path, run: Any) -> None:
     _write(repo, "docs/x.md", "hi\n")
-    rc, out = _run(repo, "", tmp_path, capsys)
-    assert rc == 0 and "no strategy paths" in out
+    assert run() == (0, "strategy-lane: PASS (no strategy, exit or cost file touched)\n")
 
 
-def test_e2e_github_summary_and_annotations(
-    repo: Path, tmp_path: Path, capsys: Any, monkeypatch: pytest.MonkeyPatch
+def test_a_new_version_without_a_study_fails(repo: Path, run: Any) -> None:
+    _new_version(repo)
+    code, out = run("XP-advisory: none")
+    assert code == 1 and "no named study is registered" in out and "`Study: s1-v2`" in out
+
+
+def test_a_new_shadow_version_may_name_a_study_without_a_result(repo: Path, run: Any) -> None:
+    _log(repo, "s1-v2", _new_version(repo), result=False)
+    assert run("Summary\n\n- **Study:** `s1-v2`\n")[0] == 0
+
+
+def test_the_study_must_have_the_same_hash(repo: Path, run: Any) -> None:
+    _new_version(repo)
+    _log(repo, "s1-v2", load_strategy(repo / S1).hash, result=True)
+    code, out = run("Study: s1-v2")
+    assert code == 1 and "registered with hash" in out
+
+
+def test_an_unknown_study_fails(repo: Path, run: Any) -> None:
+    _log(repo, "s1-v2", _new_version(repo), result=False)
+    code, out = run("Study: s1-v2, nope")
+    assert code == 1 and "nope is not in docs/RESEARCH/trials.jsonl" in out
+
+
+def test_a_new_version_may_be_a_fix(repo: Path, run: Any) -> None:
+    _new_version(repo)
+    code, out = run("Fix: the delta was mistyped")
+    assert code == 0 and "note: Fix: the delta was mistyped" in out
+
+
+@pytest.mark.parametrize("line", ["Fix:", "Fix: none", "Fix: <reason>", "Fix: n/a", "a Fix: x"])
+def test_a_fix_needs_a_reason(repo: Path, run: Any, line: str) -> None:
+    _new_version(repo)
+    assert run(line)[0] == 1
+
+
+def test_an_existing_version_may_never_change(repo: Path, run: Any) -> None:
+    _edit(repo, S1, "short_delta: 0.16", "short_delta: 0.20")
+    _log(repo, "s1-v1", load_strategy(repo / S1).hash, result=True)
+    code, out = run("Study: s1-v1\nFix: x is wrong")
+    assert code == 1 and "s1.v1 is frozen" in out and "s1.v2.yaml" in out
+
+
+def test_a_comment_in_an_existing_version_is_fine(repo: Path, run: Any) -> None:
+    _edit(repo, S1, "# S1:", "# Strategy S1:")
+    assert run()[0] == 0
+
+
+def test_a_removed_or_renamed_version_fails(repo: Path, run: Any) -> None:
+    git(repo, "mv", S1, "config/strategies/s9.v1.yaml")
+    code, out = run("Fix: rename it")
+    assert code == 1 and f"{S1}: keep the file" in out and "does not load" in out
+
+
+# --- the stage file ---------------------------------------------------------------------------
+
+
+def test_a_promotion_needs_a_result(repo: Path, run: Any) -> None:
+    _promote(repo)
+    _log(repo, "s1-v1", load_strategy(repo / S1).hash, result=False)
+    code, out = run("Study: s1-v1\nFix: owner said so")
+    assert code == 1 and "stage paper needs" in out
+
+
+@pytest.mark.parametrize("stage", ["paper", "live"])
+def test_a_promotion_with_a_result_passes(repo: Path, run: Any, stage: str) -> None:
+    _promote(repo, stage=stage)
+    _log(repo, "s1-v1", load_strategy(repo / S1).hash, result=True)
+    assert run("Study: s1-v1")[0] == 0
+    code, _ = run("no line")
+    assert code == 1
+
+
+def test_a_promotion_needs_a_result_on_todays_costs(repo: Path, run: Any) -> None:
+    _log(repo, "s1-v1", load_strategy(repo / S1).hash, result=True)
+    _edit(repo, "arc/costs.py", '"""', '"""New. ')
+    _promote(repo)
+    code, out = run("Study: s1-v1\nFix: a rounding bug")
+    assert code == 1 and "today's cost and rule files" in out
+
+
+def test_a_version_may_not_start_above_shadow_untested(repo: Path, run: Any) -> None:
+    digest = _new_version(repo)
+    _promote(repo, "s1.v2", hash=digest)
+    _log(repo, "s1-v2", digest, result=False)
+    code, out = run("Study: s1-v2")
+    assert code == 1 and "s1.v2: stage paper" in out
+
+
+def test_a_registered_hash_may_not_change(repo: Path, run: Any) -> None:
+    doc = yaml.safe_load((repo / STAGES).read_text())
+    doc["strategies"]["s1.v1"]["hash"] = "0" * 64
+    _write(repo, STAGES, doc)
+    code, out = run("Fix: typo in the hash")
+    assert code == 1 and "registered hash may not change" in out
+
+
+def test_limits_and_demotions_need_no_study(repo: Path, run: Any) -> None:
+    _promote(repo)
+    commit(repo)
+    git(repo, "branch", "-f", "main", "pr")
+    doc = yaml.safe_load((repo / STAGES).read_text())
+    doc["strategies"]["s1.v1"].update(stage="shadow", account="none", approval=None)
+    _write(repo, STAGES, doc)
+    assert run()[0] == 0
+
+
+# --- costs, rules and old exits ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("path", CFG.study_paths)
+def test_a_cost_or_rule_change_needs_a_study_that_ran_with_it(
+    repo: Path, run: Any, path: str
+) -> None:
+    if path.endswith(".yaml"):
+        doc = yaml.safe_load((repo / path).read_text())
+        _write(repo, path, {**doc, "extra": 1})
+    else:
+        _write(repo, path, (repo / path).read_text() + "\nX = 1\n")
+    code, out = run()
+    assert code == 1 and f"{path}: no named study" in out
+    _log(repo, "again", None, result=True)
+    assert run("Study: again")[0] == 0
+
+
+def test_an_old_result_does_not_cover_a_new_cost(repo: Path, run: Any) -> None:
+    _log(repo, "before", None, result=True)
+    _write(repo, COSTS, {**yaml.safe_load((repo / COSTS).read_text()), "extra": 1})
+    assert run("Study: before")[0] == 1
+    assert run("Fix: the OCC fee changed on 2027-01-01")[0] == 0
+
+
+def test_a_comment_in_the_cost_file_is_fine(repo: Path, run: Any) -> None:
+    _write(repo, COSTS, "# hello\n" + (repo / COSTS).read_text())
+    assert run()[0] == 0
+
+
+@pytest.mark.parametrize("path", ["arc/exits/policy.py", "config/exits.yaml", "config/rules.yaml"])
+def test_old_exit_rules_take_only_a_fix(repo: Path, run: Any, path: str) -> None:
+    _write(repo, path, (repo / path).read_text() + "\n# x\n")
+    _log(repo, "again", None, result=True)
+    code, out = run("Study: again")
+    assert code == 1 and f"{path}: no study runs this" in out
+    assert run("Fix: a stop was skipped")[0] == 0
+
+
+# --- the script and its config ----------------------------------------------------------------
+
+
+def test_github_gets_one_error_per_problem(
+    repo: Path, run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     summary = tmp_path / "summary.md"
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
-    _write(repo, "arc/scanner/rank.py", "x = 3\n")
-    rc, out = _run(repo, "", tmp_path, capsys)
-    assert rc == 0 and "::warning title=strategy-lane advisory::" in out
-    assert "`arc/scanner/rank.py`" in summary.read_text()
+    _new_version(repo)
+    code, out = run()
+    assert code == 1 and out.count("::error title=strategy-lane::") == 1
+    assert "FAIL" in summary.read_text()
 
 
-def test_e2e_bad_verdict_file_is_a_config_error(repo: Path, tmp_path: Path, capsys: Any) -> None:
-    _write(repo, "config/experiments/live/verdicts/XP-2.yaml", {"verdict": "win"})
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-qm", "bad")
-    bf = tmp_path / "b.md"
-    bf.write_text("")
-    rc = lane.main(["--base", "main", "--head", "pr", "--body-file", str(bf), "--repo", str(repo)])
-    assert rc == 2 and "report_hash" in capsys.readouterr().err
+def test_a_broken_config_or_log_is_a_config_error(repo: Path, run: Any) -> None:
+    _write(repo, LOG, '{"kind": "cell"}\n')
+    _new_version(repo)
+    assert run()[0] == 2
+    _write(repo, "config/strategy_lane.yaml", {"strategy_paths": ["a"], "bogus": 1})
+    code, out = run()
+    assert code == 2 and "needs exactly the keys" in out
+
+
+def test_every_configured_path_exists() -> None:
+    assert all((REPO / p).is_file() for p in (*CFG.study_paths, CFG.stages_file))
+    for glob in (*CFG.strategy_paths, CFG.strategy_files, *CFG.fix_only_paths):
+        assert any(REPO.glob(glob)), f"{glob} matches nothing in the repo"
+
+
+def test_sentinel_still_reads_its_field() -> None:
+    """hermes/sentinel is reviewer-owned: it must keep working on the new config file."""
+    path = REPO / "hermes" / "sentinel" / "sentinel_experiments.py"
+    globs, source = _load("sentinel_experiments_lane", path).strategy_globs(REPO, {})
+    assert (tuple(globs), source) == (CFG.strategy_paths, "config/strategy_lane.yaml")
+
+
+def test_yaml_hashes_ignore_comments_and_code_hashes_do_not() -> None:
+    assert content_hash("a.yaml", b"b: 1\na: 2\n") == content_hash("a.yaml", b"# x\na: 2\nb: 1\n")
+    assert content_hash("a.yaml", b"a: 1\n") != content_hash("a.yaml", b"a: 2\n")
+    assert content_hash("a.py", b"a = 1\n") != content_hash("a.py", b"a = 1  # x\n")
 
 
 def test_ci_runs_the_check_on_pull_requests() -> None:

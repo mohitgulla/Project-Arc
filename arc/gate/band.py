@@ -73,7 +73,7 @@ class PriceBand(BaseModel):
         """The band re-started at a fresh *mid* (D34 stale-quote re-price), or ``None``.
 
         Pure. ``mid`` is snapped onto *grid* toward the marketable side (up: pay
-        at most one increment more, as :func:`arc.pipeline.market.limit_price`
+        at most one increment more, as :func:`arc.book.pricing.limit_price`
         does). The result keeps ``hi`` and ``max_steps``, so every attempt is still
         inside the band the gate signed into the token; a fresh mid that is already
         *better* than ``lo`` also starts at ``lo`` (never outside the band). A mid

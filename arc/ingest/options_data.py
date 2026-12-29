@@ -4,13 +4,16 @@ Each source is a parser (pure, unit-tested on recorded payloads) plus a thin
 fetcher. Handlers in :mod:`arc.routines.handlers` write the typed payloads as
 context entries (kinds in :mod:`arc.context.kinds`); nothing here calls an LLM.
 
-* :func:`fetch_vol_term` — Cboe daily closes for VIX9D / VIX / VIX3M / VVIX
-  (``cdn.cboe.com`` history CSVs). ``structure`` is ``contango`` when
-  VIX3M/VIX >= 1 + ``band``, ``backwardation`` when <= 1 - ``band``, else flat.
+* :func:`fetch_vol_closes` — Cboe daily closes for VIX9D / VIX / VIX3M / VVIX
+  (``cdn.cboe.com`` history CSVs), with FRED as the backup for VIX and VIX3M (E32.4).
+* :func:`vol_term_payload` — one day's term structure from them. ``structure`` is
+  ``contango`` when VIX3M/VIX >= 1 + ``band``, ``backwardation`` when <= 1 - ``band``,
+  else flat.
 * :func:`fetch_macro_calendar` — FOMC decision days (federalreserve.gov calendar
-  page) and BLS release dates for CPI / PPI / Employment Situation / JOLTS / ECI
-  (the BLS release-schedule ICS), plus BEA GDP estimates and Personal Income and
-  Outlays (PCE) from the BEA release-schedule ICS.
+  page), CPI release dates (the BLS CPI page, then the BLS ICS), PPI / Employment
+  Situation / JOLTS / ECI (the BLS release-schedule ICS), plus BEA GDP estimates and
+  Personal Income and Outlays (PCE) from the BEA release-schedule ICS. FOMC and CPI
+  are backed by a committed file (:mod:`arc.ingest.macro_dates`, E32.3).
 * :func:`fetch_ex_dividends` — next cash dividend ex-date per ticker (Alpaca
   corporate actions): early-assignment risk on short calls.
 """
@@ -21,7 +24,8 @@ import csv
 import datetime as _dt
 import io
 import re
-import time
+from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import requests
@@ -33,10 +37,13 @@ from arc.context.kinds import (
     MacroEvent,
     VolTermPayload,
 )
+from arc.data.fetch import http_get  # remove in E37
+from arc.ingest.macro_dates import DATES_FILE, load_macro_dates, reconcile
 from arc.utils.calendar import ET
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
+    from pathlib import Path
 
 
 log = structlog.get_logger()
@@ -44,14 +51,17 @@ log = structlog.get_logger()
 __all__ = [
     "BROWSER_UA",
     "BLS_UA",
+    "VolCloses",
     "fetch_ex_dividends",
     "fetch_macro_calendar",
-    "fetch_vol_term",
+    "fetch_vol_closes",
     "parse_bea_ics",
+    "parse_bls_cpi_page",
     "parse_bls_ics",
     "parse_cboe_history",
     "parse_fomc_calendar",
-    "vol_term_from_closes",
+    "parse_fred_csv",
+    "vol_term_payload",
 ]
 
 # Cboe and the Fed reset generic clients. BLS 403s any agent without a contact
@@ -63,46 +73,16 @@ BLS_UA = "ProjectArc/0.1 (arc@example.com)"
 CBOE_HISTORY_URL = "https://cdn.cboe.com/api/global/us_indices/daily_prices/{index}_History.csv"
 CBOE_DAILY_URL = "https://cdn.cboe.com/data/us/options/market_statistics/daily/{day}_daily_options"
 FOMC_URL = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
+BLS_CPI_URL = "https://www.bls.gov/schedule/news_release/cpi.htm"
 BLS_ICS_URL = "https://www.bls.gov/schedule/news_release/bls.ics"
 BEA_ICS_URL = "https://www.bea.gov/news/schedule/ics/online-calendar-subscription.ics"
 
 VOL_INDICES = ("VIX9D", "VIX", "VIX3M", "VVIX")
 
-
-def http_get(
-    url: str,
-    user_agent: str,
-    *,
-    timeout: float = 20.0,
-    retries: int = 0,
-    backoff_s: float = 2.0,
-    sleep: Callable[[float], None] = time.sleep,
-    max_bytes: int | None = None,
-) -> bytes:
-    """GET *url* with *user_agent*; raises on HTTP errors.
-
-    ``retries`` (default 0) re-tries connection errors, timeouts and 5xx responses
-    with a linear backoff (``backoff_s`` × attempt). A 4xx is never retried.
-    ``max_bytes`` (E13.6): a body larger than this raises ``ValueError`` (size guard).
-    """
-    attempt = 0
-    while True:
-        try:
-            resp = requests.get(url, headers={"User-Agent": user_agent}, timeout=timeout)
-            resp.raise_for_status()
-            if max_bytes is not None and len(resp.content) > max_bytes:
-                msg = f"{url}: body {len(resp.content)} bytes > max_bytes {max_bytes}"
-                raise ValueError(msg)
-            return resp.content
-        except requests.HTTPError as exc:
-            status = exc.response.status_code if exc.response is not None else 0
-            if status < 500 or attempt >= retries:
-                raise
-        except (requests.ConnectionError, requests.Timeout):
-            if attempt >= retries:
-                raise
-        attempt += 1
-        sleep(backoff_s * attempt)
+# E32.4: the backup, usually one session behind Cboe.
+FRED_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={series}"
+FRED_SERIES = {"VIX": "VIXCLS", "VIX3M": "VXVCLS"}
+FRED_LOOKBACK = _dt.timedelta(days=30)
 
 
 # ---------------------------------------------------------------------------
@@ -128,21 +108,101 @@ def parse_cboe_history(text: str) -> dict[_dt.date, float]:
     return out
 
 
-def vol_term_from_closes(
-    closes: Mapping[str, Mapping[_dt.date, float]], *, band: float = 0.02
-) -> VolTermPayload | None:
-    """Term structure on the latest date VIX has a close; ``None`` without VIX."""
-    vix = closes.get("VIX") or {}
-    if not vix:
+def parse_fred_csv(text: str) -> dict[_dt.date, float]:
+    """FRED ``fredgraph.csv`` (``observation_date,<series>``) -> ``{date: close}``.
+
+    Holidays come as an empty value (older exports: ``.``) and are dropped.
+    """
+    out: dict[_dt.date, float] = {}
+    for row in csv.reader(io.StringIO(text)):
+        try:
+            day, val = _dt.date.fromisoformat(row[0].strip()), float(row[1])
+        except (IndexError, ValueError):
+            continue
+        if val > 0:
+            out[day] = val
+    return out
+
+
+@dataclass(frozen=True)
+class VolCloses:
+    """Daily closes by index and date, per source."""
+
+    cboe: dict[str, dict[_dt.date, float]]
+    fred: dict[str, dict[_dt.date, float]]
+
+    def at(self, index: str, day: _dt.date) -> tuple[float, str] | None:
+        """``(close, source)`` of *index* on *day*: Cboe first, then FRED."""
+        for name, closes in (("cboe", self.cboe), ("fred", self.fred)):
+            val = closes.get(index, {}).get(day)
+            if val is not None:
+                return val, name
         return None
-    day = max(vix)
 
-    def at(index: str) -> float | None:
-        return (closes.get(index) or {}).get(day)
+    def last_vix_day(self, until: _dt.date | None = None) -> _dt.date | None:
+        """The newest day (at most *until*) with a VIX close in either source."""
+        days = {*self.cboe.get("VIX", {}), *self.fred.get("VIX", {})}
+        return max((d for d in days if until is None or d <= until), default=None)
 
-    v, v9, v3, vv = vix[day], at("VIX9D"), at("VIX3M"), at("VVIX")
-    r3 = round(v3 / v, 4) if v3 else None
-    r9 = round(v9 / v, 4) if v9 else None
+
+def fetch_vol_closes(
+    want: _dt.date | None = None,
+    *,
+    get: Callable[[str, str], bytes] | None = None,
+    contact_ua: str = BLS_UA,
+) -> VolCloses:
+    """E32.4: every index from Cboe; VIX and VIX3M also from FRED when Cboe has no close
+    for *want* (``None``: when Cboe has none at all). A source that fails is empty.
+
+    *contact_ua*: FRED lets a browser User-Agent hang until the timeout.
+    """
+    fetch = get or partial(http_get, retries=2)
+
+    def read(
+        source: str, index: str, url: str, ua: str, parse: Callable[[str], dict[_dt.date, float]]
+    ) -> dict[_dt.date, float]:
+        try:
+            return parse(fetch(url, ua).decode("utf-8", "replace"))
+        except requests.RequestException as exc:
+            log.warning("vol_term.fetch_error", source=source, index=index, error=str(exc)[:200])
+            return {}
+
+    cboe = {
+        i: read("cboe", i, CBOE_HISTORY_URL.format(index=i), BROWSER_UA, parse_cboe_history)
+        for i in VOL_INDICES
+    }
+    fred: dict[str, dict[_dt.date, float]] = {}
+    for index, series in FRED_SERIES.items():
+        if want in cboe[index] if want else cboe[index]:
+            continue
+        url = FRED_URL.format(series=series)
+        if want:
+            url += f"&cosd={want - FRED_LOOKBACK}"
+        fred[index] = read("fred", index, url, contact_ua, parse_fred_csv)
+    return VolCloses(cboe, fred)
+
+
+def vol_term_payload(
+    closes: VolCloses,
+    *,
+    until: _dt.date | None = None,
+    band: float = 0.02,
+    fetched_at: _dt.datetime | None = None,
+) -> VolTermPayload | None:
+    """Term structure on the newest day (at most *until*) with a VIX close, else ``None``.
+
+    Every value is that day's: an index with no close that day is ``None``, never another
+    day's close.
+    """
+    day = closes.last_vix_day(until)
+    got = {i: closes.at(i, day) for i in VOL_INDICES} if day else {}
+    if day is None or got["VIX"] is None:
+        return None
+    vals = {i: v[0] for i, v in got.items() if v is not None}
+    sources = {i.lower(): v[1] for i, v in got.items() if v is not None}
+    vix, vix3m, vix9d = vals["VIX"], vals.get("VIX3M"), vals.get("VIX9D")
+    r3 = round(vix3m / vix, 4) if vix3m else None
+    r9 = round(vix9d / vix, 4) if vix9d else None
     if r3 is None:
         structure = "flat"
     elif r3 >= 1 + band:
@@ -153,28 +213,17 @@ def vol_term_from_closes(
         structure = "flat"
     return VolTermPayload(
         as_of=day.isoformat(),
-        vix9d=v9,
-        vix=v,
-        vix3m=v3,
-        vvix=vv,
+        vix9d=vix9d,
+        vix=vix,
+        vix3m=vix3m,
+        vvix=vals.get("VVIX"),
         ratio_3m_1m=r3,
         ratio_9d_1m=r9,
         structure=structure,  # type: ignore[arg-type]
+        source="+".join(sorted(set(sources.values()))),
+        sources=sources,
+        fetched_at=fetched_at.isoformat() if fetched_at else None,
     )
-
-
-def fetch_vol_term(
-    *, get: Callable[[str, str], bytes] | None = None, band: float = 0.02
-) -> VolTermPayload | None:
-    closes: dict[str, dict[_dt.date, float]] = {}
-    for index in VOL_INDICES:
-        try:
-            body = (get or http_get)(CBOE_HISTORY_URL.format(index=index), BROWSER_UA)
-        except requests.RequestException as exc:
-            log.warning("vol_term.fetch_error", index=index, error=str(exc))
-            continue
-        closes[index] = parse_cboe_history(body.decode("utf-8", "replace"))
-    return vol_term_from_closes(closes, band=band)
 
 
 def fetch_index_closes(
@@ -205,19 +254,26 @@ _MEETING = re.compile(
     r"fomc-meeting__date[^>]*>([^<]+)</div>",
     re.DOTALL,
 )
+_NO_DECISION = re.compile(r"Monetary\s+Policy\s+Strategy\s+Meeting", re.IGNORECASE)
 
 
 def parse_fomc_calendar(html_text: str) -> list[MacroEvent]:
     """Scheduled FOMC **decision** days (the last day of each meeting, 14:00 ET).
 
-    Notation votes and unscheduled meetings are skipped; ``*`` (SEP meeting) kept.
+    Notation votes, unscheduled meetings and strategy meetings (no rate decision, e.g.
+    October 2027) are skipped; ``*`` (SEP meeting) kept.
+    Raises ``ValueError`` when the page lists no meeting at all (its layout changed).
     """
     events: list[MacroEvent] = []
     heads = list(_YEAR_HEAD.finditer(html_text))
     for i, head in enumerate(heads):
         year = int(head.group(1))
         end = heads[i + 1].start() if i + 1 < len(heads) else len(html_text)
-        for m in _MEETING.finditer(html_text, head.end(), end):
+        rows = list(_MEETING.finditer(html_text, head.end(), end))
+        for n, m in enumerate(rows):
+            row_end = rows[n + 1].start() if n + 1 < len(rows) else end
+            if _NO_DECISION.search(html_text, m.end(), row_end):
+                continue
             month_raw = m.group(1).strip().lower()
             dates = m.group(2).strip()
             if "notation" in dates.lower() or "unscheduled" in dates.lower():
@@ -246,6 +302,55 @@ def parse_fomc_calendar(html_text: str) -> list[MacroEvent]:
                     source="federalreserve.gov",
                 )
             )
+    if not events:
+        msg = "Fed calendar page: no meeting found"
+        raise ValueError(msg)
+    return sorted(events, key=lambda e: e.date)
+
+
+_CPI_HEAD = re.compile(
+    r"Reference Month\s*</th>\s*<th[^>]*>\s*Release Date\s*</th>"
+    r"\s*<th[^>]*>\s*Release Time\s*</th>(.*?)</table>",
+    re.DOTALL | re.IGNORECASE,
+)
+_ROW = re.compile(r"<tr[^>]*>(.*?)</tr>", re.DOTALL | re.IGNORECASE)
+_CELL = re.compile(r"<td[^>]*>\s*(.*?)\s*</td>", re.DOTALL | re.IGNORECASE)
+_BLS_DATE = re.compile(r"([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),\s+(\d{4})")
+_BLS_TIME = re.compile(r"(\d{1,2}):(\d{2})\s*([AP])\.?M\.?", re.IGNORECASE)
+
+
+def parse_bls_cpi_page(html_text: str) -> list[MacroEvent]:
+    """The BLS "Schedule of Releases for the Consumer Price Index" table -> CPI dates.
+
+    Raises ``ValueError`` when the table is gone or a row is unreadable: the row skipped
+    could be the next release, so the caller falls back to the other sources.
+    """
+    table = _CPI_HEAD.search(html_text)
+    rows = [_CELL.findall(r) for r in _ROW.findall(table.group(1))] if table else []
+    events: list[MacroEvent] = []
+    for cells in filter(None, rows):
+        day = _BLS_DATE.fullmatch(cells[1]) if len(cells) == 3 else None
+        month = _MONTHS.get(day.group(1).lower()) if day else None
+        if day is None or month is None:
+            msg = f"BLS CPI page: unreadable row {cells!r}"
+            raise ValueError(msg)
+        at = _BLS_TIME.fullmatch(cells[2])
+        time = None
+        if at:
+            hour = int(at.group(1)) % 12 + (12 if at.group(3).upper() == "P" else 0)
+            time = f"{hour:02d}:{at.group(2)}"
+        events.append(
+            MacroEvent(
+                date=_dt.date(int(day.group(3)), month, int(day.group(2))).isoformat(),
+                time=time,
+                kind="cpi",
+                name=f"Consumer Price Index ({cells[0]})"[:120],
+                source="bls.gov/cpi.htm",
+            )
+        )
+    if not events:
+        msg = "BLS CPI page: release table not found"
+        raise ValueError(msg)
     return sorted(events, key=lambda e: e.date)
 
 
@@ -293,7 +398,7 @@ def parse_bls_ics(text: str) -> list[MacroEvent]:
                     time=time,
                     kind=kind,  # type: ignore[arg-type]
                     name=summary[:120],
-                    source="bls.gov",
+                    source="bls.gov/bls.ics",
                 )
             )
         elif ":" in line:
@@ -424,6 +529,9 @@ def fetch_macro_calendar(
     get: Callable[[str, str], bytes] | None = None,
     contact_ua: str = BLS_UA,
     status: dict[str, str] | None = None,
+    fetched_at: _dt.datetime | None = None,
+    conflict_days: int = 45,
+    dates_file: Path = DATES_FILE,
 ) -> tuple[MacroCalendarPayload, dict[str, int]]:
     """Merged FOMC + BLS + BEA calendar and per-source event counts (0 = fetch failed).
 
@@ -433,17 +541,33 @@ def fetch_macro_calendar(
     (for the run manifest: an empty-but-healthy feed is not a failure).
     *contact_ua*: a User-Agent with a contact email; BLS answers 403 without one
     (sent to BEA too, same courtesy).
+
+    E32.3: CPI is read from the BLS page, then the ICS, then *dates_file*; FOMC from the
+    Fed page, then *dates_file*. Every source is read each time, so a disagreement inside
+    *conflict_days* shows (:func:`arc.ingest.macro_dates.reconcile`).
     """
-    events: list[MacroEvent] = []
-    counts: dict[str, int] = {}
+    fetch = get or http_get
+
+    def page(
+        url: str, ua: str, parse: Callable[[str], list[MacroEvent]]
+    ) -> Callable[[], list[MacroEvent]]:
+        return lambda: parse(fetch(url, ua).decode("utf-8", "replace"))
+
+    def committed() -> list[MacroEvent]:
+        dates = load_macro_dates(dates_file)
+        return [*dates.events("fomc"), *dates.events("cpi")]
+
+    got: dict[str, list[MacroEvent]] = {}
     status = {} if status is None else status
-    for name, url, ua, parse in (
-        ("fomc", FOMC_URL, BROWSER_UA, parse_fomc_calendar),
-        ("bls", BLS_ICS_URL, contact_ua, parse_bls_ics),
-        ("bea", BEA_ICS_URL, contact_ua, parse_bea_ics),
+    for name, read in (
+        ("fomc", page(FOMC_URL, BROWSER_UA, parse_fomc_calendar)),
+        ("cpi", page(BLS_CPI_URL, contact_ua, parse_bls_cpi_page)),
+        ("bls", page(BLS_ICS_URL, contact_ua, parse_bls_ics)),
+        ("bea", page(BEA_ICS_URL, contact_ua, parse_bea_ics)),
+        ("file", committed),
     ):
         try:
-            got = parse((get or http_get)(url, ua).decode("utf-8", "replace"))
+            got[name] = read()
             status[name] = "ok"
         except (requests.RequestException, ValueError) as exc:  # ValidationError is a ValueError
             log.warning(
@@ -453,9 +577,21 @@ def fetch_macro_calendar(
                 error=str(exc)[:300],
             )
             status[name] = f"failed:{type(exc).__name__}"
-            got = []
-        counts[name] = len(got)
-        events.extend(got)
+            got[name] = []
+
+    def of(name: str, kind: str) -> list[MacroEvent]:
+        return [e for e in got[name] if e.kind == kind]
+
+    events = [
+        *reconcile([got["fomc"], of("file", "fomc")], today, conflict_days),
+        *reconcile([got["cpi"], of("bls", "cpi"), of("file", "cpi")], today, conflict_days),
+        *(e for e in got["bls"] if e.kind != "cpi"),
+        *got["bea"],
+    ]
+    if fetched_at is not None:
+        stamp = fetched_at.isoformat()
+        events = [e.model_copy(update={"fetched_at": stamp}) for e in events]
+    counts = {name: len(found) for name, found in got.items()}
     return macro_calendar(events, today, horizon_days), counts
 
 
@@ -495,22 +631,29 @@ def next_ex_dividends(
     return best
 
 
+#: Alpaca selects dividends by payment date, not ex-date. SPY pays about six weeks after
+#: its ex-date, so the query runs this far past the horizon (E32.2).
+EX_DIVIDEND_PAY_LAG = _dt.timedelta(days=75)
+
+
 def fetch_ex_dividends(
-    tickers: Sequence[str], today: _dt.date, horizon_days: int
-) -> dict[str, ExDividendPayload]:  # pragma: no cover - live Alpaca call (integration)
+    tickers: Sequence[str], today: _dt.date, horizon_days: int, client: Any | None = None
+) -> dict[str, ExDividendPayload]:
     from alpaca.data.enums import CorporateActionsType
-    from alpaca.data.historical.corporate_actions import CorporateActionsClient
     from alpaca.data.requests import CorporateActionsRequest
 
-    from arc.data.alpaca import _get_keys
+    if client is None:  # pragma: no cover - live Alpaca call (integration)
+        from alpaca.data.historical.corporate_actions import CorporateActionsClient
 
-    key, secret = _get_keys()
-    client = CorporateActionsClient(api_key=key, secret_key=secret)
+        from arc.data.alpaca import _get_keys
+
+        key, secret = _get_keys()
+        client = CorporateActionsClient(api_key=key, secret_key=secret)
     req = CorporateActionsRequest(
         symbols=list(tickers),
         types=[CorporateActionsType.CASH_DIVIDEND],
         start=today,
-        end=today + _dt.timedelta(days=horizon_days),
+        end=today + _dt.timedelta(days=horizon_days) + EX_DIVIDEND_PAY_LAG,
     )
     resp = client.get_corporate_actions(req)
     data = getattr(resp, "data", {}) or {}

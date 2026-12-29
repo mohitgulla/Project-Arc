@@ -1,0 +1,39 @@
+# Entry and exit rules (PLAN D146, card E31.1). Validated by arc.rules.models.
+#
+# Nothing reads this file for trading yet: the trigger watcher (E31.2) will only log, and
+# the index studies (E30.4, E30.5) bring their own rules. Adding a rule needs only this file.
+#
+#   <name>:
+#     side: entry | exit
+#     description: what it does, in plain words
+#     when: a comparison, or {all: [...]} / {any: [...]}, nested as needed.
+#           Same expression syntax as the triggers in routines.yaml, numbers only.
+#     cooldown: 30m | 2h | 7d       minimum time between two fires (optional)
+#     max_fires_per_session: 1      per underlying or structure (optional)
+#     validated_on: daily_close | minute_1 | quote   data the study used; omit = untested
+#
+# Inputs (arc/rules/inputs.py):
+#   spy_vs_sma200_pct         SPY's last completed close vs its 200-session average, %
+#   spy_vs_high252_pct        SPY's last completed close vs its highest close of the last 252
+#                             sessions, %; 0 = at the high, -5 = 5% below it
+#   vix_term_slope_pct        VIX3M vs VIX, %; positive = contango
+#   iv_minus_rv_pts           30-day ATM implied minus 20-session realised vol, vol points
+#   sessions_to_fomc          sessions until the next Fed decision; 0 = today
+#   sessions_to_cpi           sessions until the next CPI release; 0 = today
+#   minutes_since_open        negative before the open
+#   minutes_to_close          early closes included
+#   structure_pnl_pct_credit  P&L at mid, % of entry credit; 50 = half the credit kept,
+#                             -100 = costs 2x the credit to close (exit rules only)
+#   dte                       calendar days to expiry (exit rules only)
+#   short_strike_delta_abs    |delta| of the short leg nearest the money (exit rules only)
+
+# An older input is stale: an entry rule then never fires, and an exit rule is journaled
+# and alerted. minute_1 comes from the live session of 2026-12-28 (docs/RUNBOOK.md §8): bars
+# arrived 0.3s after their minute (p95; 1.6s at worst) and QQQ once had two minutes without
+# a bar, so the newest bar was up to 3 minutes plus the delay old on a healthy feed.
+freshness:
+  daily_close_sessions: 0   # sessions a daily close may lag the last completed one
+  minute_1: 185s
+  quote: 1m                 # a guess: no structure was open, so quote age is unmeasured
+
+rules: {}

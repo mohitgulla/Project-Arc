@@ -1,0 +1,133 @@
+{
+  "$defs": {
+    "MacroEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "date": {
+          "description": "YYYY-MM-DD (ET)",
+          "title": "Date",
+          "type": "string"
+        },
+        "dispute": {
+          "description": "Every source's date when they disagree; empty = they agree",
+          "items": {
+            "$ref": "#/$defs/SourcedDate"
+          },
+          "title": "Dispute",
+          "type": "array"
+        },
+        "fetched_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "ISO-8601 time the source was read",
+          "title": "Fetched At"
+        },
+        "kind": {
+          "enum": [
+            "fomc",
+            "cpi",
+            "ppi",
+            "nfp",
+            "jolts",
+            "eci",
+            "pce",
+            "gdp",
+            "other"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 120,
+          "title": "Name",
+          "type": "string"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        },
+        "time": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "HH:MM ET when known",
+          "title": "Time"
+        }
+      },
+      "required": [
+        "date",
+        "kind",
+        "name",
+        "source"
+      ],
+      "title": "MacroEvent",
+      "type": "object"
+    },
+    "SourcedDate": {
+      "additionalProperties": false,
+      "description": "What one source says about an event; ``date`` null = it does not list it.",
+      "properties": {
+        "date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Date"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "date"
+      ],
+      "title": "SourcedDate",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Upcoming scheduled macro events (FOMC decisions, BLS releases): IV-crush/event risk.\n\nv2 (E32.3): events carry ``fetched_at`` and ``dispute`` (both defaulted; v1 rows load).",
+  "properties": {
+    "as_of": {
+      "title": "As Of",
+      "type": "string"
+    },
+    "events": {
+      "items": {
+        "$ref": "#/$defs/MacroEvent"
+      },
+      "title": "Events",
+      "type": "array"
+    },
+    "horizon_days": {
+      "minimum": 1,
+      "title": "Horizon Days",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "as_of",
+    "horizon_days"
+  ],
+  "title": "MacroCalendarPayload",
+  "type": "object"
+}

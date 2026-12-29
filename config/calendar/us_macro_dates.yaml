@@ -1,0 +1,38 @@
+# Fed decision days and CPI release days (ET), the backup for the daily macro_calendar job
+# (E32.3). The job reads the official pages first; these dates fill in when a page is down
+# or its layout changed, and are cross-checked against the pages when both answer.
+#
+# Checked against the source pages on the `checked` day:
+#   fomc: https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+#         (last day of each scheduled meeting, 14:00 ET; not 2027-10-27, a strategy
+#         meeting with no rate decision)
+#   cpi:  https://www.bls.gov/schedule/news_release/cpi.htm (08:30 ET)
+#
+# `arc health check` alerts when a list has less than monitoring.macro_dates.file_min_left
+# to run. To extend it: copy the new year from both pages, then update `checked`.
+# Past years for backtests are in config/backtest/macro_calendar_2020_2026.yaml.
+
+checked: 2026-12-28
+
+fomc:
+  - 2027-01-27
+  - 2027-03-17
+  - 2027-04-28
+  - 2027-06-09
+  - 2027-07-28
+  - 2027-09-15
+  - 2027-11-17
+
+cpi:
+  - 2027-01-13
+  - 2027-02-11
+  - 2027-03-10
+  - 2027-04-13
+  - 2027-05-12
+  - 2027-06-10
+  - 2027-07-14
+  - 2027-08-11
+  - 2027-09-14
+  - 2027-10-14
+  - 2027-11-10
+  - 2027-12-10

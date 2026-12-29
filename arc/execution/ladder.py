@@ -47,6 +47,14 @@ Invariants
   price-move ceiling, the approval TTL), which ends the execution ``cancelled``.
   A band is never widened without a new gate decision and a new token.
 
+- E29.4b (D142) trade approvals: an order the venue holds for the owner's in-app
+  approval (status ``pending_approval``) is not working yet. The ladder waits for
+  the owner (:func:`_await_approval`), polling at least ``_APPROVAL_POLL_SECONDS``
+  apart; the step clock starts when the order leaves that state. An approval that
+  is declined, expires, or is still open at the bound (``live.approval_wait_seconds``
+  or the proposal's ``expires_at``, whichever is first; then declined once) ends the
+  execution ``expired`` with ``order:approval_expired``: no next step, no new request.
+
 Every attempt is an ``orders`` row with its state events, fills go to ``fills``,
 and the outcome updates the local position model (``open_structures``,
 ``tax_lots``) and the decision journal. The clock and sleep are injected so the
@@ -63,13 +71,13 @@ from typing import TYPE_CHECKING, Any
 import structlog
 
 from arc.broker.base import (
+    APPROVAL_PREFIX,
     MultiLegUnavailable,
     OrderAmbiguous,
     OrderNotSent,
     ShadowOrder,
 )
 from arc.budget.orders import REFUSED_DETAIL_PREFIX, OrderBudgetConfig, can_submit, count_orders
-from arc.context.ttl import to_db
 from arc.execution.fills import apply_fill, fill_net_price, record_fill
 from arc.execution.resolve import (
     ResolvedSubmit,
@@ -92,11 +100,13 @@ from arc.gate.ticks import TickGrid, legs_grid
 from arc.gate.token import BandToken, TokenError, parse_any
 from arc.journal.reasons import Choice, JournalPersona, ReasonCode, Stage, gate_reason
 from arc.journal.store import JournalStore
+from arc.live_limits import DEFAULT_APPROVAL_WAIT_SECONDS
 from arc.models import OrderState
 from arc.store.execution import ExecutionRepo
 from arc.store.repos import OrderRepo
 from arc.structures import parse_occ
 from arc.utils.calendar import ET
+from arc.utils.timestamps import to_db
 
 if TYPE_CHECKING:
     import sqlite3
@@ -129,6 +139,9 @@ _ACTOR = "arc:execution"
 _FILLED = {"filled"}
 _DONE_NO_FILL = {"canceled", "cancelled", "expired", "rejected", "done_for_day", "replaced"}
 _REJECTED = {"rejected"}
+_TERMINAL = _FILLED | _DONE_NO_FILL
+_PENDING_APPROVAL = "pending_approval"  # E29.4b: held for the owner's in-app approval
+_APPROVAL_POLL_SECONDS = 10.0  # E29.4b: least time between polls while it is held
 
 
 class ExecutionAdoptedError(RuntimeError):
@@ -150,6 +163,7 @@ class ExecStatus(StrEnum):
     CANCELLED = "cancelled"
     REJECTED = "rejected"
     UNCONFIRMED = "unconfirmed"
+    EXPIRED = "expired"  # E29.4b: the owner's in-app approval never came
     ALREADY = "already_executed"
 
 
@@ -315,6 +329,7 @@ class LadderContext:
     heartbeat: Callable[[], None] | None = None
     stale_detail: str = ""
     closing: bool = False  # E11.4 (D73): a close passes an opens-only halt
+    structure_id: str | None = None  # E34.4: the position a close takes off (may be frozen)
 
     @property
     def orders(self) -> OrderRepo:
@@ -381,8 +396,17 @@ class LadderContext:
 _Ctx = LadderContext
 
 
-def _poll(c: _Ctx, broker_id: str, seconds: float) -> BrokerOrderStatus | None:
-    """Poll until the order is terminal or *seconds* pass; return the last status read.
+def _poll(
+    c: _Ctx,
+    broker_id: str,
+    seconds: float,
+    *,
+    done: Callable[[str], bool] = _TERMINAL.__contains__,
+    interval: float | None = None,
+) -> BrokerOrderStatus | None:
+    """Poll until the status is *done* (default: terminal) or *seconds* pass.
+
+    Returns the last status read. *interval* overrides ``execution_poll_seconds``.
 
     D71: a poll that raises (timeout, dropped connection, API error) is logged and
     retried until the deadline; ``None`` when no poll in the window answered.
@@ -402,11 +426,12 @@ def _poll(c: _Ctx, broker_id: str, seconds: float) -> BrokerOrderStatus | None:
                 error=f"{type(exc).__name__}: {exc}",
             )
         else:
-            if last.status in _FILLED | _DONE_NO_FILL:
+            if done(last.status):
                 return last
-        if c.clock() >= deadline:
+        left = (deadline - c.clock()).total_seconds()
+        if left <= 0:
             return last
-        c.sleep(c.config.execution_poll_seconds)
+        c.sleep(c.config.execution_poll_seconds if interval is None else min(interval, left))
 
 
 def _record_fill(c: _Ctx, a: AttemptRecord, st: BrokerOrderStatus) -> None:
@@ -426,7 +451,7 @@ def _record_fill(c: _Ctx, a: AttemptRecord, st: BrokerOrderStatus) -> None:
 def _attempt(c: _Ctx, step: int, price: Decimal, regate: int = 0) -> tuple[AttemptRecord, str]:
     """Send and work one attempt. Returns the record and a verdict:
     ``filled`` | ``partial`` | ``next`` | ``refused`` | ``rejected`` | ``unconfirmed`` |
-    ``submit_failed`` (D71) | ``shadow`` (E29.4)."""
+    ``submit_failed`` (D71) | ``shadow`` (E29.4) | ``approval_expired`` (E29.4b)."""
     if c.proposal is None or c.decision is None or c.halt is None:
         msg = "a ladder attempt needs the proposal, its gate decision and the halt switch"
         raise ValueError(msg)
@@ -459,6 +484,7 @@ def _attempt(c: _Ctx, step: int, price: Decimal, regate: int = 0) -> tuple[Attem
             now=c.clock(),
             halt=c.halt,
             closing=c.closing,
+            structure_id=c.structure_id,
             step=step,
             limit_price=price,
         )
@@ -547,6 +573,7 @@ def _ambiguous(c: _Ctx, a: AttemptRecord, exc: OrderAmbiguous) -> str:
 
 def _work(c: _Ctx, a: AttemptRecord, broker_id: str, first: BrokerOrderStatus | None = None) -> str:
     """Record the broker id, let the attempt work, cancel it if needed, settle it."""
+    sent_at = c.clock()
     a.broker_order_id = broker_id
     c.orders.set_broker_order_id(a.order_id, broker_id)
     how = "adopted after submit error; " if a.adopted else ""
@@ -563,15 +590,22 @@ def _work(c: _Ctx, a: AttemptRecord, broker_id: str, first: BrokerOrderStatus | 
         adopted=True if a.adopted else None,
     )
 
-    terminal = _FILLED | _DONE_NO_FILL
-    st = first if first is not None and first.status in terminal else None
+    st = first if first is not None and first.status in _TERMINAL else None
+    over = declined = False  # E29.4b: the in-app approval ended without the owner's yes
     if st is None:
-        st = _poll(c, broker_id, c.config.execution_step_seconds)
-    if st is None or st.status not in terminal:
-        try:
-            c.broker.cancel(broker_id)
-        except Exception as exc:  # noqa: BLE001 - it may have filled/closed meanwhile
-            log.warning("execution.cancel_error", broker_order_id=broker_id, error=str(exc))
+        st = _poll(
+            c,
+            broker_id,
+            c.config.execution_step_seconds,
+            done=lambda s: s in _TERMINAL or s == _PENDING_APPROVAL,
+        )
+        if _awaits_owner(st, broker_id):
+            st, declined = _await_approval(c, a, broker_id, sent_at)
+            over = declined or (st is not None and st.status in _DONE_NO_FILL - _REJECTED)
+            if not over:  # approved: the order gets its full step from now
+                st = _poll(c, broker_id, c.config.execution_step_seconds)
+    if st is None or st.status not in _TERMINAL:
+        _cancel(c, broker_id)
         st = _poll(c, broker_id, c.config.execution_cancel_confirm_seconds)
     if st is None:
         a.status = "unconfirmed"
@@ -584,7 +618,76 @@ def _work(c: _Ctx, a: AttemptRecord, broker_id: str, first: BrokerOrderStatus | 
             broker_order_id=broker_id,
         )
         return "unconfirmed"
+    if over and st.status in _DONE_NO_FILL - _REJECTED and not st.filled_qty:
+        return _approval_over(c, a, st, declined=declined)
     return _settle(c, a, st)
+
+
+def _cancel(c: _Ctx, broker_id: str) -> None:
+    try:
+        c.broker.cancel(broker_id)
+    except Exception as exc:  # noqa: BLE001 - it may have filled/closed meanwhile
+        log.warning("execution.cancel_error", broker_order_id=broker_id, error=str(exc))
+
+
+def _awaits_owner(st: BrokerOrderStatus | None, broker_id: str) -> bool:
+    """E29.4b: is the order held for the owner's in-app approval?
+
+    With no readable status the broker id decides (``approval:<id>``), so an outage
+    is not taken for a working order.
+    """
+    if st is None:
+        return broker_id.startswith(APPROVAL_PREFIX)
+    return st.status == _PENDING_APPROVAL
+
+
+def _await_approval(
+    c: _Ctx, a: AttemptRecord, broker_id: str, sent_at: _dt.datetime
+) -> tuple[BrokerOrderStatus | None, bool]:
+    """E29.4b (D142): wait for the owner's in-app approval; ``(last status, declined)``.
+
+    The bound is ``live.approval_wait_seconds`` after the send, or the proposal's
+    ``expires_at`` when that is sooner. At the bound the approval is declined once
+    (*declined* True) and the answer polled for the cancel-confirm time.
+    """
+    lim = c.config.live_limits
+    wait = DEFAULT_APPROVAL_WAIT_SECONDS if lim is None else lim.approval_wait_seconds
+    until = sent_at + _dt.timedelta(seconds=wait)
+    if c.proposal is not None:
+        until = min(until, c.proposal.expires_at)
+    log.info("execution.approval_wait", proposal_hash=c.phash, step=a.step, until=str(until))
+    every = max(_APPROVAL_POLL_SECONDS, c.config.execution_poll_seconds)
+    c.sleep(max(0.0, min(every, (until - c.clock()).total_seconds())))  # just polled
+    st = _poll(
+        c,
+        broker_id,
+        (until - c.clock()).total_seconds(),
+        done=lambda s: s != _PENDING_APPROVAL,
+        interval=every,
+    )
+    if not _awaits_owner(st, broker_id):
+        return st, False
+    c.fence()
+    _cancel(c, broker_id)
+    return _poll(c, broker_id, c.config.execution_cancel_confirm_seconds), True
+
+
+def _approval_over(c: _Ctx, a: AttemptRecord, st: BrokerOrderStatus, *, declined: bool) -> str:
+    """E29.4b: the approval ended without an order that filled; the ladder stops here."""
+    a.status = st.status
+    why = "not given in time, declined by Arc" if declined else f"{st.status} at the venue"
+    a.detail = f"in-app approval {why} (step {a.step} at {a.limit_price:+})"
+    c.move(a.order_id, OrderState.EXPIRED, a.detail)
+    c.journal(
+        Choice.EXPIRED,
+        ReasonCode.ORDER_APPROVAL_EXPIRED,
+        a.detail,
+        step=a.step,
+        limit=str(a.limit_price),
+        broker_order_id=a.broker_order_id,
+        venue_status=st.status,
+    )
+    return "approval_expired"
 
 
 def _unknown_submit(c: _Ctx, a: AttemptRecord, exc: Exception) -> str:
@@ -835,6 +938,7 @@ def execute(
         heartbeat=heartbeat,
     )
     c.closing = kind == "close"
+    c.structure_id = structure_id if c.closing else None
     on = config.execution_regate_max > 0 and quotes is not None and regate is not None
     try:
         return _execute(
@@ -870,7 +974,7 @@ def _live_open_refusal(c: _Ctx, kind: str) -> str | None:
     assert c.proposal is not None  # noqa: S101 - execute() always sets it
     if c.proposal.sizing.contracts > lim.max_contracts:
         return f"{c.proposal.sizing.contracts} contracts > live max {lim.max_contracts}; not sent"
-    from arc.pipeline.market import live_opens_today
+    from arc.book.account import live_opens_today
 
     used = live_opens_today(c.conn, config, now=c.clock())
     if used is None or used >= lim.max_opens_per_day:
@@ -936,7 +1040,9 @@ def _execute(
         stored = f"{stored}; {note}"
     execs.finish(
         phash,
-        status=str(out.status),
+        # `executions.status` has no `expired`: stored as a no-fill `cancelled`, the
+        # detail and `order:approval_expired` say why (as for a shadow attempt).
+        status=str(ExecStatus.CANCELLED if out.status is ExecStatus.EXPIRED else out.status),
         now=clock(),
         filled_qty=out.filled_qty,
         fill_price=out.fill_price,
@@ -1017,6 +1123,8 @@ def _walk(
             out.detail = a.detail
         elif verdict == "submit_failed" or verdict == "shadow":
             out.status, out.detail = ExecStatus.CANCELLED, a.detail
+        elif verdict == "approval_expired":
+            out.status, out.detail = ExecStatus.EXPIRED, a.detail
         else:  # refused / rejected
             out.status = ExecStatus.REJECTED
         return
@@ -1160,18 +1268,14 @@ def resume_attempt(c: _Ctx, a: AttemptRecord, status: BrokerOrderStatus | None) 
     ladder's verdict: ``filled`` | ``partial`` | ``next`` (cancelled, no fill) |
     ``rejected`` | ``unconfirmed``.
     """
-    terminal = _FILLED | _DONE_NO_FILL
     bid = a.broker_order_id or (status.broker_order_id if status is not None else None)
     if bid is None:
         msg = "resume_attempt needs the broker order id"
         raise ValueError(msg)
     a.broker_order_id = bid
     st = status
-    if st is None or st.status not in terminal:
-        try:
-            c.broker.cancel(bid)
-        except Exception as exc:  # noqa: BLE001 - it may have filled/closed meanwhile
-            log.warning("execution.cancel_error", broker_order_id=bid, error=str(exc))
+    if st is None or st.status not in _TERMINAL:
+        _cancel(c, bid)
         polled = _poll(c, bid, c.config.execution_cancel_confirm_seconds)
         st = polled if polled is not None else st
     if st is None:
@@ -1181,7 +1285,7 @@ def resume_attempt(c: _Ctx, a: AttemptRecord, status: BrokerOrderStatus | None) 
             Choice.FAILED, ReasonCode.ORDER_UNCONFIRMED, a.detail, step=a.step, broker_order_id=bid
         )
         return "unconfirmed"
-    if st.status not in terminal:
+    if st.status not in _TERMINAL:
         a.status = st.status
         a.detail = f"cancel not confirmed (broker status {st.status})"
     return _settle(c, a, st)

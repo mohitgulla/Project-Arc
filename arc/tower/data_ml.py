@@ -26,6 +26,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from arc.tower.data_backtests import scrub_ids
+from arc.utils.yamlload import safe_load
 
 __all__ = [
     "MlModelDetail",
@@ -1573,7 +1574,7 @@ def _specs(paths: MlPaths) -> dict[str, dict[str, Any]]:
         return out
     for f in sorted(d.glob("ML-*.yaml")):
         try:
-            raw = yaml.safe_load(f.read_text()) or {}
+            raw = safe_load(f.read_text()) or {}
         except (OSError, yaml.YAMLError):
             continue
         if isinstance(raw, dict) and _ML_ID_RE.match(str(raw.get("id", ""))):
@@ -1584,7 +1585,7 @@ def _specs(paths: MlPaths) -> dict[str, dict[str, Any]]:
 def _retired(paths: MlPaths) -> set[str]:
     f = paths.path(paths.specs) / "retired.yaml"
     try:
-        raw = yaml.safe_load(f.read_text()) if f.is_file() else None
+        raw = safe_load(f.read_text()) if f.is_file() else None
     except (OSError, yaml.YAMLError):
         return set()
     rows = raw.get("retired") if isinstance(raw, dict) else None

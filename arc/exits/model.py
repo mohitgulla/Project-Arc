@@ -15,7 +15,7 @@ Model ``gbm_flat_iv``
   lock (E18.1, D78) tracks each path's peak daily P&L since entry. A position that
   fires closes that day; anything still open at expiry settles at intrinsic.
 
-Costs (:class:`arc.backtest.costs.CostModel`, shared with the backtester)
+Costs (:class:`arc.costs.CostModel`, shared with the backtester)
 -------------------------------------------------------------------------
 - Entry: every leg fills at ``mid ± x·spread`` and pays the per-contract fees
   (commission, ORF, OCC, CAT; plus TAF and SEC on the legs it sells).
@@ -53,7 +53,7 @@ import structlog
 from pydantic import BaseModel, ConfigDict, Field
 from scipy.special import ndtr
 
-from arc.backtest.costs import CostModel, load_cost_model
+from arc.costs import CostModel, load_cost_model
 from arc.exits.policy import (
     HOLD_TO_EXPIRY,
     ExitModelConfig,

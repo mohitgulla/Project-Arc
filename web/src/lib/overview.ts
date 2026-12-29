@@ -297,6 +297,18 @@ export function statusWord(status: string | null | undefined): string {
   return status.toLowerCase() === "ok" ? "OK" : titleWords(status);
 }
 
+/** Where a start-of-day equity came from, when it is not Arc's own prior close (E29.5a). */
+export function prevCloseNote(source: string | null | undefined): { text: string; title: string } | null {
+  if (source === "broker_last_equity")
+    return { text: "prev close: broker", title: "No Arc close for the prior session: baseline is the broker's last_equity" };
+  if (source === "venue_sod")
+    return {
+      text: "prev close: Arc start-of-day reading",
+      title: "Robinhood has no previous close: baseline is Arc's own reading before the open",
+    };
+  return null;
+}
+
 /** `paper` -> `Paper Trade` (D50 rev): the env only; the account profile goes in the slot tooltip. */
 export function envLabel(env?: string): string {
   return env ? `${titleWords(env)} Trade` : "";
@@ -321,6 +333,19 @@ export function haltWhen(at: string | null | undefined, dayPct: number | null | 
   if (at) parts.push(`at ${etClock(at)} ET`);
   if (dayPct !== null && dayPct !== undefined && Number.isFinite(dayPct)) parts.push(`now ${formatPercent(dayPct)}`);
   return parts.join(" · ");
+}
+
+/**
+ * E34.4: every active halt with its scope, reason, actor and start, newest first. Empty for one
+ * halt or none (the Trading slot already says it all).
+ */
+export function haltLines(s: Overview["status"]): { id: string; text: string }[] {
+  const halts = s.halts ?? [];
+  if (halts.length < 2) return [];
+  return halts.map((h) => ({
+    id: h.id,
+    text: `${h.scope === "opens" ? "Opens only (exits run)" : "Everything (exits too)"} · ${h.reason} · ${h.actor}${h.at ? ` · since ${formatEt(h.at)}` : ""}`,
+  }));
 }
 
 /**

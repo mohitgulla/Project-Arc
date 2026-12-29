@@ -17,7 +17,6 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from arc.backtest.costs import load_cost_model
 from arc.backtest.engine import prepare_chains
 from arc.backtest.rank_report import root_cause, run_rank_report
 from arc.backtest.ranking import (
@@ -40,6 +39,7 @@ from arc.backtest.ranking import (
 )
 from arc.backtest.strategies import StrategyKind, StrategySpec
 from arc.config import ArcSettings
+from arc.costs import load_cost_model
 from arc.data.history.base import OptionEodRow, OptionRight, occ_symbol
 from arc.data.history.store import ParquetHistoryStore
 from arc.exits.policy import load_exit_config
@@ -444,6 +444,7 @@ def test_build_menu_ignores_future_closes(synth: dict[str, object]) -> None:
     assert build_menu(chain, closes[closes.index < day], **kw) == []  # type: ignore[arg-type]
 
 
+@pytest.mark.heavy
 def test_run_rank_report_end_to_end(synth: dict[str, object], tmp_path: Path) -> None:
     cfg = load_ranking_file()
     bt = cfg.backtest.model_copy(

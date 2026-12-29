@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
-from arc.context.ttl import parse_duration
+from arc.utils.timestamps import parse_duration
 
 __all__ = [
     "EXIT_KINDS",
@@ -575,6 +575,16 @@ _STATIC: tuple[Tunable, ...] = (
         "the owner in the app). A different setting at Robinhood halts new opens.",
         Risk.FALSE,
     ),
+    _live(
+        "approval_wait_seconds",
+        _I,
+        "Seconds an order waits for the owner's approval in the Robinhood app before Arc declines "
+        "it and stops (never past the proposal's own expiry).",
+        Risk.NONE,
+        unit="s",
+        min=60,
+        max=1200,
+    ),
     _s(
         "auto_approve.slippage_tolerance",
         Group.ACCOUNT,
@@ -1062,6 +1072,15 @@ _STATIC: tuple[Tunable, ...] = (
         _B,
         "Gate rule earnings_blackout: no new debit entries spanning the next earnings date.",
         Risk.FALSE,
+    ),
+    _s(
+        "earnings_robinhood_gate",
+        Group.RISK,
+        _B,
+        "earnings_blackout also blocks short premium when Robinhood's report date is inside "
+        "the trade. Only ever blocks more; Finnhub's dates still apply. Off = Finnhub alone.",
+        Risk.FALSE,
+        ref="D143",
     ),
     # D131 (E28.2): short-premium regime gate (SPY close vs its SMA).
     _s(
@@ -2442,7 +2461,8 @@ _LOOP_TUNABLES: tuple[Tunable, ...] = (
         type=ValueType.CHOICE,
         description="Show the Scalp a 'Tape movers' block (Alpaca movers + most-actives, only "
         "active-list names and names a story mentions, at most 10 lines). Context only, never a "
-        "discovery input.",
+        "discovery input. Needs the market_movers job: set routines.market_movers.enabled on "
+        "first.",
         target=Target.STRATEGY,
         risk=Risk.ORDER,
         path=("scalp_movers_context", "enabled"),
@@ -2492,7 +2512,8 @@ _LOOP_TUNABLES: tuple[Tunable, ...] = (
         type=ValueType.CHOICE,
         description="Add the code-computed Stocktwits bull/bear ratio (user-tagged messages, min 5 "
         "tagged) as a 'Retail sentiment' block in the Scout prompt and one fact per Research pool "
-        "line. Context only; never a gate or ranking input.",
+        "line. Context only; never a gate or ranking input. Needs the retail_sentiment job: set "
+        "routines.retail_sentiment.enabled on first.",
         target=Target.STRATEGY,
         risk=Risk.ORDER,
         path=("retail_sentiment_context", "enabled"),

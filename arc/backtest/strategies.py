@@ -22,7 +22,6 @@ long_put      long put @ anchor
 from __future__ import annotations
 
 import datetime as dt  # noqa: TC003 — pydantic fields
-import math
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -36,6 +35,8 @@ from pydantic import (
     model_serializer,
     model_validator,
 )
+
+from arc.research.legs import CREDIT_KINDS, SINGLE_KINDS, StrategyKind, nan_if_none
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -53,20 +54,6 @@ __all__ = [
     "pick_expirations",
     "select_legs",
 ]
-
-
-class StrategyKind(StrEnum):
-    LONG_CALL = "long_call"
-    LONG_PUT = "long_put"
-    BULL_CALL = "bull_call"
-    BEAR_PUT = "bear_put"
-    BULL_PUT = "bull_put"
-    BEAR_CALL = "bear_call"
-    IRON_CONDOR = "iron_condor"
-
-
-CREDIT_KINDS = frozenset({StrategyKind.BULL_PUT, StrategyKind.BEAR_CALL, StrategyKind.IRON_CONDOR})
-SINGLE_KINDS = frozenset({StrategyKind.LONG_CALL, StrategyKind.LONG_PUT})
 
 
 class ExpiryMode(StrEnum):
@@ -155,11 +142,6 @@ class StrategySpec(BaseModel):
             if self.min_credit_width > 0:
                 w += f"_cw{self.min_credit_width:g}"
         return f"{self.kind}_d{round(self.delta * 100)}{w}_dte{self.dte_min}-{self.dte_max}"
-
-
-def nan_if_none(v: object) -> object:
-    """JSON has no NaN: pydantic writes a NaN float as ``null``; read it back as NaN."""
-    return math.nan if v is None else v
 
 
 class LegPick(BaseModel):

@@ -11,14 +11,14 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING
 
-from arc.routines.handlers import JobResult
+from arc.jobs import JobResult
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from arc.broker.base import BrokerAdapter
     from arc.execution.reattach import ReattachReport
-    from arc.routines.handlers import JobContext
+    from arc.jobs import JobContext
     from arc.routines.locks import LockManager
 
 __all__ = ["reattach_job", "reattach_notice", "reattach_step"]

@@ -8,11 +8,21 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
+import structlog
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from arc.broker.reports import (  # noqa: F401 # remove in E37
+    AnomalyReport,
+    BrokerPlan,
+    ImprovementStep,
+    LessonLearned,
+    ReconcileOutput,
+)
 from arc.exits.model import ExitSummary
 from arc.models import CatalystType, Stance
 from arc.positions.exit_case import ThesisStatus3
+
+log = structlog.get_logger(__name__)
 
 # ---------------------------------------------------------------------------
 # Deterministic reply hygiene (XP-1 day 1, 2026-10-14)
@@ -64,6 +74,18 @@ def normalise_reply_keys(data: object, fields: set[str]) -> object:
 def clip_text(v: object, limit: int) -> object:
     """Strip and cut an LLM-written string to *limit* chars (non-strings pass)."""
     return v.strip()[:limit] if isinstance(v, str) else v
+
+
+def clip_list(v: object, limit: int, *, field: str) -> object:
+    """Keep the first *limit* items of an LLM-written list (reply order), log the rest.
+
+    Only for descriptive lists: cutting one that picks tickers would change which names
+    qualify. Non-lists pass, so validation still reports them.
+    """
+    if not isinstance(v, list) or len(v) <= limit:
+        return v
+    log.warning("persona.reply_list_clipped", field=field, limit=limit, cut=v[limit:])
+    return v[:limit]
 
 
 class ReplyModel(BaseModel):
@@ -122,6 +144,9 @@ class StoryEvidenceOut(BaseModel):
     quote: str = Field(..., description="Verbatim excerpt (<= 200 chars), copied exactly")
 
 
+_STORY_EVIDENCE_MAX_ITEMS = 3
+
+
 class StoryDigestOut(BaseModel):
     """Stage-1 digest of one story."""
 
@@ -131,7 +156,15 @@ class StoryDigestOut(BaseModel):
         None, description="earnings | macro | sector | news | technical, or null"
     )
     catalyst_date: str | None = Field(None, description="ISO date of the catalyst, or null")
-    evidence: list[StoryEvidenceOut] = Field(default_factory=list, max_length=3)
+    evidence: list[StoryEvidenceOut] = Field(
+        default_factory=list, max_length=_STORY_EVIDENCE_MAX_ITEMS
+    )
+
+    @field_validator("evidence", mode="before")
+    @classmethod
+    def _clip_evidence(cls, v: object) -> object:
+        """Keep the first 3 quotes instead of failing the whole digest batch (E29.6c)."""
+        return clip_list(v, _STORY_EVIDENCE_MAX_ITEMS, field="scalp.story_evidence")
 
 
 class StoryDigestOutput(BaseModel):
@@ -591,73 +624,6 @@ class QuantExitOutput(ReplyModel):
     cases: list[QuantExitJudgement] = Field(default_factory=list)
 
 
-# ---------------------------------------------------------------------------
-# Broker — order plan for approved proposals (D56: was the Investor; deterministic)
-# ---------------------------------------------------------------------------
-
-
-class ImprovementStep(BaseModel):
-    """A price improvement step in the execution plan."""
-
-    step_number: int = Field(..., ge=1)
-    price: float = Field(..., description="Limit price for this step")
-    wait_seconds: int = Field(..., ge=0, description="Seconds to wait before moving to next step")
-
-
-class BrokerPlan(BaseModel):
-    """The Broker's ladder for a single approved proposal (rendered on the order card)."""
-
-    ticker: str
-    structure_type: str
-    order_type: str = Field(..., description="limit | market (always limit for Phase 1)")
-    initial_limit_price: float = Field(..., description="Initial limit at mid-price")
-    improvement_steps: list[ImprovementStep] = Field(
-        ..., description="Bounded price improvement steps"
-    )
-    timeout_seconds: int = Field(..., ge=0, description="Total timeout before cancel")
-    contracts: int = Field(..., ge=1)
-    notes: str = Field(..., description="Execution notes and rationale")
-
-
-# ---------------------------------------------------------------------------
-# Broker reconcile — daily journal, anomalies, lessons (D56: was the Auditor)
-# ---------------------------------------------------------------------------
-
-
-class AnomalyReport(BaseModel):
-    """A single anomaly detected during reconciliation."""
-
-    category: str = Field(
-        ...,
-        description="fill_discrepancy | position_mismatch | pnl_deviation | missing_event | other",
-    )
-    severity: str = Field(..., description="info | warning | critical")
-    description: str
-    affected_orders: list[str] = Field(default_factory=list, description="Order IDs affected")
-
-
-class LessonLearned(BaseModel):
-    """A lesson extracted from recent trading activity."""
-
-    topic: str
-    observation: str
-    recommendation: str
-
-
-class ReconcileOutput(BaseModel):
-    """Broker reconcile output: daily journal with anomalies and lessons (``journal`` kind)."""
-
-    journal_date: str = Field(..., description="ISO-8601 date")
-    daily_pnl: float = Field(..., description="Net daily P&L")
-    open_positions: int = Field(..., ge=0)
-    closed_today: int = Field(..., ge=0)
-    fills_reviewed: int = Field(..., ge=0)
-    anomalies: list[AnomalyReport] = Field(default_factory=list)
-    lessons: list[LessonLearned] = Field(default_factory=list)
-    journal_narrative: str = Field(..., description="Full daily journal narrative")
-    reconciliation_status: str = Field(..., description="clean | discrepancies_found | pending")
-
-
 class ScoutTickerCall(ReplyModel):
     """One Scout ticker call (E13.7, D56), backed by YouTube channel briefs only."""
 
@@ -705,6 +671,10 @@ _BRIEF_KIND_TO_CATALYST: dict[str, str] = {
 
 
 SCOUT_PROSE_MAX = 600
+SCOUT_THEMES_MAX = 8
+SCOUT_RISKS_MAX = 6
+# The ceiling of `funnel.scout.max_discovery`, which the prompt asks for (E29.6c).
+SCOUT_DISCOVERY_MAX = 25
 
 
 class ScoutOutput(ReplyModel):
@@ -712,14 +682,14 @@ class ScoutOutput(ReplyModel):
 
     regime: str = Field(..., max_length=SCOUT_PROSE_MAX)
     options_sentiment: str = Field(..., max_length=SCOUT_PROSE_MAX)
-    themes: list[str] = Field(default_factory=list, max_length=8)
+    themes: list[str] = Field(default_factory=list, max_length=SCOUT_THEMES_MAX)
     ticker_calls: list[ScoutTickerCall] = Field(default_factory=list, max_length=30)
     discovery: list[str] = Field(
         default_factory=list,
-        max_length=20,
+        max_length=SCOUT_DISCOVERY_MAX,
         description="Ordered subset of ticker_calls tickers for the discovery tier, best first",
     )
-    risks: list[str] = Field(default_factory=list, max_length=6)
+    risks: list[str] = Field(default_factory=list, max_length=SCOUT_RISKS_MAX)
 
     @field_validator("regime", "options_sentiment", mode="before")
     @classmethod
@@ -739,7 +709,16 @@ class ScoutOutput(ReplyModel):
     @classmethod
     def _theme_lines(cls, v: object) -> object:
         """Each theme is one line of at most 160 chars: whitespace is collapsed and an
-        over-long theme is cut, instead of failing the whole daily Scout run."""
+        over-long theme is cut, instead of failing the whole daily Scout run. Themes
+        past the first 8 are dropped for the same reason (E29.6c)."""
+        v = clip_list(v, SCOUT_THEMES_MAX, field="scout.themes")
         if not isinstance(v, list):
             return v
         return [" ".join(t.split())[:160] if isinstance(t, str) else t for t in v]
+
+    @field_validator("risks", mode="before")
+    @classmethod
+    def _clip_risks(cls, v: object) -> object:
+        """Keep the first 6 risks: the model writes to the cap, and one extra risk failed
+        the whole run (E29.6c)."""
+        return clip_list(v, SCOUT_RISKS_MAX, field="scout.risks")

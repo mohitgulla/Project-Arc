@@ -21,8 +21,8 @@ from hypothesis import strategies as st
 
 from arc.approvals.card import NET_EV_DEFINITION, render_card, render_resolved
 from arc.approvals.trail import DecisionTrail, load_trail
-from arc.backtest.costs import CostModel, FeeBreakdown, load_cost_model
 from arc.config import ArcSettings
+from arc.costs import CostModel, FeeBreakdown, load_cost_model
 from arc.data.alpaca import AlpacaMarketData
 from arc.exits import load_exit_config, model_exits
 from arc.gate.rules import proposal_hash

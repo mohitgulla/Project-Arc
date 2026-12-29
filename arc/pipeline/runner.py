@@ -21,9 +21,7 @@ Modes:
 
 from __future__ import annotations
 
-import sqlite3
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -31,11 +29,14 @@ import structlog
 from arc.pipeline.env import FIXTURE_NOW, PipelineEnv
 from arc.pipeline.steps import pipeline_handlers
 from arc.pipeline.store import proposals_for_day
+from arc.store.identity import open_db
 from arc.utils.calendar import ET
 
 if TYPE_CHECKING:
     import datetime as _dt
+    import sqlite3
     from collections.abc import Callable
+    from pathlib import Path
 
     from arc.config import ArcSettings
     from arc.routines.config import RoutinesConfig
@@ -44,7 +45,7 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
-__all__ = ["ProposeReport", "open_db", "run_propose"]
+__all__ = ["ProposeReport", "run_propose"]
 
 ROOT_JOB = "research"
 SCALP_JOB = "scalp"
@@ -102,37 +103,6 @@ class ProposeReport:
             token = " token" if p["gate_token"] else ""
             out.append(f"  {p['ticker']:<6} gate {verdict}{token}  {p['proposal_hash'][:12]}")
         return out
-
-
-def open_db(
-    db: str | Path | None, *, copy: bool, settings: ArcSettings | None = None
-) -> sqlite3.Connection:
-    """Open (and migrate) the audit DB. ``copy=True`` returns an in-memory copy of it.
-
-    D70: the store (or the copy) is bound to the running ``ARC_ENV``; a store of
-    the other env raises ``StoreEnvMismatchError`` before any broker call.
-    """
-    from arc.store.db import connect
-    from arc.store.identity import bind_store_env, open_store, store_path
-    from arc.store.migrate import migrate
-
-    if settings is None:
-        from arc.config import get_settings
-
-        settings = get_settings()
-    if not copy:
-        return open_store(db, settings=settings)
-    conn = connect(":memory:")
-    src_path = Path(store_path(settings, db))
-    if src_path.is_file():
-        src = sqlite3.connect(f"file:{src_path}?mode=ro", uri=True)
-        try:
-            src.backup(conn)
-        finally:
-            src.close()
-    migrate(conn)
-    bind_store_env(conn, settings.env, path=str(src_path))
-    return conn
 
 
 def run_propose(

@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import structlog
 
-from arc.context.ttl import to_db
+from arc.utils.timestamps import to_db
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence

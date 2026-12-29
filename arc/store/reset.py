@@ -35,10 +35,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import structlog
-import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
-from arc.context.ttl import to_db
+from arc.utils.timestamps import to_db
+from arc.utils.yamlload import safe_load
 
 if TYPE_CHECKING:
     import datetime as _dt
@@ -88,7 +88,7 @@ class ResetKeepList(BaseModel):
 
 def load_keep_list(path: Path | str | None = None) -> ResetKeepList:
     p = Path(path) if path is not None else DEFAULT_KEEP_PATH
-    data = yaml.safe_load(p.read_text()) or {}
+    data = safe_load(p.read_text()) or {}
     return ResetKeepList.model_validate(data)
 
 

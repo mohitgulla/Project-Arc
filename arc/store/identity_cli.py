@@ -1,7 +1,8 @@
-"""``arc store`` (E11.3 / E19.1): store identity and the D80 store reset.
+"""``arc store`` (E11.3 / E19.1 / E32.5): store identity, the D80 reset, the nightly backup.
 
     arc store identity [--db P]
     arc store reset [--db P] [--out DIR] [--dry-run | --apply --actor <owner id>]
+    arc store backup [--dir DIR] [--data-dir DIR] [--list]
 
 ``identity`` prints ``{env, created_at, path, running_env, match}``. Exit 0 when
 the store matches ``ARC_ENV`` (or is not stamped yet), 1 on a mismatch, 2 when
@@ -52,6 +53,11 @@ def add_store_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
     r.add_argument("--starting-equity", type=float, default=None, help="Starting equity $")
     r.add_argument("--config", default=None, help="routines.yaml (default: config/routines.yaml)")
     r.add_argument("--json", action="store_true", help="JSON output")
+    b = ssub.add_parser("backup", help="Copy, check and rotate the databases now (E32.5)")
+    b.add_argument("--dir", default=None, help="Backup folder (default: monitoring.backup.dir)")
+    b.add_argument("--data-dir", default=None, help="Folder with the databases (default: data/)")
+    b.add_argument("--list", action="store_true", help="List the kept backups, copy nothing")
+    b.add_argument("--config", default=None, help="routines.yaml (default: config/routines.yaml)")
 
 
 def _write(text: str) -> None:
@@ -61,6 +67,8 @@ def _write(text: str) -> None:
 def run_store(args: argparse.Namespace) -> int:
     if args.store_command == "reset":
         return _run_reset(args)
+    if args.store_command == "backup":
+        return _run_backup(args)
     return _run_identity(args)
 
 
@@ -89,6 +97,31 @@ def _run_identity(args: argparse.Namespace) -> int:
     }
     _write(json.dumps(out))
     return 0 if match else 1
+
+
+def _run_backup(args: argparse.Namespace) -> int:
+    from arc.routines.config import load_routines
+    from arc.store.backup import GB, BackupError, list_backups, run_backup
+    from arc.store.db import DEFAULT_DB_DIR
+    from arc.utils.calendar import ET, now_et
+
+    cfg = load_routines(args.config).monitoring.backup
+    if args.dir:
+        cfg = cfg.model_copy(update={"dir": Path(args.dir)})
+    if args.list:
+        for b in list_backups(cfg.root):
+            names = ", ".join(d.name for d in b.databases)
+            at = b.taken_at.astimezone(ET)
+            _write(f"{b.day}  {b.total_bytes / GB:6.2f} GB  {at:%H:%M %Z}  {names}")
+        return 0
+    data_dir = Path(args.data_dir) if args.data_dir else DEFAULT_DB_DIR
+    try:
+        res = run_backup(cfg, data_dir=data_dir, now=now_et())
+    except BackupError as exc:
+        _write(f"backup FAILED: {exc}")
+        return 1
+    _write(f"{res.path}: {res.summary()}")
+    return 0
 
 
 def _run_reset(args: argparse.Namespace) -> int:
