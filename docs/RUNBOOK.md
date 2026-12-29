@@ -336,6 +336,20 @@ That opens and closes one real SPY **paper** spread, in market hours, one run at
 - The engine refuses to start while the audit store has an active halt that was never copied, or cannot be read. The fix is `arc engine init`.
 - Until the engine runs, `!halt` and `!resume` act on the audit store only. A halt copied into the engine's file stays there until the owner clears it there too.
 
+**The engine's inputs (E34.9).** `daily_inputs` in the engine's file holds every daily value with its source, the time it describes and the time we read it.
+
+```
+.venv/bin/arc engine inputs                   # every rule input: value, source, age, or why it is unknown
+.venv/bin/arc engine inputs --update          # read all daily sources first, and store what is new
+.venv/bin/arc engine inputs --update --live   # also read SPY, VIX and the 30-day volatility now
+```
+
+- `UNKNOWN` comes with a reason: missing, stale, future (dated after now) or conflict (two sources disagree). Unknown stops an entry, never an exit.
+- A conflict is more than 0.1% between two closes, 0.1 points between two VIX closes, or 3 volatility points. Check both sources; nothing is averaged.
+- VIX3M has no free live source. `vix_term_slope_pct` uses two closes, `vix_term_slope_live_pct` uses VIX now and the last VIX3M close.
+- `Robinhood data tools input schema changed`: run `arc robinhood tools`, read the difference, then re-pin with `--write-data-lock`. Only this read stops, not the live venue.
+- Nothing schedules `--update` yet. The engine service does (E34.10).
+
 **Frozen old system:** git tag `pre-rebuild-2026-12`, with database and board backups in `~/arc-archive/pre-rebuild-2026-12/` (E32.1).
 
 **Nightly (E32.5):** `store.backup` copies the databases at 16:40 ET to `~/arc-archive/nightly/<date>/`, checks each copy, and keeps 7 daily and 4 weekly sets. The engine's files are included from the first night they exist; after that a missing one fails the backup. `arc store backup` makes one now and `arc store backup --list` shows them. The copies are on the same disk, so they do not cover a lost disk.

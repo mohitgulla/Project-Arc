@@ -30,13 +30,10 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from arc.inputs.sources import investment_yield  # noqa: E402
+
 TICKERS = ("SPY", "QQQ", "IWM")
 FRED = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DTB3&cosd={start}&coed={end}"
-
-
-def investment_yield(discount_pct: float, days: int = 91) -> float:
-    d = discount_pct / 100.0
-    return 365.0 * d / (360.0 - days * d)
 
 
 def treasury_rates(start: dt.date, end: dt.date) -> pd.DataFrame:

@@ -1,4 +1,4 @@
-"""Robinhood read-only data tools outside the live allow-list (E29.11, D143).
+"""Robinhood read-only data tools outside the live allow-list (E29.11, E34.9, D143).
 
 :data:`DATA_READS` is separate from :data:`~arc.broker.robinhood.tools.ALLOWED_TOOLS`
 and has its own lock (``data_schema_lock.json``). Drift in a data tool stops the job
@@ -44,8 +44,17 @@ class GetEarningsCalendar(BaseModel):
     symbols: list[str] = Field(min_length=1)
 
 
+class GetIndexQuotes(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    symbols: list[str] = Field(min_length=1)
+
+
 #: Tool name -> argument model.
-DATA_READS: Mapping[str, type[BaseModel]] = {"get_earnings_calendar": GetEarningsCalendar}
+DATA_READS: Mapping[str, type[BaseModel]] = {
+    "get_earnings_calendar": GetEarningsCalendar,
+    "get_index_quotes": GetIndexQuotes,  # E34.9: live VIX for the engine
+}
 
 
 def prepare_data_read(name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:

@@ -15,9 +15,18 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 from arc.utils.yamlload import safe_load
 
-__all__ = ["CALENDARS", "EventDays", "EventKind", "MovedDate", "UnscheduledFed", "load_event_days"]
+__all__ = [
+    "CALENDARS",
+    "EVENT_KINDS",
+    "EventDays",
+    "EventKind",
+    "MovedDate",
+    "UnscheduledFed",
+    "load_event_days",
+]
 
 EventKind = Literal["fomc", "cpi"]
+EVENT_KINDS: tuple[EventKind, ...] = ("fomc", "cpi")
 
 _FOLDER = Path(__file__).resolve().parents[2] / "config" / "backtest"
 CALENDARS = (

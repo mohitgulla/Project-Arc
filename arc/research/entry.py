@@ -5,7 +5,8 @@ entry session's close, whether each rule of ``IndexSpec.entry_rules`` fires, and
 inputs it read. Every trade is simulated on its own, so the filtered book of a rule is the
 subset of trades whose entry day fired: nothing is simulated twice.
 
-Inputs at the close of the entry session, all known then:
+Inputs at the close of the entry session, all known then, put together by the engine's own
+builder (:mod:`arc.inputs.build`):
 
 * SPY's closes. The study's own closes start in 2019-09, too late for a 200-session average
   in early 2020, so ``market_index/SPY.parquet`` supplies the sessions before that.
@@ -27,19 +28,19 @@ from typing import TYPE_CHECKING, Any
 import pandas as pd
 
 from arc.features.vol import CHAIN_DTE_MAX, CHAIN_DTE_MIN, TARGET_DTE, constant_maturity_iv
+from arc.inputs.build import EventDates, Facts, build_raw, close_reading
 from arc.research.data import IndexData, check_entry_window
-from arc.research.event_days import load_event_days
+from arc.research.event_days import EVENT_KINDS, load_event_days
 from arc.research.quotes import term_points
 from arc.research.simulate import PREVIOUS_CLOSE, IndexSpec, _EntryDay
 from arc.rules.backtest import BacktestRules
-from arc.rules.inputs import RawInputs, close_point
-from arc.utils.calendar import previous_session
+from arc.utils.calendar import previous_session, session_close, session_open
 
 if TYPE_CHECKING:
     import datetime as dt
     from collections.abc import Sequence
 
-    from arc.rules.inputs import Point
+    from arc.inputs.build import Reading
 
 __all__ = ["atm_iv_30d", "decide_entries", "filtered_strategy", "with_rules"]
 
@@ -68,9 +69,9 @@ def atm_iv_30d(ed: _EntryDay) -> float | None:
     return constant_maturity_iv(sorted(points.items())) if points else None
 
 
-def _index_point(data: IndexData, index: str, day: dt.date) -> Point | None:
+def _index_reading(data: IndexData, index: str, day: dt.date) -> tuple[Reading, ...]:
     v = data.index_closes(index).get(day)
-    return None if v is None else close_point(float(v), day)
+    return () if v is None else (close_reading(float(v), day, "cboe"),)
 
 
 def decide_entries(data: IndexData, spec: IndexSpec, entries: Sequence[dt.date]) -> pd.DataFrame:
@@ -90,15 +91,22 @@ def decide_entries(data: IndexData, spec: IndexSpec, entries: Sequence[dt.date])
         at_open = tag == PREVIOUS_CLOSE
         known = previous_session(day) if at_open else day
         iv = atm_iv_30d(_EntryDay(data, ticker, known, spec))
-        raw = RawInputs(
-            spy_closes=spy,
-            underlying_closes=spy if ticker == "SPY" else data.closes(ticker),
-            vix=_index_point(data, "VIX", known),
-            vix3m=_index_point(data, "VIX3M", known),
-            atm_iv_30d=None if iv is None else close_point(iv, known),
-            fomc_days=events.known("fomc", day),
-            cpi_days=events.known("cpi", day),
+        now = session_open(day) if at_open else session_close(day)
+        source = data.quotes_provider()
+        facts = Facts(
+            closes={
+                "SPY": {"alpaca": spy},
+                ticker: {"alpaca": spy if ticker == "SPY" else data.closes(ticker)},
+            },
+            vix=_index_reading(data, "VIX", known),
+            vix3m=_index_reading(data, "VIX3M", known),
+            iv30={} if iv is None else {ticker: (close_reading(iv, known, source),)},
+            events={
+                kind: EventDates(events.known(kind, day), "config/backtest", now)
+                for kind in EVENT_KINDS
+            },
         )
+        raw = build_raw(facts, ticker, now=now)
         for name in spec.entry_rules.rules:
             d = readings[tag].decide(name, raw, day, subject=ticker, at_open=at_open)
             rows.append(

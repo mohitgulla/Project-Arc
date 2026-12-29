@@ -1,7 +1,8 @@
 {
- "sha256": "48ce8fe99c5447132f5332e7a44068a22ec64ab210c813f117da66a11d81910d",
- "source": "live tools/list 2026-12-24",
+ "sha256": "e3af48b7d5a5b8ff2a53266e7ff956bf2d9f16c06a152dbf39f9b0f5682adb95",
+ "source": "live tools/list 2026-12-28",
  "tools": [
-  "get_earnings_calendar"
+  "get_earnings_calendar",
+  "get_index_quotes"
  ]
 }
