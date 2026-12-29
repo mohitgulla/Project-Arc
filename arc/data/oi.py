@@ -531,7 +531,7 @@ def record_oi_health(
         robinhood_seconds=h.seconds,
         error=h.error,
     )
-    from arc.routines.runs import RoutineStateRepo
+    from arc.store.state import RoutineStateRepo
 
     try:
         RoutineStateRepo(conn).set(

@@ -286,7 +286,7 @@ def test_new_reason_codes_have_labels() -> None:
 
 def _research_run() -> tuple[Any, Any]:
     from arc.ingest.scalp import load_fixture_docs
-    from arc.pipeline.runner import open_db
+    from arc.store.identity import open_db
 
     conn = open_db(":memory:", copy=False)
     load_fixture_docs(conn)

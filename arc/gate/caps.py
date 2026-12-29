@@ -81,7 +81,7 @@ def deployed_max_loss(portfolio: Portfolio, reserved: Decimal | None = None) -> 
     """Σ max loss of the open positions + the max loss reserved by in-flight opens.
 
     *reserved* defaults to ``portfolio.reserved_max_loss`` (built outside the gate by
-    :func:`arc.pipeline.market.reserved_open_max_loss`); a negative value counts as 0.
+    :func:`arc.store.execution.reserved_open_max_loss`); a negative value counts as 0.
     """
     held = sum((p.max_loss for p in portfolio.positions), _ZERO)
     extra = portfolio.reserved_max_loss if reserved is None else reserved

@@ -412,6 +412,6 @@ def test_wing_cap_dollars_off_and_broker_error(monkeypatch: pytest.MonkeyPatch) 
     def boom(*_a: object) -> None:
         raise RuntimeError("broker down")
 
-    monkeypatch.setattr(steps, "_account_inputs", boom)
+    monkeypatch.setattr(steps, "account_inputs", boom)
     on = types.SimpleNamespace(settings=ArcSettings(_env_file=None))  # type: ignore[call-arg]
     assert steps._wing_cap_dollars(on, object()) is None  # type: ignore[arg-type]

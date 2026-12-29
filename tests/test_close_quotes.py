@@ -21,19 +21,14 @@ from hypothesis import given
 from hypothesis import settings as hsettings
 from hypothesis import strategies as st
 
+from arc.book.gate_inputs import market_snapshot
+from arc.book.pricing import limit_price, price_structure
+from arc.book.quotes import LegQuote, close_quote_sanity, curve_mid
 from arc.config import ArcSettings
 from arc.data.base import OptionContract, UnderlyingQuote
 from arc.gate.inputs import MarketSnapshot, Quote
 from arc.gate.rules import combo_nbbo, grid_for, price_band
 from arc.models import Leg, LegIntent
-from arc.pipeline.market import (
-    LegQuote,
-    close_quote_sanity,
-    curve_mid,
-    limit_price,
-    market_snapshot,
-    price_structure,
-)
 
 FIXTURE = Path(__file__).parent / "data" / "e62a_spy_indicative_reads.json"
 EXP = dt.date(2026, 10, 30)
@@ -109,7 +104,7 @@ def test_replayed_close_quotes_age_on_the_paired_chain_clock() -> None:
 
 
 def test_leg_quotes_and_snapshot_carry_tape_lags() -> None:
-    from arc.pipeline.market import PricedStructure
+    from arc.book.pricing import PricedStructure
     from arc.structures import analyze
 
     c = OptionContract.model_validate(

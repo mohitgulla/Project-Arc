@@ -18,8 +18,8 @@ from unittest import mock
 
 import pytest
 
-from arc.context.kinds import ScoutReadPayload
 from arc.context.store import ContextStore
+from arc.personas.payloads import ScoutReadPayload
 from arc.personas.schemas import ScoutOutput
 from arc.personas.scout import (
     RETAIL_BUZZ_TOP,

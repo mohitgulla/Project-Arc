@@ -609,7 +609,7 @@ def _settings() -> Any:
 def _research(routines: Any) -> tuple[sqlite3.Connection, dict[str, Any], str]:
     from arc.ingest.scalp import load_fixture_docs
     from arc.pipeline import FIXTURE_NOW, PipelineEnv
-    from arc.pipeline.runner import open_db
+    from arc.store.identity import open_db
     from tests.test_e59_research_portfolio import _run
 
     conn = open_db(":memory:", copy=False)

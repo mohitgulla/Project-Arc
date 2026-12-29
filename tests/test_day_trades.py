@@ -10,11 +10,12 @@ from decimal import Decimal as D
 import pytest
 
 from arc.account_profiles import DayTradeRule, DayTrades
+from arc.book.account import day_trades_used
+from arc.book.open_book import opened_today_symbols
 from arc.config import ArcSettings
 from arc.gate import rules as R
 from arc.gate.inputs import Portfolio
 from arc.journal.reasons import ReasonCode
-from arc.pipeline.market import day_trades_used, opened_today_symbols
 from arc.store.migrate import migrate
 from arc.utils.calendar import ET
 from tests.test_gate import LP, SP, acct, make_proposal

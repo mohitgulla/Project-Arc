@@ -104,6 +104,9 @@ def _gate_approve_execute(
 ) -> tuple[Any, Any, Any, str]:
     """Price → quote check → band → gate → arc2 token → proposal/decision → approval → ladder."""
     from arc.approvals.service import ApprovalService, LogCardPoster, approval_record
+    from arc.book.account import account_baseline, account_snapshot
+    from arc.book.gate_inputs import market_snapshot
+    from arc.book.pricing import limit_price, price_structure
     from arc.context.store import ContextStore
     from arc.execution.ladder import execute
     from arc.gate import HaltSwitch, proposal_hash
@@ -111,13 +114,6 @@ def _gate_approve_execute(
     from arc.gate.rules import grid_for, max_gain_cap, price_band
     from arc.gate.token import gate_secret, issue_token
     from arc.models import Proposal, QuantMetrics, Sizing
-    from arc.pipeline.market import (
-        account_baseline,
-        account_snapshot,
-        limit_price,
-        market_snapshot,
-        price_structure,
-    )
     from arc.store.repos import GateDecisionRepo, HaltRepo, ProposalRepo
 
     today = now_et().date()  # wall-clock: prices live quotes as of today
@@ -233,9 +229,9 @@ def _close_with_retry(
     held: dict[str, int], structure_id: str | None,
 ) -> list[str]:  # fmt: skip
     """Close through the live path; one more try from freshly fetched quotes. Outcome lines."""
+    from arc.book.pricing import price_structure
     from arc.execution.ladder import ExecStatus
     from arc.gate import Portfolio
-    from arc.pipeline.market import price_structure
 
     tries: list[str] = []
     for attempt in (1, 2):
@@ -277,6 +273,7 @@ def _close_with_retry(
 
 
 def test_approve_then_work_band_on_paper() -> None:
+    from arc.book.pricing import price_structure
     from arc.broker.base import TEST_CLIENT_ORDER_PREFIX
     from arc.config import get_settings
     from arc.execution.exits import exit_legs
@@ -285,7 +282,6 @@ def test_approve_then_work_band_on_paper() -> None:
     from arc.gate.ticks import legs_grid
     from arc.gate.token import TokenError, gate_secret
     from arc.models import LegIntent
-    from arc.pipeline.market import price_structure
     from arc.store.db import connect
     from arc.store.execution import ExecutionRepo, OpenStructureRepo
     from arc.store.migrate import migrate

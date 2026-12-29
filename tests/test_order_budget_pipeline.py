@@ -15,9 +15,10 @@ from arc.context.ttl import to_db
 from arc.ingest.scalp import load_fixture_docs
 from arc.pipeline import FIXTURE_NOW, PipelineEnv
 from arc.pipeline.env import FIXTURE_SETS
-from arc.pipeline.runner import open_db, run_propose
+from arc.pipeline.runner import run_propose
 from arc.routines.config import load_routines
 from arc.routines.heartbeat import LogNotifier
+from arc.store.identity import open_db
 from arc.store.repos import CandidateRepo, OrderRepo, ProposalRepo
 
 if TYPE_CHECKING:
@@ -161,7 +162,7 @@ def test_opens_exhausted_short_circuits_before_llm_spend(settings: ArcSettings) 
 
 
 def test_exhausted_notice_only_once_per_tier(settings: ArcSettings) -> None:
-    from arc.pipeline.budget import budget_notice
+    from arc.book.order_budget import budget_notice
     from arc.routines.handlers import JobContext
 
     conn = open_db(":memory:", copy=False)

@@ -75,7 +75,7 @@ def resolve_arm_store(control: sqlite3.Connection, name: str) -> tuple[str, Path
 def run_budget(args: argparse.Namespace) -> int:
     from arc.budget.orders import OrderBudgetConfig, budget_state, count_orders
     from arc.control.effective import effective_settings
-    from arc.pipeline.runner import open_db
+    from arc.store.identity import open_db
     from arc.utils.calendar import ET, now_et
 
     if args.budget_command != "status":  # pragma: no cover - argparse enforces the choice

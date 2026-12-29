@@ -1096,9 +1096,10 @@ def _propose(args: argparse.Namespace) -> int:
 
     from arc.config import get_settings
     from arc.pipeline import PipelineEnv, run_propose
-    from arc.pipeline.runner import fixture_run, open_db
+    from arc.pipeline.runner import fixture_run
     from arc.routines.heartbeat import LogNotifier, Notifier, SlackDayThreadNotifier
     from arc.routines.locks import LockManager, NullLocks
+    from arc.store.identity import open_db
     from arc.utils.calendar import now_et
 
     _log_to_stderr()

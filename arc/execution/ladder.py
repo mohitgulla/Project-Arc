@@ -971,7 +971,7 @@ def _live_open_refusal(c: _Ctx, kind: str) -> str | None:
     assert c.proposal is not None  # noqa: S101 - execute() always sets it
     if c.proposal.sizing.contracts > lim.max_contracts:
         return f"{c.proposal.sizing.contracts} contracts > live max {lim.max_contracts}; not sent"
-    from arc.pipeline.market import live_opens_today
+    from arc.book.account import live_opens_today
 
     used = live_opens_today(c.conn, config, now=c.clock())
     if used is None or used >= lim.max_opens_per_day:

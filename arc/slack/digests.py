@@ -35,11 +35,11 @@ from arc.utils.calendar import ET
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-    from arc.context.kinds import ScoutReadPayload
     from arc.context.store import ContextEntry
     from arc.ingest.scalp import ScalpMention
     from arc.ingest.sources import CategoryMix
     from arc.models import Candidate
+    from arc.personas.payloads import ScoutReadPayload
     from arc.personas.schemas import (
         BrokerPlan,
         ExitWatchItem,

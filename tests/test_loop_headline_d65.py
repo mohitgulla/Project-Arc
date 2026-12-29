@@ -14,7 +14,6 @@ import uuid
 from typing import TYPE_CHECKING, Any
 
 from arc.account_profiles import DteSleeve
-from arc.pipeline.runner import open_db
 from arc.routines.headline import (
     HEADLINE_CHARS,
     day_recap,
@@ -23,6 +22,7 @@ from arc.routines.headline import (
     loop_headline,
 )
 from arc.routines.loop import loop_root_from_db
+from arc.store.identity import open_db
 from arc.utils.calendar import ET
 
 if TYPE_CHECKING:

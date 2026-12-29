@@ -264,7 +264,7 @@ def _research_prompt(c: sqlite3.Connection) -> str:
 
 def test_research_step_removes_a_stale_pick_and_lists_it() -> None:
     from arc.ingest.scalp import load_fixture_docs
-    from arc.pipeline.runner import open_db
+    from arc.store.identity import open_db
 
     conn = open_db(":memory:", copy=False)
     load_fixture_docs(conn)
@@ -297,7 +297,7 @@ def test_research_step_removes_a_stale_pick_and_lists_it() -> None:
 
 def test_stale_pick_off_is_byte_identical() -> None:
     from arc.ingest.scalp import load_fixture_docs
-    from arc.pipeline.runner import open_db
+    from arc.store.identity import open_db
 
     prompts = []
     for after in (0, 4):
@@ -345,7 +345,7 @@ def test_reason_label() -> None:
 
 
 def test_slack_section_title_is_suppressed() -> None:
-    from arc.context.kinds import ShortlistPayload
+    from arc.personas.payloads import ShortlistPayload
     from arc.slack.digests import research_card
 
     out = ShortlistPayload(

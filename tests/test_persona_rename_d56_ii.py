@@ -320,10 +320,11 @@ _ALLOWED = (
     "arc/journal/legacy.py",
     "arc/journal/reasons.py",  # read-only legacy enum members
     "arc/store/migrations/",
+    "arc/personas/payloads.py",  # JournalPayload docstring is in the journal v1 schema
     "arc/personas/schemas.py",  # section headers name the move
     "arc/broker/ladder_job.py",  # module doc names the move
     "arc/broker/reconcile_job.py",
-    "arc/routines/spawn.py",
+    "arc/utils/spawn.py",
     "arc/routines/config.py",
     "arc/context/kinds.py",
     "arc/positions/evaluate.py",  # field description is in the position_review v2 schema

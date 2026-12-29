@@ -17,6 +17,7 @@ import pytest
 
 from arc.betas.store import BetaRow, betas_used
 from arc.betas.store import upsert as upsert_betas
+from arc.book.gate_inputs import next_earnings, proposal_betas
 from arc.experiments.reference import (
     ARM_OWN_TABLES,
     ARM_REFERENCE_TABLES,
@@ -27,7 +28,6 @@ from arc.gate import rules as R
 from arc.gate.rules import RuleCode
 from arc.ingest.store import FILTERED_STATUS, RawDocRepo
 from arc.iv.store import BACKFILL, FORWARD, IvRow, IvStore, safe_store
-from arc.pipeline.market import next_earnings, proposal_betas
 from arc.scanner.iv import iv_rank
 from arc.store.migrate import migrate
 from arc.utils.calendar import ET
@@ -216,6 +216,7 @@ def test_old_store_without_a_table_is_skipped(control: sqlite3.Connection) -> No
 # the store (the card names pipeline / gate / betas; iv, positions, exits, broker,
 # execution and scanner run there too).
 SCANNED = (
+    "arc/book",
     "arc/pipeline",
     "arc/gate",
     "arc/betas",

@@ -33,13 +33,13 @@ if TYPE_CHECKING:
     import sqlite3
     from collections.abc import Callable
 
+    from arc.book.pricing import PricedStructure
     from arc.broker.base import BrokerAdapter
     from arc.config import ArcSettings
     from arc.data.base import MarketDataProvider
     from arc.execution.ladder import MarketRead, RegateResult
     from arc.gate.band import PriceBand
     from arc.models import ApprovalRecord, Proposal
-    from arc.pipeline.market import PricedStructure
 
 __all__ = ["quote_reader", "regater"]
 
@@ -58,9 +58,10 @@ def _read(
     r: float,
     require_iv: bool = False,
 ) -> MarketRead | None:
+    from arc.book.gate_inputs import market_snapshot
+    from arc.book.pricing import price_structure
     from arc.execution.ladder import MarketRead
     from arc.gate.rules import combo_nbbo
-    from arc.pipeline.market import market_snapshot, price_structure
     from arc.utils.calendar import ET
 
     try:
@@ -175,15 +176,15 @@ def _ev_floor(
     restricted: bool,
 ) -> tuple[bool, str]:
     """Opens: the E6.4a live Net EV floor (and the D32 restrictive floors) on fresh quotes."""
+    from arc.book.exit_ev import proposal_exit_model, restrictive_check
     from arc.control.effective import cost_model, exit_config, ranking_config
-    from arc.pipeline import steps
     from arc.scanner.rank import live_net_ev_check
 
     exits = exit_config(settings)
     cost = cost_model(settings)
     st = priced.structure
     rv = _realized_vol(conn, ticker, now)
-    model = steps._proposal_exit_model(  # noqa: SLF001 - same model as quant.propose
+    model = proposal_exit_model(  # same model as quant.propose
         priced,
         exits,
         settings.scanner_risk_free_rate,
@@ -196,7 +197,7 @@ def _ev_floor(
     )
     if not ok or not restricted:
         return ok, why
-    return steps._restrictive_check(priced, exits, settings, cost, rv)  # noqa: SLF001
+    return restrictive_check(priced, exits, settings, cost, rv)
 
 
 def _run(
@@ -213,6 +214,22 @@ def _run(
     read: MarketRead,
     n: int,
 ) -> RegateResult:
+    from arc.book.account import (
+        account_baseline,
+        account_snapshot,
+        live_gate_status,
+        live_opens_today,
+    )
+    from arc.book.gate_inputs import (
+        cluster_correlations,
+        cluster_matrix,
+        gate_earnings,
+        market_snapshot,
+        market_trend,
+        proposal_betas,
+    )
+    from arc.book.open_book import build_portfolio, portfolio_names
+    from arc.book.pricing import limit_price
     from arc.budget.orders import current_budget, tier_settings
     from arc.execution.ladder import Regated, RegateResult
     from arc.gate.band import regate_move_ok
@@ -221,21 +238,6 @@ def _run(
     from arc.gate.rules import proposal_hash as hash_proposal
     from arc.gate.token import gate_secret, issue_token
     from arc.live_inputs import missing_betas
-    from arc.pipeline.market import (
-        account_baseline,
-        account_snapshot,
-        build_portfolio,
-        cluster_correlations,
-        cluster_matrix,
-        gate_earnings,
-        limit_price,
-        live_gate_status,
-        live_opens_today,
-        market_snapshot,
-        market_trend,
-        portfolio_names,
-        proposal_betas,
-    )
     from arc.store.repos import HaltRepo
     from arc.structures import parse_occ
     from arc.utils.calendar import ET

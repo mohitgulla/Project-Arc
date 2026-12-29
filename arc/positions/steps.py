@@ -48,12 +48,12 @@ from arc.utils.calendar import ET
 if TYPE_CHECKING:
     import sqlite3
 
+    from arc.book.pricing import PricedStructure
     from arc.exits import ExitConfig
     from arc.gate.halt import HaltSwitch
     from arc.gate.inputs import AccountSnapshot, Portfolio
     from arc.jobs import Handler, JobContext
     from arc.pipeline.env import PipelineEnv
-    from arc.pipeline.market import PricedStructure
 
 __all__ = [
     "SIGNAL_CODES",
@@ -98,14 +98,15 @@ def _eod(ctx: JobContext) -> bool:
 
 def _book(ctx: JobContext, env: PipelineEnv) -> tuple[Any, AccountSnapshot, Portfolio, HaltSwitch]:
     """Account, gate account snapshot (halt stamped), portfolio, halt switch."""
+    from arc.book.account import account_baseline, account_snapshot
+    from arc.book.open_book import build_portfolio
+    from arc.book.order_budget import read_budget
+    from arc.book.run import account_inputs
     from arc.gate.halt import HaltSwitch
-    from arc.pipeline.budget import read_budget
-    from arc.pipeline.market import account_baseline, account_snapshot, build_portfolio
-    from arc.pipeline.steps import _account_inputs
     from arc.store.repos import HaltRepo
 
     settings = ctx.settings
-    info, positions = _account_inputs(ctx, env)
+    info, positions = account_inputs(ctx, env)
     portfolio = build_portfolio(
         ctx.conn,
         positions,
@@ -119,7 +120,7 @@ def _book(ctx: JobContext, env: PipelineEnv) -> tuple[Any, AccountSnapshot, Port
     # D32: closes are charged against the full daily cap (the gate's order_budget rule).
     budget = read_budget(ctx, env, settings, now=ctx.clock())
     # E10.2: the profile's day-trade limit on same-day closes (its own store's count).
-    from arc.pipeline.market import day_trades_used, live_gate_status, live_opens_today
+    from arc.book.account import day_trades_used, live_gate_status, live_opens_today
 
     dt_rule = settings.profile.day_trades
     account = account_snapshot(
@@ -144,8 +145,8 @@ def _gate_secret(ctx: JobContext, env: PipelineEnv) -> bytes | None:
     """
     if not env.mint_tokens:
         return None
+    from arc.book.run import GateSecretMissingError
     from arc.gate.token import TokenError, gate_secret
-    from arc.pipeline.steps import GateSecretMissingError
 
     try:
         return gate_secret(ctx.settings)
@@ -212,9 +213,9 @@ def _reviews(ctx: JobContext) -> dict[str, PositionReview]:
 
 def evaluate(ctx: JobContext, env: PipelineEnv, *, exit_cfg: ExitConfig | None = None) -> JobResult:
     """Review every open structure; write one ``position_review`` per position."""
+    from arc.book.exit_ev import regime_realized_vol
     from arc.control.effective import cost_model, exit_config
     from arc.execution.exits import exit_pending, price_close
-    from arc.pipeline.steps import _realized_vol
     from arc.positions.marks import stored_peak_pnl
     from arc.store.execution import OpenStructureRepo
 
@@ -247,7 +248,7 @@ def evaluate(ctx: JobContext, env: PipelineEnv, *, exit_cfg: ExitConfig | None =
                     spot=priced.spot,
                     iv=priced.atm_iv,
                     r=settings.scanner_risk_free_rate,
-                    realized_vol=_realized_vol(ctx.snapshot, t),
+                    realized_vol=regime_realized_vol(ctx.snapshot, t),
                     end_of_day=_eod(ctx),
                 ),
                 exits=cfg,
@@ -581,25 +582,24 @@ def _open_leg(
     secret: bytes | None,
 ) -> str:
     """The close filled: re-price, re-size (D18 + S-7), gate and card the swap's open."""
+    from arc.book.account import live_loss_cap, live_size_cap
+    from arc.book.gate_inputs import (
+        cluster_correlations,
+        cluster_matrix,
+        gate_earnings,
+        market_snapshot,
+        market_trend,
+        proposal_betas,
+    )
+    from arc.book.open_book import portfolio_names
+    from arc.book.pricing import limit_price, price_structure
     from arc.gate.halt import evaluate_with_halt
     from arc.gate.rules import grid_for, proposal_hash
     from arc.gate.token import issue_token
     from arc.journal.store import JournalStore
     from arc.models import Proposal, QuantMetrics, Sizing
-    from arc.pipeline.market import (
-        cluster_correlations,
-        cluster_matrix,
-        gate_earnings,
-        limit_price,
-        live_loss_cap,
-        live_size_cap,
-        market_snapshot,
-        market_trend,
-        portfolio_names,
-        price_structure,
-        proposal_betas,
-    )
-    from arc.pipeline.steps import (
+    from arc.sizing import (
+        apply_live_cap,
         band_for,
         cash_fit_enabled,
         existing_max_loss,
@@ -607,9 +607,9 @@ def _open_leg(
         fit_per_contract,
         portfolio_alloc_tier,
         portfolio_open_risk,
+        size_contracts,
         worst_loss_per_contract,
     )
-    from arc.sizing import apply_live_cap, size_contracts
     from arc.store.repos import GateDecisionRepo, ProposalRepo
     from arc.store.swaps import SwapRepo
 
@@ -756,9 +756,9 @@ def _open_leg(
 
 
 def _env(ctx: JobContext) -> PipelineEnv:
-    from arc.pipeline.steps import _LazyEnv
+    from arc.pipeline.env import LazyEnv
 
-    return cast("PipelineEnv", _LazyEnv(ctx))
+    return cast("PipelineEnv", LazyEnv(ctx))
 
 
 def evaluate_step(ctx: JobContext) -> JobResult:

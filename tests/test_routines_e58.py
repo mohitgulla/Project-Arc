@@ -28,7 +28,7 @@ from arc.ingest.llm import LLMResult, ScalpLLMError
 from arc.ingest.scalp import load_fixture_docs
 from arc.llm_routing import LLMRouting, Persona, TierSpec
 from arc.pipeline import FIXTURE_NOW, PipelineEnv
-from arc.pipeline.runner import open_db, pipeline_handlers
+from arc.pipeline.runner import pipeline_handlers
 from arc.routines.config import RoutinesConfig, load_routines
 from arc.routines.dispatcher import LLM_LOCK, Dispatcher
 from arc.routines.handlers import RunEnv
@@ -44,6 +44,7 @@ from arc.routines.loop import (
 )
 from arc.routines.runs import RoutineRunRepo
 from arc.slack.loop import LoopRoot
+from arc.store.identity import open_db
 from arc.utils.calendar import ET
 from tests.test_e59_research_portfolio import _settings
 

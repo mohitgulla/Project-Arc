@@ -25,8 +25,8 @@ from arc.ingest.scalp import load_fixture_docs
 from arc.journal.reasons import REASON_LABELS, ReasonCode
 from arc.personas.schemas import RiskExitOutput, RiskExitVerdict
 from arc.pipeline import FIXTURE_NOW, PipelineEnv
-from arc.pipeline.runner import open_db
 from arc.routines.runs import RoutineStateRepo
+from arc.store.identity import open_db
 from tests.test_e59_research_portfolio import FIXTURES_DIR, LONG_CALL, _open_structure, _outcome
 from tests.test_research_exit_watch import _codes, _kind, _research_reply, _routines, _run
 from tests.test_research_exit_watch import _settings as _base_settings

@@ -11,12 +11,12 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from arc.book.gate_inputs import next_earnings
 from arc.control.registry import is_alias, lookup
 from arc.ingest.scalp import _load_docs, select_docs
 from arc.ingest.sources import SourceCategory, SourceRegistry
 from arc.ingest.store import RawDocRepo
 from arc.journal import legacy
-from arc.pipeline.market import next_earnings
 from arc.positions.portfolio import PortfolioThesis
 from arc.routines.config import RoutinesConfig, load_routines
 from arc.store.db import connect

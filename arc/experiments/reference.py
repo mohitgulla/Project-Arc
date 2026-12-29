@@ -107,7 +107,7 @@ ARM_REFERENCE_TABLES: tuple[ReferenceTable, ...] = (
         "ingested_at",
         "source = 'earnings' AND ingested_at <= :ingested",
         insert_only=True,
-        reader="arc.pipeline.market.next_earnings (gate earnings guard)",
+        reader="arc.book.gate_inputs.next_earnings (gate earnings guard)",
     ),
 )
 """Control's tables an arm must see as of the chain (see the module doc)."""

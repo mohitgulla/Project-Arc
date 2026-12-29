@@ -201,7 +201,7 @@ def _fill_day_book(
     from arc.broker.base import BrokerPosition
     from arc.ingest.scalp import load_fixture_docs
     from arc.pipeline import PipelineEnv
-    from arc.pipeline.runner import open_db
+    from arc.store.identity import open_db
     from tests.test_e59_research_portfolio import LONG_CALL, _open_structure
 
     conn = open_db(":memory:", copy=False)
