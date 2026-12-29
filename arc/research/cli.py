@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from arc.costs import load_cost_model
-from arc.research import two_way
+from arc.research import indicators, two_way
 from arc.research.data import StudyRefusedError
 from arc.research.report import expected_best, register_index_study, run_index_study
 from arc.research.trials import MAX_VALIDATION_STRATEGIES, TrialCell, TrialLog
@@ -54,6 +54,9 @@ def _add_commands(p: argparse.ArgumentParser) -> None:
     )
     two_way.add_args(
         sub.add_parser("two-way", help="Counts and detail of the both-directions study (E30.9)")
+    )
+    indicators.add_args(
+        sub.add_parser("indicators", help="The tracked chart indicators, a description (E33.8)")
     )
     sub.add_parser("trials", help="How many versions were looked at, and by which study (E33.2)")
 
@@ -113,6 +116,8 @@ def show_trials() -> int:
 def run_research(args: argparse.Namespace) -> int:
     if args.research_command == "index":
         return run_index(args)
+    if args.research_command == "indicators":
+        return indicators.run(args)
     return show_trials() if args.research_command == "trials" else two_way.run(args)
 
 
