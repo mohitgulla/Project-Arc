@@ -209,7 +209,20 @@ Every position must be closed by the end of the session before expiry.
 
 ## 8. Rules and watcher
 
-Rules are in `config/rules.yaml`, and its header lists the fields and inputs. One evaluator, `arc.rules.evaluate.decide`, serves the backtest and live. A typo or an unknown input fails at load. A new input needs an entry in `arc/rules/inputs.py`.
+Rules are in `config/rules.yaml`, and its header lists the fields and the first inputs. One evaluator, `arc.rules.evaluate.decide`, serves the backtest and live. A typo or an unknown input fails at load. A new input needs an entry in `arc/rules/inputs.py` and a line in this table:
+
+| Input (E34.9) | Meaning |
+|---|---|
+| `spy_live_vs_sma200_pct` | SPY's price now against its 200-session average, with that price as today's close, %. The only input that averages a partial session |
+| `vix_term_slope_live_pct` | VIX3M's last completed close against VIX now, %; positive = contango |
+| `iv_live_minus_rv_pts` | 30-day implied volatility of the option chain now, minus 20-session realised, vol points |
+| `adx14` | Tracked: Wilder's ADX(14) on SPY's completed daily bars |
+| `mfi14` | Tracked: Money Flow Index(14) |
+| `ema8_21_gap_usd` | Tracked: EMA(8) minus EMA(21), $ |
+| `shelf_distance_usd` | Tracked: nearest volume shelf (60 sessions) minus the short strike, $ |
+| `shelves_above_strike` | Tracked: volume shelves between the short strike and the last close |
+
+Tracked inputs (D215) are logged and never block a trade.
 
 | Situation | Entry rule | Exit rule |
 |---|---|---|
@@ -360,6 +373,20 @@ That opens and closes one real SPY **paper** spread, in market hours, one run at
 - `arc engine status` says whether the engine may start, and lists its halts. It writes nothing.
 - The engine refuses to start while the audit store has an active halt that was never copied, or cannot be read. The fix is `arc engine init`.
 - `!stop`, `!halt`, `!resume` and `arc halt-status` cover both databases. A stop links the engine's row to the audit row, so `arc engine init` does not copy it again. They never create the engine's file. On copies, name both: `--db <copy> --engine-db <copy>`.
+
+**The engine's inputs (E34.9).** `daily_inputs` in the engine's file holds every daily value with its source, the time it describes and the time we read it.
+
+```
+.venv/bin/arc engine inputs                   # every rule input: value, source, age, or why it is unknown
+.venv/bin/arc engine inputs --update          # read all daily sources first, and store what is new
+.venv/bin/arc engine inputs --update --live   # also read SPY, VIX and the 30-day volatility now
+```
+
+- `UNKNOWN` comes with a reason: missing, stale, future (dated after now) or conflict (two sources disagree). Unknown stops an entry, never an exit.
+- A conflict is more than 0.1% between two closes, 0.1 points between two VIX closes, or 3 volatility points. Check both sources; nothing is averaged.
+- VIX3M has no free live source. `vix_term_slope_pct` uses two closes, `vix_term_slope_live_pct` uses VIX now and the last VIX3M close.
+- `Robinhood data tools input schema changed`: run `arc robinhood tools`, read the difference, then re-pin with `--write-data-lock`. Only this read stops, not the live venue.
+- Nothing schedules `--update` yet. The engine service does (E34.10).
 
 **Frozen old system:** git tag `pre-rebuild-2026-12`, with database and board backups in `~/arc-archive/pre-rebuild-2026-12/` (E32.1).
 

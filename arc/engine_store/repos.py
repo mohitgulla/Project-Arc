@@ -177,11 +177,44 @@ class StrategyRepo(_Repo[Strategy]):
                                            data=change))  # fmt: skip
 
 
+def _reading_of(r: DailyInput) -> tuple[str, str, str, dt.datetime]:
+    return r.name, r.symbol, r.source, r.data_at
+
+
 class DailyInputRepo(_Repo[DailyInput]):
     model = DailyInput
 
     def add(self, row: DailyInput) -> None:
         self._add(row)
+
+    def add_new(self, rows: Sequence[DailyInput]) -> int:
+        """Store the rows that say something new, in one transaction; how many there were.
+
+        A row is old when the last one of the same name, symbol, source and ``data_at`` has the
+        same value. A changed value is a second row: the first stays, as what we then knew.
+        """
+        if not rows:
+            return 0
+        with write_txn(self.conn):
+            stored = self.known(
+                as_of=max(r.fetched_at for r in rows), since=min(r.data_at for r in rows),
+                until=max(r.data_at for r in rows),
+            )  # fmt: skip
+            have = {_reading_of(r): (r.value, r.value_date) for r in stored}
+            new = [r for r in rows if have.get(_reading_of(r)) != (r.value, r.value_date)]
+            for r in new:
+                insert(self.conn, r)
+        return len(new)
+
+    def known(
+        self, *, as_of: dt.datetime, since: dt.datetime, until: dt.datetime | None = None
+    ) -> list[DailyInput]:
+        """The last reading of every value and source that was known at *as_of*, oldest first."""
+        rows = self._many(
+            "fetched_at <= ? AND data_at >= ? AND data_at <= ? ORDER BY data_at, fetched_at, id",
+            to_db(as_of), to_db(since), to_db(until or as_of),
+        )  # fmt: skip
+        return list({_reading_of(r): r for r in rows}.values())
 
     def latest(self, name: str, *, symbol: str = "", as_of: dt.datetime) -> DailyInput | None:
         """The newest reading that was known at *as_of*, so a replay sees what we saw."""

@@ -158,10 +158,13 @@ def test_only_numeric_comparisons(expr: str) -> None:
 # -- models ------------------------------------------------------------------
 
 
-def test_shipped_file_loads_with_no_rules_and_documents_every_input() -> None:
+def test_shipped_file_loads_with_no_rules_and_every_input_is_documented() -> None:
+    """In the header of the rules file, or in the table of RUNBOOK section 8 (E34.9)."""
     assert load_rules().rules == {}
-    text = (Path(__file__).parent.parent / "config/rules.yaml").read_text()
-    assert [n for n in INPUTS if f"#   {n} " not in text] == []
+    root = Path(__file__).parent.parent
+    header = (root / "config/rules.yaml").read_text()
+    table = (root / "docs/RUNBOOK.md").read_text()
+    assert [n for n in INPUTS if f"#   {n} " not in header and f"| `{n}` |" not in table] == []
 
 
 @pytest.mark.parametrize(

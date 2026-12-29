@@ -162,6 +162,7 @@ source_modules = [
     "arc.rules.inputs",
     "arc.rules.models",
     "arc.rules.evaluate",
+    "arc.inputs.build",
 ]
 forbidden_modules = [
     "anthropic",

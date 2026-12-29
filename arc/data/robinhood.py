@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 import threading
 import time
 from collections import deque
@@ -363,13 +364,8 @@ def parse_rh_time(v: object) -> dt.datetime | None:
     """An RH ISO timestamp (ns precision, ``Z``) as an aware datetime; ``None`` if bad."""
     if not isinstance(v, str) or not v:
         return None
-    s = v.strip().replace("Z", "+00:00")
-    # Python parses at most 6 fractional digits: trim nanoseconds.
-    if "." in s:
-        head, _, rest = s.partition(".")
-        digits = "".join(ch for ch in rest if ch.isdigit())
-        tail = rest[len(digits) :]
-        s = f"{head}.{digits[:6]}{tail}" if digits else f"{head}{tail}"
+    # Python parses at most 6 fractional digits: trim nanoseconds, keep the UTC offset.
+    s = re.sub(r"(\.\d{6})\d+", r"\1", v.strip().replace("Z", "+00:00"))
     try:
         out = dt.datetime.fromisoformat(s)
     except ValueError:

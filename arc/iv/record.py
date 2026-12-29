@@ -47,6 +47,21 @@ REF_SOURCE = "robinhood"
 ReferenceIv = Callable[[Sequence[OptionContract]], Mapping[str, float]]
 
 
+def atm_contracts(
+    chain: Sequence[OptionContract], spot: float, day: _dt.date, *, target_dte: int = TARGET_DTE
+) -> list[OptionContract]:
+    """The contracts the 30-day IV is built on: the strike nearest *spot* on the expiries
+    either side of *target_dte*."""
+    own = atm_term_points(chain, spot, day)
+    dtes = {p[0] for p in bracketing_points(own, target_dte=target_dte) if p is not None}
+    picked: list[OptionContract] = []
+    for dte in dtes:
+        rows = [c for c in chain if (c.expiration - day).days == dte and c.implied_volatility]
+        near = min(abs(c.strike - spot) for c in rows)
+        picked += [c for c in rows if abs(abs(c.strike - spot) - near) <= 1e-9]
+    return picked
+
+
 def reference_iv30(
     chain: Sequence[OptionContract],
     spot: float,
@@ -57,13 +72,8 @@ def reference_iv30(
 ) -> float | None:
     """30-DTE IV from *reference*'s IVs of the contracts ours is built on: the strike
     nearest *spot* on the bracketing expiries. ``None`` when an expiry has no answer."""
-    own = atm_term_points(chain, spot, day)
-    dtes = {p[0] for p in bracketing_points(own, target_dte=target_dte) if p is not None}
-    picked: list[OptionContract] = []
-    for dte in dtes:
-        rows = [c for c in chain if (c.expiration - day).days == dte and c.implied_volatility]
-        near = min(abs(c.strike - spot) for c in rows)
-        picked += [c for c in rows if abs(abs(c.strike - spot) - near) <= 1e-9]
+    picked = atm_contracts(chain, spot, day, target_dte=target_dte)
+    dtes = {(c.expiration - day).days for c in picked}
     ivs = reference(picked)
     points = atm_term_points(
         [c.model_copy(update={"implied_volatility": ivs.get(c.symbol)}) for c in picked], spot, day
@@ -126,12 +136,12 @@ def iv30_from_chain(
     target_dte: int = TARGET_DTE,
 ) -> IvRow:
     """One ``alpaca_cm30`` row for *ticker* on *day* (raises ``LookupError`` if none)."""
-    return _iv30_and_chain(
+    return iv30_and_chain(
         market, ticker, day, max_spread_pct=max_spread_pct, target_dte=target_dte
     )[0]
 
 
-def _iv30_and_chain(
+def iv30_and_chain(
     market: MarketDataProvider,
     ticker: str,
     day: _dt.date,
@@ -199,7 +209,7 @@ def record_day(
     check = set(crosscheck_names(wanted, crosscheck_max_names)) if reference else set()
     for t in wanted:
         try:
-            row, chain = _iv30_and_chain(market, t, day, max_spread_pct=max_spread_pct)
+            row, chain = iv30_and_chain(market, t, day, max_spread_pct=max_spread_pct)
         except Exception as exc:  # noqa: BLE001 - one ticker must not sink the rest
             out.errors[t] = str(exc)[:300]
             log.warning("iv.record_failed", ticker=t, error=str(exc))
