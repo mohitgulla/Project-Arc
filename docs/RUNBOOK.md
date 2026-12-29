@@ -127,7 +127,7 @@ hermes/monitoring/install.sh           # install or refresh the agent
 
 **Off-machine alert (E32.5):**
 
-- After each check the agent pings the address in `ARC_HEARTBEAT_URL`. The outside service alerts the owner's phone on a failure, **and on silence**, which is how an outage of this Mac is noticed. Pause it there before planned downtime.
+- After each check the agent pings the address in `ARC_HEARTBEAT_URL`. The outside service alerts the owner's phone on a failure, **and on silence**, which is how an outage of this Mac is noticed. The service is set to period 10 min and grace 20 min (owner, 2026-12-28), so silence alerts about 30 min after the last ping. An outage test must stop the agent for at least 35 min. Pause it there before planned downtime.
 - `failed` alerts reach the phone. `degraded` alerts stay in Slack.
 - After a reboot nothing runs until someone logs in.
 
