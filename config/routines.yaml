@@ -22,9 +22,10 @@
 #   09:50-15:50    position marks every 30 min (:20/:50): evaluate -> mandatory exits
 #   16:30          broker.reconcile; (event) reconcile.intraday after an unconfirmed ladder
 #   16:40          experiments.evaluate (+ verdict file PRs, E21.4); 16:45 Fri weekly scorecard ([Ops])
-#   18:00 / 18:30  earnings calendar / vol_term
+#   18:00          earnings calendar
 #   20:30          history.topup: C500 ThetaData free-tier cache + theta_backfill IV (E7.13, D84)
 #   21:30-08:30    backtest.studies: the approved BT study queue, one rung at a time (E26.3, D121)
+#   21:45          vol_term: VIX closes and the VIX history files (E32.4)
 #   23:00 / 23:30  options_daily + vix_futures (read by the 06:00 Scout) / market_health (D96)
 #
 # lane (D39): `background` = run detached so a slow job (p90 > 30 s) never delays the
@@ -398,12 +399,12 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
     lookback_days: 7
     horizon_days: 30
   # D30 options-trading data (free, no key; typed context kinds, never raw docs).
-  vol_term:                     # Cboe VIX9D/VIX/VIX3M/VVIX closes -> contango/backwardation
+  vol_term:                     # VIX9D/VIX/VIX3M/VVIX closes -> contango/backwardation, + market_index/ files
     label: VIX term structure
-    about: "Cboe VIX9D / VIX / VIX3M / VVIX closes -> contango or backwardation"
-    # 18:30 reads today's close (Cboe history CSVs update after 16:45); the 08:00
-    # catch-up (D96; was 08:15) runs only when 18:30 did not write that session.
-    schedule: ["18:30", "08:00"]
+    about: "VIX9D / VIX / VIX3M / VVIX closes (Cboe, FRED as backup for VIX and VIX3M) -> contango or backwardation"
+    # E32.4: Cboe's VIX file gets today's close about 21:21 ET (VIX3M about 17:31), so the
+    # old 18:30 slot never found it. 08:00 runs only when 21:45 did not write the session.
+    schedule: ["21:45", "08:00"]
     days: trading
     ttl: 2h
     catch_up: {days: trading, until_written: "vol_term:{day}"}
@@ -411,6 +412,7 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
     category: options_slow
     feed: scout                 # D56: daily Cboe closes (Scout's slow feed)
     writes: [vol_term]
+    lane: background            # a slow or dead source may take minutes to give up
   # E13.5 (D56): options_slow. 23:00 runs after the Cboe publish (~21:00-22:50 ET, OPS
   # 5.28) and feeds the 06:00 Scout; the 08:00 catch-up (D96; was 08:15) runs only when
   # 23:00 did not write that session (unpublished: skipped at 23:00, failed at 08:00).
@@ -499,8 +501,8 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
     writes: [macro_calendar]
   iv.record:                    # E4.12 (D55): daily 30-DTE constant-maturity IV -> iv_daily (alpaca_cm30)
     label: IV history
-    about: "Daily 30-day ATM implied vol per ticker (Alpaca chain, Cboe iv30 cross-check) for IV rank / percentile"
-    schedule: ["15:50"]         # before the close: two-sided quotes, so spot is a real mid
+    about: "Daily 30-day ATM implied vol per ticker (Alpaca chain, Robinhood cross-check) for IV rank / percentile"
+    schedule: ["15:50", "16:00", "16:10"]  # E32.4: the later slots only retry names still missing today
     days: trading
     ttl: 1h
     reference: true             # D56: reference data (iv_daily; the regime step reads it)

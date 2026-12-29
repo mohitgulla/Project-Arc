@@ -41,7 +41,8 @@ those columns null, so Alpaca and ThetaData partitions load into one frame.
 prior session's closing OI (what a trader saw during D, no look-ahead). A file
 whose OI was fetched carries the parquet metadata key `arc.open_interest=1`;
 with OI on, a session counts as complete only with that marker, and a resumed
-run fills OI into quote-only sessions without re-pulling the quotes.
+run fills OI into quote-only sessions without re-pulling the quotes. The last session
+with OI is 2026-10-09, when the paid ThetaData subscription ended (OPS §E32.4).
 
 Each download appends a JSONL ledger to `data/history_runs/<run_id>.jsonl`:
 `run_start`, one `request` line per HTTP call (ticker, kind eod|oi, range,
@@ -202,7 +203,8 @@ it out of git.
 - `entry_rules` in a spec (same syntax as `config/rules.yaml`) tests each rule as a filter on
   every cell (E30.4): one more cell per rule, plus fired against skipped entries and
   `decisions.csv`. It needs VIX, VIX3M and early SPY closes in `market_index/`: run
-  `scripts/fetch_vix_history.py` and `scripts/fetch_index_rule_inputs.py` once.
+  `scripts/fetch_index_rule_inputs.py` once for SPY; `vol_term` keeps VIX and VIX3M current
+  (`scripts/fetch_vix_history.py` fetches VIX by hand).
 - `exit_rules` in a spec (same syntax) adds each rule as one more exit, decided at every close by
   the live evaluator (E30.5). Credit structures only; the inputs are `structure_pnl_pct_credit`
   and `dte`. The report then compares each exit with holding the same trades, and adds the

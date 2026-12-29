@@ -1259,7 +1259,7 @@ and `arc context show --kind unusual_options` still lists them until then.
 
   | Job | Source | Kind | Category | When (ET) |
   |---|---|---|---|---|
-  | `vol_term` | Cboe VIX9D/VIX/VIX3M/VVIX daily history | `vol_term` (contango/backwardation) | `options_slow` | 18:30 + 08:00 catch-up (E14.2, D60; was 09:00/16:45, both stored the previous close; catch-up 08:15 → 08:00 per D96) |
+  | `vol_term` | Cboe VIX9D/VIX/VIX3M/VVIX daily history; FRED `VIXCLS` / `VXVCLS` as backup for VIX and VIX3M | `vol_term` (contango/backwardation) | `options_slow` | 21:45 + 08:00 catch-up (§E32.4) |
   | `macro_calendar` | federalreserve.gov FOMC page + BLS CPI page + BLS release ICS + BEA release ICS + committed dates (§E32.3) | `macro_calendar` | reference | 05:45 |
   | `ex_dividend` | Alpaca corporate actions | `ex_dividend` per ticker | reference | 06:15 |
   | `earnings.robinhood` | Robinhood MCP `get_earnings_calendar` (needs the owner's Robinhood login) | `earnings_dates`, subject `market` | reference | 06:20 (E29.11, see "Earnings-date cross-check") |
@@ -2395,7 +2395,7 @@ per row (decimal). Sources:
 
 | source | written by | use |
 |---|---|---|
-| `alpaca_cm30` | `iv.record` (15:50 ET, trading days), `arc chains --record-iv`, `arc iv import-csv` | our series (preferred per day) |
+| `alpaca_cm30` | `iv.record` (15:50 ET, retries 16:00 and 16:10, trading days), `arc chains --record-iv`, `arc iv import-csv` | our series (preferred per day) |
 | `alpaca_backfill` | `arc iv backfill` | our series where no forward row exists |
 | `optionstrategist` | `arc iv import-optionstrategist` (by hand) | cross-check + labelled fallback percentile only, never in the series |
 
@@ -2406,7 +2406,7 @@ rows to retry). IV rank/percentile need `iv_min_obs_rank` (120) observations ove
 old). IV is context only: `arc.gate` may not import `arc.iv` (import-linter).
 
 **Daily record + [Ops] alert.** `iv.record` (background lane, `writes: []`) records
-today's active list + open underlyings + candidates + SPY/QQQ and checks SPY, QQQ and
+SPY, QQQ, IWM, the job's list, open underlyings and candidates, and checks SPY, QQQ and
 up to `iv_crosscheck_max_names` (5) names against Robinhood's IV for the same
 at-the-money contracts (E2.5c; Cboe's `iv30` answers 403 since 2026-11-20). A gap over
 `iv_crosscheck_max_pts` (3 vol pts) flags the row; the monitor's `iv_crosscheck`
@@ -2443,6 +2443,8 @@ backfill on the names still short of IV rank:
   `alpaca_backfill`) over the last 252 sessions;
 - not retried: a short name whose every missing day already has an `iv_skips` row
   (counted as `exhausted` in the summary; delete its skips to retry);
+- SPY, QQQ and IWM are also picked when any of those sessions has no value, however many
+  days they have (§E32.4);
 - at most `iv_backfill.max_tickers_per_run` (10) names; no new name starts after
   `iv_backfill.max_runtime_s` (900 s); the next run resumes (per-day rows);
 - range `iv_backfill.since` (2024-03-01) .. the previous session; requests share
@@ -2528,7 +2530,7 @@ fixtures: `arc/ingest/fixtures/cboe/` (session 2026-10-05).
   header-only CSV) = `skipped` at 23:00, `failed` at 08:00. The 06:00 Scout reads
   the previous evening's 23:00 write; an 08:00 catch-up lands after the Scout, so it
   only serves Research and the Scalp that day. `vol_term` uses the same per-session
-  catch-up at 18:30 / 08:00 (a CSV still ending on an older close = not published).
+  catch-up at 21:45 / 08:00 (§E32.4).
 - **Shape:** `flat` when `|slope_1_2_pct| < options_slow.vx_flat_band` (0.5, tunable
   0-10, Risk none); else `contango` / `backwardation`. Weeklies never set front /
   second / back.
@@ -3408,6 +3410,35 @@ loop (back 12:20), CAKE / XOM again after 13:10 (back 15:00), MU after 14:00 (ba
 (D86/D116). Rollback: `!arc config set stale_pick_after_loops 0`. Never a gate input.
 Check: `select subject, reason_text, at from decisions where reason_code='stale_pick_suppressed'`.
 
+## E32.4 Volatility inputs: timing, backup, gaps
+
+| Input | Job | First source | Backup |
+|---|---|---|---|
+| VIX, VIX3M | `vol_term` 21:45 and 08:00 ET | Cboe history CSV | FRED `VIXCLS`, `VXVCLS` |
+| SPY, QQQ, IWM 30-day IV | `iv.record` 15:50, 16:00, 16:10 ET | Alpaca chain | `iv.backfill` at 07:15 the next session, from option bars (source `alpaca_backfill`) |
+| VIX, VIX3M history files | `vol_term` | Cboe | none needed: each run merges Cboe's full history |
+
+- **Timing.** Cboe's VIX file gets the day's close about 21:21 ET and VIX3M about 17:31, so the
+  old 18:30 slot never found VIX. Both are measured from the files' `Last-Modified`.
+- **Dates.** A `vol_term` entry holds one day's closes (`as_of`), the source of each
+  (`sources`) and the fetch time (`fetched_at`). VIX3M from another day is never paired with VIX.
+- **Late data.** FRED is usually one session behind. An older close that is newer than the stored
+  one is stored under its own date. It does not count as the session's: 21:45 is `skipped`,
+  08:00 runs and `fails` (an `[Ops]` alert) if the close is still missing. The rules treat a VIX
+  close older than the last completed session as stale, and the market guard ignores it.
+- **VIX without VIX3M** is not stored at 21:45, because that entry would cancel the 08:00 slot.
+- **FRED needs a contact User-Agent.** With a browser one it hangs until the timeout.
+- **IV retries.** 16:00 and 16:10 ask only for names with no row since 15:50. If one of the three
+  still has none at 16:10, the run fails and names it. No value is made up.
+- **History files** are `market_index/VIX.parquet` and `VIX3M.parquet`, in the folder of the
+  store. So a run on a scratch store never touches `data/`.
+
+**Open interest stops on 2026-10-09** for SPY, QQQ and IWM. The ThetaData Value subscription
+ended then. The free tier answers every open-interest request, old days included, with HTTP 403
+"requiring a value subscription" (checked 2026-12-28), so nothing after that day can be
+backfilled. Quotes have no gap. No rule reads open interest. Subscribing again fills the
+missing days: set `history_topup.theta_tier: value` (§E7.13).
+
 ## E7.13 option-history top-up + `theta_backfill` IV (D84)
 
 **After the paid month the cache stays current on the free tier, NBBO only.** ThetaData's
@@ -4184,8 +4215,8 @@ stream, so nothing competes today. Do not run a second watcher on the production
 - **`freshness.quote` (1m) is still a guess.** No structure was open, so leg quote age was not
   measured, and the exit-rule path has not run on live quotes.
 
-**Known input gaps:** `iv_daily` has no IWM row from 2026-10-10 until E32.2 merged: `iv.record`
-followed the stock active list, which holds no ETF. It now records SPY, QQQ and IWM (§E32.2).
+**Known input gaps:** `iv_daily` had no IWM row from 2026-10-10 until E32.2 merged: `iv.record`
+followed the stock active list, which holds no ETF. `iv.backfill` rebuilds those days (§E32.4).
 `sessions_to_cpi` was unknown until E32.3 read the BLS CPI page (§E32.3).
 
 ## E29.5 Live runbook: ARC_ENV=live on Robinhood (D142)

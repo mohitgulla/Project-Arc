@@ -71,13 +71,13 @@ The old trading loop is off and must stay off. 28 jobs have been paused since E3
 | `macro_calendar` | 05:45 weekdays | Fed and CPI dates |
 | `ex_dividend` | 06:15 | Dividends |
 | `iv.backfill` | 07:15 | Fills missing implied volatility |
-| `vol_term` | 08:00 and 18:30 (21:45 with #411) | VIX and VIX3M closes |
+| `vol_term` | 21:45, again 08:00 | VIX and VIX3M closes |
 | `monitor` | Every 10 min, 09:30-16:00 | Marks, daily loss |
 | `positions.evaluate` | Every 30 min, 09:50-15:50 | Position review |
 | `index.spreads` | Every 10 min, 09:30-15:50 | Logs SPY, QQQ, IWM spread quotes |
 | `broker.reattach` | Every 10 min, 09:30-16:10 | Adopts orders left by a dead process |
 | `broker`, `reconcile.intraday` | On events | Orders; unconfirmed orders |
-| `iv.record` | 15:50 | Records implied volatility |
+| `iv.record` | 15:50, retries 16:00 and 16:10 | Records implied volatility |
 | `broker.reconcile` | 16:30 | Compares Arc with the broker |
 | `store.backup` | 16:40 | Copies the databases (section 13) |
 | `scorecard` | Fri 16:45 | Weekly report |
@@ -178,14 +178,14 @@ Every position must be closed by the end of the session before expiry.
 | Input | First source | Backup |
 |---|---|---|
 | SPY, QQQ, IWM prices | Alpaca (SIP for history, IEX live) | Robinhood |
-| VIX, VIX3M close | Cboe daily files | FRED, one session late (#411) |
+| VIX, VIX3M close | Cboe daily files | FRED, usually one session late |
 | 30-day implied volatility | Alpaca option chain | Rebuilt from option bars the next morning |
 | Fed dates | Fed calendar page | `config/calendar/us_macro_dates.yaml` |
 | CPI dates | BLS CPI page, then its `.ics` | The same file |
 | Option history 2020 on | ThetaData, `data/options_eod/` | Cannot be re-pulled free |
 
 - **Macro dates.** If two sources disagree within the next 45 days, the earlier date counts. If no date is known, entry rules do not fire and exit rules still do. The committed lists end 2027-11-17 (Fed) and 2027-12-10 (CPI).
-- **VIX timing.** Cboe publishes VIX about 21:21 ET and VIX3M about 17:31, so the 18:30 run finds no VIX. #411 moves it to 21:45.
+- **VIX timing.** Cboe publishes VIX about 21:21 ET and VIX3M about 17:31, so `vol_term` runs at 21:45. If the close is still missing at 08:00, the job fails with an alert. A VIX close older than the last session counts as stale.
 - **Option history** needs the Theta Terminal on `127.0.0.1:25503`. If it is down, the job is skipped with one notice. The free tier gives closing quotes one year back and **no open interest**, so open interest ends on 2026-10-09.
 - **Option quotes on the free Alpaca feed** jitter by $0.10 to $0.30 between reads. Good enough to log, not to judge a fill.
 - **Licence.** Never commit vendor rows or per-trade derived prices. Totals and averages only.
