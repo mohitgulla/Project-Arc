@@ -373,7 +373,7 @@ def test_process_launcher_reads_the_childs_json_report(
     import argparse
 
     from arc.experiments import cli_arms
-    from arc.routines import spawn
+    from arc.utils import spawn
 
     conn = _control(tmp_path)
     args = argparse.Namespace(
@@ -404,7 +404,7 @@ def test_process_launcher_times_out_without_killing(
     import argparse
 
     from arc.experiments import cli_arms
-    from arc.routines import spawn
+    from arc.utils import spawn
 
     conn = _control(tmp_path)
     args = argparse.Namespace(db=None, config=None, lock_dir="l", no_slack=True, now=None)

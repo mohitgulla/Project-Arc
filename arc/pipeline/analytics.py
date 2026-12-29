@@ -1,6 +1,6 @@
 """Build :class:`~arc.journal.analytics.ProposalAnalytics` for a re-priced proposal (E6.1a).
 
-Pure: it takes the :class:`~arc.pipeline.market.PricedStructure` (the same chain
+Pure: it takes the :class:`~arc.book.pricing.PricedStructure` (the same chain
 snapshot the proposal was priced with), the ticker's ``regime`` context payload,
 the shared cost model and the E2.4 exit model result, and returns the stored
 analytics. No I/O, no LLM, no live quote.
@@ -28,9 +28,9 @@ from arc.journal.analytics import (
 from arc.structures import parse_occ
 
 if TYPE_CHECKING:
+    from arc.book.pricing import PricedStructure
     from arc.exits.model import ExitModelResult
     from arc.models import Structure
-    from arc.pipeline.market import PricedStructure
 
 __all__ = ["build_analytics", "regime_atr14", "structure_levels"]
 

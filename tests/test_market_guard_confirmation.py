@@ -24,8 +24,8 @@ from arc.control.registry import Direction, Risk, direction, lookup
 from arc.features.regime import classify_z, margin_to_threshold, vol_scaled_z
 from arc.pipeline import FIXTURE_NOW
 from arc.pipeline.market_guard import SpyRegime, market_guard, transitional_reason
-from arc.pipeline.runner import open_db
 from arc.positions.portfolio import MarketGuard
+from arc.store.identity import open_db
 
 FIXTURE_2Y = Path(__file__).parent / "fixtures" / "regime" / "spy_daily_closes_2y.csv"
 REPLAY_SESSIONS = 504  # ~2 years

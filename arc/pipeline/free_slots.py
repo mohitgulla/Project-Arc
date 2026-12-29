@@ -1,7 +1,7 @@
 """E22.3 (D97): free position slots per entry-DTE sleeve, as Research and the loop see them.
 
 Pure bookkeeping, no I/O: the caller passes the open book's entry DTEs (as the gate
-groups them, :func:`arc.pipeline.market.open_entry_dtes`), today's opens per sleeve,
+groups them, :func:`arc.book.open_book.open_entry_dtes`), today's opens per sleeve,
 the account's equity and (cash profiles) settled cash.
 
 * A sleeve's free slots = ``min(sleeve cap - held, global free)``; an uncapped sleeve

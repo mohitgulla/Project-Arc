@@ -23,7 +23,6 @@ from arc.pipeline.portfolio_context import (
     exit_block_entries,
     render_exit_block,
 )
-from arc.pipeline.runner import open_db
 from arc.routines.config import (
     AUTO_CHAINS,
     DEFAULT_ROUTINES_PATH,
@@ -31,6 +30,7 @@ from arc.routines.config import (
     RoutinesConfig,
     load_routines,
 )
+from arc.store.identity import open_db
 from tests.test_e59_research_portfolio import (
     FIXTURES_DIR,
     LONG_CALL,

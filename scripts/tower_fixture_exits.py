@@ -20,18 +20,14 @@ import datetime as dt
 import json
 from typing import TYPE_CHECKING, Any
 
-from arc.context.kinds import (
-    ExitCasePayload,
-    ExitWatchlistPayload,
-    PositionReviewPayload,
-    RiskExitReviewPayload,
-)
 from arc.context.store import ContextStore
 from arc.context.ttl import Ttl
 from arc.models import Structure
+from arc.personas.payloads import ExitWatchlistPayload, RiskExitReviewPayload
 from arc.personas.schemas import ExitWatchItem, RiskExitVerdict
 from arc.positions.evaluate import ExitSignal, SignalKind
 from arc.positions.exit_case import ExitCaseFacts, ExitTrigger
+from arc.positions.payloads import ExitCasePayload, PositionReviewPayload
 
 if TYPE_CHECKING:
     import sqlite3

@@ -88,7 +88,7 @@ def test_book_fork_moves_to_research_only_with_an_own_book() -> None:
 
 
 def test_open_book_lists_only_open_structures() -> None:
-    from arc.pipeline.runner import open_db
+    from arc.store.identity import open_db
 
     conn = open_db(":memory:", copy=False)
     env = PipelineEnv.fixtures()

@@ -47,13 +47,13 @@ from arc.utils.calendar import ET
 if TYPE_CHECKING:
     import sqlite3
 
+    from arc.book.pricing import PricedStructure
     from arc.config import ArcSettings
     from arc.data.base import MarketDataProvider
     from arc.exits import ExitConfig
     from arc.exits.expiry import ClosingWindow, ExpiryGuard
     from arc.gate.halt import HaltSwitch
     from arc.gate.inputs import AccountSnapshot, Portfolio
-    from arc.pipeline.market import PricedStructure
 
 __all__ = [
     "EXIT_CODES",
@@ -122,7 +122,7 @@ def check_close_quotes(
 ) -> tuple[list[str], str]:
     """E6.2a: may this close be priced from *priced*'s leg quotes? ``(problems, alert)``.
 
-    Runs :func:`arc.pipeline.market.close_quote_sanity` (the one check every close
+    Runs :func:`arc.book.quotes.close_quote_sanity` (the one check every close
     path uses: monitor exits, Quant exits, swap closes and the live exec test),
     logs ``close.quotes`` with every leg's evidence either way, and counts
     consecutive failures per structure in ``routine_state``. On failure it writes an
@@ -131,8 +131,8 @@ def check_close_quotes(
     ``close_quote_alert_after`` consecutive failures (the caller posts it through
     the existing notice path to #arc-investor), else ``""``.
     """
-    from arc.pipeline.market import close_quote_sanity
-    from arc.routines.runs import RoutineStateRepo
+    from arc.book.quotes import close_quote_sanity
+    from arc.store.state import RoutineStateRepo
 
     t = str(row["ticker"])
     sid = str(row["id"])
@@ -253,7 +253,7 @@ def price_close(
     market: MarketDataProvider, st: Structure, *, as_of: _dt.date, r: float
 ) -> PricedStructure:
     """The closing legs of *st* re-priced at mid (never blocked on a missing IV)."""
-    from arc.pipeline.market import price_structure
+    from arc.book.pricing import price_structure
 
     return price_structure(
         market,
@@ -302,10 +302,11 @@ def propose_close(
     not, nothing is proposed or minted (``proposal_hash=None``); the structure is
     left without a pending exit, so the next tick re-prices and tries again.
     """
+    from arc.book.gate_inputs import market_snapshot
+    from arc.book.pricing import limit_price
     from arc.gate.halt import evaluate_with_halt
     from arc.gate.rules import grid_for, price_band, proposal_hash
     from arc.gate.token import issue_token
-    from arc.pipeline.market import limit_price, market_snapshot
     from arc.store.execution import OpenStructureRepo
     from arc.store.repos import GateDecisionRepo, ProposalRepo
 

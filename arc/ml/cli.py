@@ -690,9 +690,9 @@ def _monitor(args: argparse.Namespace) -> int:
     import json
     import sqlite3
 
+    from arc.book.gate_inputs import ETF_UNDERLYINGS
     from arc.ml.monitor import health, render
     from arc.ml.refresh import latest_health
-    from arc.pipeline.market import ETF_UNDERLYINGS
     from arc.utils.calendar import now_et
 
     day = args.day or now_et().date()
@@ -724,10 +724,10 @@ def _monitor(args: argparse.Namespace) -> int:
 def _refresh(args: argparse.Namespace) -> int:
     import sqlite3
 
+    from arc.book.gate_inputs import ETF_UNDERLYINGS
     from arc.config import ArcSettings
     from arc.ml.refresh import refresh_tickers, run_refresh
     from arc.ml.serve import family_for_profile
-    from arc.pipeline.market import ETF_UNDERLYINGS
     from arc.utils.calendar import ET, is_session, now_et, previous_session, session_close
 
     settings = ArcSettings()

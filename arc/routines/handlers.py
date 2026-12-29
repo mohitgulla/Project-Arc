@@ -42,7 +42,6 @@ if TYPE_CHECKING:
     from pydantic import BaseModel
 
     from arc.config import ArcSettings
-    from arc.context.kinds import ScoutReadPayload
     from arc.context.ttl import Ttl
     from arc.data.base import MarketDataProvider
     from arc.ingest.earnings_check import DataReader
@@ -50,6 +49,7 @@ if TYPE_CHECKING:
     from arc.ingest.scalp import ScalpRunResult
     from arc.models import RawDoc
     from arc.monitoring.alerts import OpsNotifier
+    from arc.personas.payloads import ScoutReadPayload
     from arc.routines.config import RoutinesConfig, StepSpec
     from arc.universe.guard import UniverseGuard
     from arc.universe.tiers import ActiveUniverse
@@ -1282,9 +1282,9 @@ def ml_refresh_source(
     ``ml_health`` record. Fail-open per step; context only (never a gate, sizing,
     ranking or prompt input).
     """
+    from arc.book.gate_inputs import ETF_UNDERLYINGS
     from arc.ml.refresh import refresh_tickers, run_refresh
     from arc.ml.serve import family_for_profile
-    from arc.pipeline.market import ETF_UNDERLYINGS
 
     opts = ctx.spec.options
     out = data_dir or _ml_data_dir(ctx)
@@ -1648,10 +1648,10 @@ def earnings_robinhood_source(
     import datetime as dt
     from collections import Counter
 
+    from arc.book.gate_inputs import ETF_UNDERLYINGS, next_earnings
     from arc.context.kinds import EarningsDatesPayload
     from arc.ingest import earnings_check as ec
     from arc.monitoring.alerts import LogOpsNotifier, SlackOpsNotifier
-    from arc.pipeline.market import ETF_UNDERLYINGS, next_earnings
     from arc.routines.config import horizon_days_option
     from arc.universe.tiers import core_tickers
 
@@ -1881,6 +1881,7 @@ def _finnhub_run(ctx: JobContext, kind: str, *, recent_only: bool = False) -> Jo
     """
     import time
 
+    from arc.book.gate_inputs import ETF_UNDERLYINGS
     from arc.ingest.finnhub import DbRateLimiter, FinnhubClient, FinnhubError, FinnhubNoKey
     from arc.ingest.finnhub_context import (
         InsiderRules,
@@ -1888,7 +1889,6 @@ def _finnhub_run(ctx: JobContext, kind: str, *, recent_only: bool = False) -> Jo
         recent_reporters,
         ticker_scope,
     )
-    from arc.pipeline.market import ETF_UNDERLYINGS
     from arc.routines.runs import RoutineStateRepo
     from arc.universe.ingest import IngestUniverse
 
@@ -2151,7 +2151,7 @@ def run_momentum(
     (E20.4, D85); *options* ``source_order`` (the CLI's ``--source``) overrides the order.
     Raises :class:`arc.universe.momentum.MomentumError` when every source fails.
     """
-    from arc.pipeline.market import ETF_UNDERLYINGS
+    from arc.book.gate_inputs import ETF_UNDERLYINGS
     from arc.universe import load_symbol_master
     from arc.universe.config import universe_config
     from arc.universe.momentum import fetch_momentum
@@ -2923,8 +2923,8 @@ def scalp_persona(
     *llm* overrides the Hermes backend and *guard* the D28 universe policy
     (``arc propose --fixtures``, tests).
     """
-    from arc.context.kinds import CandidatePayload
     from arc.ingest.scalp import run_scalp
+    from arc.personas.payloads import CandidatePayload
 
     kwargs: dict[str, Any] = {"now": ctx.now, "run_id": ctx.run_id, "routines": ctx.routines}
     if llm is not None:
@@ -3048,18 +3048,19 @@ def scout_persona(
 
     from pydantic import ValidationError
 
-    from arc.context.kinds import (
-        CandidatePayload,
-        ScoutCategoryPresence,
-        ScoutInputsPresence,
-        ScoutReadPayload,
-    )
+    from arc.book.gate_inputs import ETF_UNDERLYINGS
     from arc.ingest.channels.daily import JOB as BRIEFS_JOB
     from arc.ingest.channels.daily import configured_channels
     from arc.ingest.llm import HermesScalpLLM, ScalpLLMError
     from arc.ingest.scalp import extract_json_object, parse_catalyst_date, store_candidate
     from arc.journal.models import PersonaCallMeta
     from arc.models import Candidate
+    from arc.personas.payloads import (
+        CandidatePayload,
+        ScoutCategoryPresence,
+        ScoutInputsPresence,
+        ScoutReadPayload,
+    )
     from arc.personas.schemas import ScoutOutput
     from arc.personas.scout import (
         build_scout_prompt,
@@ -3069,7 +3070,6 @@ def scout_persona(
         scout_rules,
         validate_calls,
     )
-    from arc.pipeline.market import ETF_UNDERLYINGS
     from arc.pipeline.steps import _with_constraints
     from arc.pipeline.store import PersonaCallRepo, sha256
     from arc.slack.digests import TrendingFact, scout_card
@@ -3526,10 +3526,10 @@ def scout_rescreen(ctx: JobContext, guard: UniverseGuard | None = None) -> JobRe
     """
     import datetime as dt
 
-    from arc.context.kinds import ScoutReadPayload
+    from arc.book.gate_inputs import ETF_UNDERLYINGS
     from arc.context.ttl import Ttl as _Ttl
+    from arc.personas.payloads import ScoutReadPayload
     from arc.personas.scout import DROP_SCREENED, discovery_rules
-    from arc.pipeline.market import ETF_UNDERLYINGS
     from arc.universe.config import universe_config
     from arc.universe.guard import UniverseGuard
     from arc.universe.tiers import Tier, TierMember, market_reference, tier_membership

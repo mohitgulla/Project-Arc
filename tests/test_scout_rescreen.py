@@ -17,10 +17,10 @@ from unittest import mock
 import pytest
 
 from arc.config import DEFAULT_UNIVERSE, ArcSettings
-from arc.context.kinds import ScoutReadPayload
 from arc.context.store import ContextStore
 from arc.experiments.runner import PERSONA_JOBS
 from arc.journal.reasons import REASON_LABELS, ReasonCode
+from arc.personas.payloads import ScoutReadPayload
 from arc.routines.config import DEFAULT_ROUTINES_PATH, RoutinesConfig, load_routines
 from arc.routines.handlers import (
     BUILTIN_HANDLERS,

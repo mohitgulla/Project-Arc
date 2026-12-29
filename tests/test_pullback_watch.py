@@ -22,10 +22,11 @@ from hypothesis import given
 from hypothesis import strategies as st
 from pydantic import ValidationError
 
-from arc.context.kinds import CandidatePayload, PullbackWatchPayload, kind_spec
+from arc.context.kinds import kind_spec
 from arc.control.registry import REGISTRY, lookup, read_raw, write_raw
 from arc.features.technicals import TechnicalFeatures
 from arc.journal.reasons import REASON_LABELS, ReasonCode
+from arc.personas.payloads import CandidatePayload, PullbackWatchPayload
 from arc.pipeline import FIXTURE_NOW
 from arc.pipeline.pullback import PullbackRule, WatchView, rearm_verdict
 from arc.routines.config import (

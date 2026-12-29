@@ -14,7 +14,7 @@ declining the trade.
 
 ``existing_max_loss`` (Sentinel S-7) is the summed max loss of the open positions
 on the same underlying (``Position.max_loss`` rows of
-:func:`arc.pipeline.market.build_portfolio`). Sizing uses the budget that is
+:func:`arc.book.open_book.build_portfolio`). Sizing uses the budget that is
 left, so a re-entry is sized down instead of being rejected by the gate's
 per-underlying cap. The gate stays the final check; it is never relied on to size.
 
@@ -41,16 +41,35 @@ Pure function: no I/O, no LLM, Decimal arithmetic throughout.
 from __future__ import annotations
 
 from decimal import ROUND_FLOOR, Decimal
-from typing import Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from arc.account_profiles import BuyingPower
+from arc.gate.caps import AllocTier, OpenRisk, alloc_tier, deployed_max_loss, open_risk
+
+if TYPE_CHECKING:
+    from arc.config import ArcSettings
+    from arc.gate.band import PriceBand
+    from arc.gate.inputs import AccountSnapshot, Portfolio
 
 __all__ = [
     "SizingCode",
     "SizingResult",
     "apply_live_cap",
+    "band_for",
+    "buying_power_per_contract",
     "cash_after",
+    "cash_fit_enabled",
+    "cash_per_contract",
+    "existing_max_loss",
+    "fit_available",
+    "fit_basis",
+    "fit_per_contract",
+    "portfolio_alloc_tier",
+    "portfolio_open_risk",
     "size_contracts",
+    "worst_loss_per_contract",
 ]
 
 # Stable outcome codes (the decision journal records them as ``sizing:<code>``).
@@ -265,3 +284,98 @@ def cash_after(cash: Decimal, per_contract: Decimal, contracts: int) -> Decimal:
     come within a run, in Research rank order (no per-sleeve split, D97).
     """
     return max(cash - per_contract * max(contracts, 0), Decimal(0))
+
+
+# ---------------------------------------------------------------------------
+# Inputs of size_contracts, computed the way the gate computes them
+# ---------------------------------------------------------------------------
+
+
+def portfolio_alloc_tier(portfolio: Portfolio, equity: Decimal, settings: ArcSettings) -> AllocTier:
+    """D116: the active per-underlying tier for a valued gate ``Portfolio`` (the gate's
+    own computation, so sizing and ``per_underlying_limit`` always agree)."""
+    return alloc_tier(deployed_max_loss(portfolio), equity, settings)
+
+
+def portfolio_open_risk(portfolio: Portfolio, equity: Decimal, settings: ArcSettings) -> OpenRisk:
+    """D131 (E28.3): the book's open risk vs ``max_open_risk_pct`` (the gate's own
+    computation, so sizing and ``open_risk_cap`` always agree)."""
+    return open_risk(deployed_max_loss(portfolio), equity, settings.max_open_risk_pct)
+
+
+def band_for(st: Any, limit: Decimal, market: Any, settings: ArcSettings) -> PriceBand:
+    """D24 band for a structure at *limit* (see :func:`arc.gate.rules.price_band`)."""
+    from arc.gate.rules import price_band
+
+    return price_band(st.legs, limit, market, settings)
+
+
+def existing_max_loss(portfolio: Portfolio, underlying: str) -> Decimal:
+    """Max loss already open on *underlying* (Sentinel S-7: sizing uses what is left)."""
+    return sum((p.max_loss for p in portfolio.positions if p.underlying == underlying), Decimal(0))
+
+
+def worst_loss_per_contract(st: Any, band: PriceBand) -> Decimal | None:
+    """Max loss per contract if filled at the band's worst price (``None`` = unbounded)."""
+    if st.max_loss is None:
+        return None
+    return max(st.max_loss + (band.hi - st.net_debit_credit) * 100, Decimal(0))
+
+
+def cash_per_contract(st: Any, band: PriceBand, settings: ArcSettings) -> Decimal:
+    """E22.3 (D25/D97): settled cash one structure unit needs, as the gate counts it.
+
+    The gate's ``account_profile_settled_cash`` need for one contract: the band's
+    worst price × 100 plus ``gate_fee_per_leg_contract`` × legs (ratio-weighted).
+    """
+    return max(band.hi, Decimal(0)) * 100 + _fees_per_contract(st, settings)
+
+
+def _fees_per_contract(st: Any, settings: ArcSettings) -> Decimal:
+    """``gate_fee_per_leg_contract`` × ratio-weighted legs, as the gate counts fees."""
+    legs = sum(leg.ratio for leg in st.legs)
+    return Decimal(str(settings.gate_fee_per_leg_contract)) * Decimal(legs)
+
+
+def buying_power_per_contract(st: Any, band: PriceBand, settings: ArcSettings) -> Decimal | None:
+    """D129: options buying power one structure unit needs, as the gate counts it.
+
+    The gate's ``account_profile_buying_power`` need for one contract: the band-worst
+    max loss (:func:`worst_loss_per_contract`) plus fees. ``None`` when the max loss
+    is unbounded (sizing already rejects that; no fit is applied).
+    """
+    worst = worst_loss_per_contract(st, band)
+    if worst is None:
+        return None
+    return worst + _fees_per_contract(st, settings)
+
+
+def fit_per_contract(st: Any, band: PriceBand, settings: ArcSettings) -> Decimal | None:
+    """The per-contract need of the active profile's buying-power rule (D25 / D129)."""
+    if settings.profile.buying_power is BuyingPower.CASH_SETTLED:
+        return cash_per_contract(st, band, settings)
+    return buying_power_per_contract(st, band, settings)
+
+
+def fit_basis(settings: ArcSettings) -> str:
+    """Journal label of the figure sizing fits contracts to (D129)."""
+    if settings.profile.buying_power is BuyingPower.CASH_SETTLED:
+        return "settled_cash"
+    return "options_buying_power"
+
+
+def fit_available(account: AccountSnapshot, settings: ArcSettings) -> Decimal | None:
+    """The account figure sizing fits to: settled cash (cash profiles) or options
+    buying power (margin, D129). ``None`` = unknown (the gate then fails closed)."""
+    if settings.profile.buying_power is BuyingPower.CASH_SETTLED:
+        return account.settled_cash
+    return account.options_buying_power
+
+
+def cash_fit_enabled(settings: ArcSettings) -> bool:
+    """E22.3 / D129: sizing fits contracts to the profile's buying-power figure.
+
+    ``cash_settled`` profiles fit to settled cash; ``margin`` profiles (D129) fit to
+    options buying power. Every known profile fits, so this is ``True`` for both.
+    """
+    return settings.profile.buying_power in (BuyingPower.CASH_SETTLED, BuyingPower.MARGIN)

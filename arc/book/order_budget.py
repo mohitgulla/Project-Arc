@@ -1,4 +1,4 @@
-"""Pipeline glue for the D32 daily options order budget (E6.5).
+"""Today's D32 options order budget, as a job step reads it (E6.5).
 
 One helper reads the budget (local ``orders`` rows, the broker's option-order
 list when the env carries a broker, and reserved working ladders), records it on
@@ -21,14 +21,13 @@ from arc.budget.orders import (
     tier_settings,
     worst_case_attempts,
 )
-from arc.routines.runs import RoutineStateRepo
+from arc.store.state import RoutineStateRepo
 
 if TYPE_CHECKING:
     import datetime as _dt
 
+    from arc.book.run import AccountEnv, RunContext
     from arc.config import ArcSettings
-    from arc.pipeline.env import PipelineEnv
-    from arc.routines.handlers import JobContext
 
 __all__ = ["BudgetView", "NOTICE_KEY", "budget_notice", "read_budget"]
 
@@ -71,7 +70,7 @@ class BudgetView:
 
 
 def read_budget(
-    ctx: JobContext, env: PipelineEnv, settings: ArcSettings, *, now: _dt.datetime
+    ctx: RunContext, env: AccountEnv, settings: ArcSettings, *, now: _dt.datetime
 ) -> BudgetView:
     """Count today's orders (recorded on the manifest) and return the tier view.
 
@@ -90,7 +89,7 @@ def read_budget(
     return BudgetView(budget, settings)
 
 
-def budget_notice(ctx: JobContext, budget: OrderBudget) -> str:
+def budget_notice(ctx: RunContext, budget: OrderBudget) -> str:
     """The day-thread notice to post when the tier crossed a threshold, else ``""``.
 
     Fires once per (day, tier) as the count climbs: restrictive at

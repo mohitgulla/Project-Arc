@@ -19,13 +19,13 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from arc.approvals.service import ApprovalService, LogCardPoster
+from arc.book.pricing import price_structure
 from arc.broker.base import BrokerPosition
 from arc.config import ArcSettings
 from arc.context.store import ContextStore
 from arc.journal.reasons import Choice, JournalPersona, ReasonCode, Stage
 from arc.journal.store import JournalStore
 from arc.models import LegIntent
-from arc.pipeline.market import price_structure
 from arc.positions.steps import _advance_swaps, _book, evaluate, exits_mandatory
 from arc.store.db import connect
 from arc.store.execution import ExecutionRepo, OpenStructureRepo
@@ -93,12 +93,12 @@ def _held(legs: list[list[Any]]) -> list[BrokerPosition]:
 
 def _budget_exhausted(conn: sqlite3.Connection, env: PipelineEnv) -> str:
     """What E5.2 propose records when existing SPY exposure used the budget up."""
-    from arc.pipeline.steps import _proposal_exit_model
+    from arc.book.exit_ev import proposal_exit_model
 
     priced = _priced(env, PUT_DEBIT)
     from arc.exits import load_exit_config
 
-    model = _proposal_exit_model(priced, load_exit_config(), 0.04, None, None)
+    model = proposal_exit_model(priced, load_exit_config(), 0.04, None, None)
     assert model is not None
     cid = CandidateRepo(conn).insert(
         ticker="SPY", stance="bearish", catalyst_type="t", confidence=0.6
@@ -380,7 +380,7 @@ def test_no_direct_submit_path_in_the_position_manager() -> None:
 
 def test_live_run_without_gate_secret_fails_before_any_proposal(conn: sqlite3.Connection) -> None:
     """E5.2b: a minting run with no ARC_GATE_SECRET raises; no token-less PASS is stored."""
-    from arc.pipeline.steps import GateSecretMissingError
+    from arc.book.run import GateSecretMissingError
 
     env = _env_with(_held(BULL_PUT))
     st = _dte_settings(conn)

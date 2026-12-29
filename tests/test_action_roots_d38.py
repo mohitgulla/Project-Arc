@@ -14,13 +14,13 @@ import uuid
 from typing import TYPE_CHECKING, Any
 
 from arc.pipeline import FIXTURE_NOW
-from arc.pipeline.runner import open_db
 from arc.routines.config import load_routines
 from arc.routines.dispatcher import Dispatcher
 from arc.routines.handlers import JobResult
 from arc.routines.heartbeat import RecordingNotifier
 from arc.routines.loop import LoopState, refresh_loop_root
 from arc.slack.loop import slot_stamp
+from arc.store.identity import open_db
 from arc.utils.calendar import ET
 from tests.test_e59_research_portfolio import _settings
 

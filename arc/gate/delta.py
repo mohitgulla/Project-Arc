@@ -12,7 +12,7 @@ A defined-risk debit structure can never lose more than the debit paid, which th
 tiered per-underlying cap (E3.7) already bounds, so its delta-cap weight is its max
 loss, signed by its delta (Δ == 0 contributes 0). Credit verticals, condors and
 anything else keep Δ × spot. The same helper drives the gate rule ``greek_caps``,
-``arc.pipeline.market.build_portfolio`` (the book side), the in-run book carried by
+``arc.book.open_book.build_portfolio`` (the book side), the in-run book carried by
 the pipeline and the Research portfolio context, so book and proposal use one unit.
 
 The raw Δ × spot aggregates are still carried for display (``dollar_delta_raw``);

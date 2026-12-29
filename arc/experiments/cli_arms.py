@@ -355,8 +355,8 @@ class _FixtureBroker:
 def _arms_tick(args: argparse.Namespace, conn: sqlite3.Connection) -> int:
     from arc.experiments.runner import arms_tick
     from arc.routines.locks import LockBusyError, LockManager
-    from arc.routines.spawn import spawn_detached
     from arc.utils.calendar import now_et
+    from arc.utils.spawn import spawn_detached
 
     if args.dry_run:
         return _preview(args, conn, args.experiment)
@@ -429,7 +429,7 @@ def _process_launcher(
     import tempfile
 
     from arc.routines.handlers import RunEnv
-    from arc.routines.spawn import arc_command
+    from arc.utils.spawn import arc_command
 
     timeout = _child_timeout(conn, args.config)
     env = RunEnv(
@@ -473,9 +473,9 @@ def run_arm_tick(args: argparse.Namespace) -> int:
     """
     from arc.experiments.runner import ArmTask, arm_stores, runner_config, tick_arm
     from arc.experiments.tape import running_experiments
-    from arc.routines.spawn import spawn_detached
     from arc.store.db import connect_ro
     from arc.utils.calendar import now_et
+    from arc.utils.spawn import spawn_detached
 
     experiment_id, sep, arm = str(args.arm_id).rpartition(":")
     if not sep or not experiment_id or not arm:
@@ -602,7 +602,7 @@ def spawn_arms_tick(conn: sqlite3.Connection, run_env: Any) -> int | None:
     """
     from arc.experiments.runner import runner_config
     from arc.experiments.tape import running_experiment
-    from arc.routines.spawn import arc_command, spawn_detached
+    from arc.utils.spawn import arc_command, spawn_detached
 
     if running_experiment(conn) is None or not runner_config(conn).enabled:
         return None

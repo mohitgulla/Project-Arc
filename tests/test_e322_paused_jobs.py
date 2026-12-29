@@ -9,13 +9,13 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from arc.book.gate_inputs import gate_earnings
 from arc.config import ArcSettings
 from arc.context.store import ContextStore
 from arc.ingest import options_data
 from arc.live_plan import load_live_inputs
 from arc.monitoring import checks
 from arc.monitoring.store import HeartbeatRepo
-from arc.pipeline.market import gate_earnings
 from arc.routines import handlers
 from arc.routines.config import REPO_ROOT, load_routines
 from arc.routines.dispatcher import Dispatcher

@@ -1,7 +1,7 @@
 """The ``betas`` table (migration 028) and the shared beta lookup (E3.6, D62).
 
 :func:`betas_used` is the single lookup used by the gate inputs
-(:func:`arc.pipeline.market.build_portfolio` and the proposal's ``MarketSnapshot``),
+(:func:`arc.book.open_book.build_portfolio` and the proposal's ``MarketSnapshot``),
 ``portfolio_context``, the monitor heartbeat and the Tower. Rule: the latest stored row
 with ``day <= today`` that is at most :data:`MAX_AGE_SESSIONS` trading sessions old;
 its beta floored at 1.0. Anything older, missing, or computed from too few days ->

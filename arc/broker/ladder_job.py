@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING, Any
 import structlog
 
 from arc.jobs import JobResult, JobSkippedError
-from arc.routines.spawn import arc_command, spawn_detached
+from arc.utils.spawn import arc_command, spawn_detached
 
 if TYPE_CHECKING:
     import sqlite3
@@ -271,10 +271,10 @@ def fresh_mid_of(
 ) -> Callable[[], Decimal | None]:
     """A thunk that re-prices the proposal's legs at the current mid (D34 freshness).
 
-    Uses :func:`arc.pipeline.market.price_structure` with ``require_iv=False``: an
+    Uses :func:`arc.book.pricing.price_structure` with ``require_iv=False``: an
     execution needs mids only. ``None`` when any leg has no usable quote.
     """
-    from arc.pipeline.market import price_structure
+    from arc.book.pricing import price_structure
 
     legs = [(leg.occ_symbol, leg.side, leg.ratio) for leg in proposal.structure.legs]
 

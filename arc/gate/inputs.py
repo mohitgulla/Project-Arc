@@ -53,7 +53,7 @@ class AccountSnapshot(_Frozen):
         None,
         description=(
             "Cash a cash account may spend now (D25). Built by "
-            "arc.pipeline.market.settled_cash: the most conservative of Alpaca's `cash`, "
+            "arc.book.account.settled_cash: the most conservative of Alpaca's `cash`, "
             "`non_marginable_buying_power` and `options_buying_power`, floored at 0. "
             "None = unknown, which fails the cash_settled profile check closed."
         ),
@@ -80,7 +80,7 @@ class AccountSnapshot(_Frozen):
         ge=0,
         description=(
             "E10.2: day trades (a structure opened and closed the same ET day) in the "
-            "profile's rolling window, from arc.pipeline.market.day_trades_used. None = "
+            "profile's rolling window, from arc.book.account.day_trades_used. None = "
             "not counted, so the day_trades rule is skipped."
         ),
     )
@@ -97,7 +97,7 @@ class AccountSnapshot(_Frozen):
         ge=0,
         description=(
             "E29.5 (D142): live open orders Arc already started this ET day "
-            "(arc.pipeline.market.live_opens_today). None = not counted, which the "
+            "(arc.book.account.live_opens_today). None = not counted, which the "
             "live_max_opens_per_day rule treats as over the cap (fail closed). Live only."
         ),
     )
@@ -151,7 +151,7 @@ class Portfolio(_Frozen):
             "D57/D116: signed Σ over open structures of the delta-cap term, dollars: "
             "sign(Δ) × max loss for vertical_debit/long_call/long_put (D116, E3.8), "
             "else net Δ share-eq × the underlying's spot (arc.gate.delta). Built by "
-            "arc.pipeline.market.build_portfolio (fails closed on a missing spot); the "
+            "arc.book.open_book.build_portfolio (fails closed on a missing spot); the "
             "gate's delta cap reads this, not greeks.delta."
         ),
     )
@@ -160,7 +160,7 @@ class Portfolio(_Frozen):
         description=(
             "D62/D116: the same per-structure terms as dollar_delta × β used, dollars, "
             "where β used = max(stored 1y β vs SPY, 1.0) and 1.0 when missing/stale. Built "
-            "by arc.pipeline.market.build_portfolio; the gate's beta-weighted delta cap "
+            "by arc.book.open_book.build_portfolio; the gate's beta-weighted delta cap "
             "reads it."
         ),
     )
@@ -181,7 +181,7 @@ class Portfolio(_Frozen):
         description=(
             "D116 (E3.7): max loss reserved by in-flight opens (approval requests still "
             "pending, open executions still working / unconfirmed, unfilled part only), "
-            "dollars. Built outside the gate by arc.pipeline.market.reserved_open_max_loss; "
+            "dollars. Built outside the gate by arc.store.execution.reserved_open_max_loss; "
             "counted toward 'deployed' for the tiered per-underlying cap (arc.gate.caps)."
         ),
     )
@@ -216,7 +216,7 @@ class Quote(_Frozen):
 class MarketTrend(_Frozen):
     """D131 (E28.2): the market reference's daily close vs its simple moving average.
 
-    Built outside the gate (:func:`arc.pipeline.market.market_trend`) from the stored
+    Built outside the gate (:func:`arc.book.gate_inputs.market_trend`) from the stored
     ``regime`` technicals of the market reference (SPY); the gate's
     ``short_premium_regime`` rule only compares the numbers.
     """
@@ -288,7 +288,7 @@ class MarketSnapshot(_Frozen):
         description=(
             "D131 (E28.5): 60-session daily log-return correlations for rule cluster_cap, "
             "keyed by arc.gate.rules.corr_key ('AAA|BBB', upper-case, sorted). Built outside "
-            "the gate (arc.pipeline.market.cluster_correlations) from the stored "
+            "the gate (arc.book.gate_inputs.cluster_correlations) from the stored "
             "`correlations` table. A missing pair counts as not correlated."
         ),
     )

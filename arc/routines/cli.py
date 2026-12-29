@@ -192,7 +192,7 @@ def _dispatcher(
     # D39: only a live tick hands `lane: background` slots to detached children.
     spawner = None
     if background and not dry:
-        from arc.routines.spawn import spawn_detached
+        from arc.utils.spawn import spawn_detached
 
         spawner = spawn_detached
     return _Dispatcher(

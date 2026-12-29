@@ -372,7 +372,7 @@ def test_tower_chain_notes_use_the_shared_renderer(tmp_path: Path) -> None:
 
 
 def test_scout_card_renders_the_read_sections_verbatim() -> None:
-    from arc.context.kinds import ScoutReadPayload
+    from arc.personas.payloads import ScoutReadPayload
     from arc.slack.digests import scout_card
 
     read = ScoutReadPayload(

@@ -15,6 +15,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from arc.book.open_book import _group_legs
 from arc.broker.base import AccountInfo, BrokerOrderStatus, BrokerPosition, Fill
 from arc.broker.reconcile_job import broker_reconcile, reconcile_output
 from arc.config import ArcSettings
@@ -23,7 +24,6 @@ from arc.context.ttl import to_db
 from arc.gate import HaltSwitch
 from arc.journal.reasons import ReasonCode
 from arc.models import LegIntent, OrderState, Structure
-from arc.pipeline.market import _group_legs
 from arc.reconcile.attribution import BrokerLeg, StructureHolding, attribute, broker_legs
 from arc.reconcile.engine import RECONCILE_ACTOR, MismatchKind, reconcile
 from arc.reconcile.performance import DailyEquity, performance, performance_from

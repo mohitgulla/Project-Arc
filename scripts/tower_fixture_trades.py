@@ -79,12 +79,12 @@ def _decision(
 
 def _full_market_context(h: str, st: Structure, *, spot: float, at: dt.datetime) -> str:
     """A real MarketContext payload: quotes per leg + analytics from the exit/cost models."""
+    from arc.book.pricing import PricedStructure
     from arc.costs import load_cost_model
     from arc.data.base import OptionContract, OptionGreeks
     from arc.exits import load_exit_config, model_exits
     from arc.journal.models import LegQuote, MarketContext
     from arc.pipeline.analytics import build_analytics
-    from arc.pipeline.market import PricedStructure
     from arc.structures import parse_occ
 
     contracts: dict[str, OptionContract] = {}

@@ -297,8 +297,9 @@ def test_shipped_betas_job() -> None:
 
 
 def test_build_portfolio_beta_weights_dollar_delta() -> None:
-    from arc.pipeline.market import build_portfolio, market_snapshot, proposal_betas
-    from arc.pipeline.runner import open_db
+    from arc.book.gate_inputs import market_snapshot, proposal_betas
+    from arc.book.open_book import build_portfolio
+    from arc.store.identity import open_db
     from tests.test_pipeline_market import NOW as PNOW
     from tests.test_pipeline_market import FakeMarket, positions
 

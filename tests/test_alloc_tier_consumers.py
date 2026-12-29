@@ -15,8 +15,7 @@ from arc.gate import Portfolio, Position, derive
 from arc.gate import rules as R
 from arc.models import Sizing
 from arc.pipeline.portfolio_context import cap_phrase, empty_portfolio_line
-from arc.pipeline.steps import portfolio_alloc_tier
-from arc.sizing import size_contracts
+from arc.sizing import portfolio_alloc_tier, size_contracts
 from arc.store.db import connect
 from arc.store.migrate import migrate
 from arc.tower.data_overview import _greeks_section

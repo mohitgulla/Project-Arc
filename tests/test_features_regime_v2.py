@@ -21,8 +21,9 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from arc.config import ArcSettings
-from arc.context.kinds import KINDS, RegimePayload, validate_payload
+from arc.context.kinds import KINDS, validate_payload
 from arc.features._series import InsufficientHistoryError
+from arc.features.payloads import RegimePayload
 from arc.features.regime import (
     V2_FIELDS,
     Regime,
