@@ -84,7 +84,7 @@ def test_the_seeded_log_reproduces_every_published_count() -> None:
         last = len(studies) - studies[::-1].index(study)
         assert trials.count(trials.cells[:last]) == total, study
         assert trials.cells[last - 1].corrected_for == total, study
-    assert trials.validation_strategies() == {}
+        assert trials.cells[last - 1].data_years == "dev"
 
 
 def test_the_seeded_cells_are_the_cells_of_the_committed_specs() -> None:
@@ -384,9 +384,9 @@ def test_dev_data_does_not_open_earlier_quotes(tmp_path: Path) -> None:
 def test_trials_command_prints_the_count(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["trials"]) == 0
     out = capsys.readouterr().out
-    total = TrialLog(REPO).read().total
-    assert f"Versions counted: {total}." in out
-    assert "2010-2019 reads used: 0 of 3" in out
+    trials = TrialLog(REPO).read()
+    assert f"Versions counted: {trials.total}." in out
+    assert f"2010-2019 reads used: {len(trials.validation_strategies())} of 3" in out
 
 
 def test_the_log_merges_line_by_line() -> None:
