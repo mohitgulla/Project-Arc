@@ -186,7 +186,8 @@ retail terms: no raw rows leave the machine).
 ```
 python scripts/fetch_index_inputs.py [--data-dir data]     # T-bill rates + ETF dividends
 arc research index --spec config/index_studies/<name>.yaml [--data-dir data] \
-    [--out data/backtest/index] [--holdout]     # or: python -m arc.research.cli index ...
+    [--out data/backtest/index] [--validation | --holdout]   # or: python -m arc.research.cli
+arc research trials                                        # versions counted, per study
 python scripts/index_study_reprice.py <run-dir> [--n 30]   # independent repricing check
 ```
 
@@ -196,7 +197,7 @@ is its own cell. `arc/research/simulate.py` documents the rules and the per-trad
 `report.py` the CI (month-block bootstrap), the Bonferroni correction, the drawdown at
 live sizing and the D146 pass rule. First results: `docs/RESEARCH/index-baseline.md`. Each run
 writes `report.md`, `summary.json`, `trades.parquet` and
-`skips.csv`, and adds a line to `ledger.jsonl`. `trades.parquet` holds derived prices: keep
+`skips.csv`, and adds lines to the trial log. `trades.parquet` holds derived prices: keep
 it out of git.
 
 - `entry_rules` in a spec (same syntax as `config/rules.yaml`) tests each rule as a filter on
@@ -211,11 +212,18 @@ it out of git.
 - `arc/research/account.py` turns a run's trades into one $5,000 account and compares it with
   $5,000 held in SPY (dividends reinvested, T-bill interest on cash). `arc research two-way`
   uses it for the both-directions study (E30.9, `docs/RESEARCH/index-two-way.md`).
-- Set `prior_cells` in a spec to the cells already viewed in earlier studies, so the
-  correction covers them. The harness does not add them up for you.
-- Data from 2024-01-01 on is refused without `--holdout`, and the ledger allows one holdout
-  run for the whole index track (E30.7). A different `--out` has its own ledger, so always
-  use the default one for real studies.
+- **Trial log** (E33.2, D216): `docs/RESEARCH/trials.jsonl` holds one line per version a study
+  looks at, written before it runs, and one line that locks its result. Commit it with the
+  report. The correction uses its count; leave `prior_cells` out of new specs.
+  - A run is refused when the spec, `arc/` or `config/` is not committed, when the log lacks
+    a line of `HEAD` or `origin/main`, or when the same spec gave another result before.
+  - A rerun adds nothing and keeps the correction of its first run.
+  - Two branches do not see each other's versions. Merge `origin/main` before a study.
+  - A script that shows a new version's outcome must log it too (`TrialLog.register`).
+- **Sealed years** (D200): `--validation` reads 2010-2019 and `--holdout` 2024+. Both need
+  `sealed_read` in the spec (years, strategy, the owner's approval), and the spec must be on
+  `origin/main`. At most three strategies read 2010-2019, one spec each; `descriptive: true`
+  is counted, cannot pass and takes none of the three. The holdout is read once (E30.7).
 - An entry whose exact width is not listed is skipped and counted. $2 and $3 condors lose
   many days this way (SPY $3 at 30 DTE: 74 of 208), so compare widths on matching days.
 

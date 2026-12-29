@@ -1,4 +1,4 @@
-"""Index study statistics, holdout ledger and report (card E30.2, PLAN D146).
+"""Index study statistics and report (card E30.2, PLAN D146).
 
 Returns are per-trade dollars / that trade's max loss. A **cell** is one row that gets a
 confidence interval: underlying x structure x delta x width x DTE, plus a pooled ``ALL``
@@ -7,9 +7,13 @@ cells: E30's pass rule needs both, so they only make it harder to pass.
 
 **CI**: percentile bootstrap that resamples blocks of ``block_months`` consecutive entry
 months and takes the mean over the trades drawn. **Correction**: Bonferroni. The corrected
-interval has level ``1 - (1 - ci) / m`` with m = cells in this run + ``prior_cells``. It is
-conservative here, because the cells are strongly correlated, and unlike a joint max-t it
-still works when E30.4 / E30.5 add cells later.
+interval has level ``1 - (1 - ci) / m`` with m = every version counted in the trial log
+(:mod:`arc.research.trials`), this run included. It is conservative here, because the cells are
+strongly correlated, and unlike a joint max-t it still works when later studies add cells.
+
+**Luck** (E33.2): :func:`expected_best` is how many standard errors above zero the best of m
+versions lands when none has an edge. Each cell shows it in its own units. It explains a
+result; the pass rule does not use it.
 
 **Entry rules** (E30.4). Each rule adds a filtered copy of every cell, counted as a cell. A
 better filtered mean can come from trading less, so :func:`compare_rules` also tests fired
@@ -26,39 +30,60 @@ one against holding the same trades to expiry. It explains a result and adds no 
 
 from __future__ import annotations
 
-import datetime as dt  # noqa: TC003 - pydantic resolves it at runtime
+import datetime as dt
 import json
 import math
-from typing import TYPE_CHECKING, Any, Literal
+from statistics import NormalDist
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
-from pydantic import BaseModel, ConfigDict
 
-from arc.research.data import HOLDOUT_START, IndexData, StudyRefusedError, check_entry_window
+from arc.research.data import (
+    DEV_START,
+    HOLDOUT_START,
+    VALIDATION_START,
+    DataYears,
+    IndexData,
+    StudyRefusedError,
+    check_entry_window,
+)
 from arc.research.entry import decide_entries, filtered_strategy, with_rules
 from arc.research.legs import MULT
-from arc.research.simulate import ExitPolicy, IndexSpec, simulate, spec_hash, weekly_entries
+from arc.research.simulate import (
+    Cell,
+    ExitPolicy,
+    IndexSpec,
+    read_index_spec,
+    simulate,
+    spec_doc,
+    spec_hash,
+    weekly_entries,
+)
+from arc.research.trials import version_id
 from arc.utils.calendar import sessions_between
+from arc.utils.hashing import document_hash
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
     from arc.costs import CostModel
+    from arc.research.trials import TrialLog
 
 __all__ = [
-    "IndexLedgerEntry",
     "check_resamples",
     "compare_exits",
     "compare_rules",
+    "expected_best",
     "live_drawdown",
-    "read_index_ledger",
     "month_bootstrap",
     "n_cells",
     "pass_rule",
     "render_index_report",
+    "result_hash",
     "run_index_study",
+    "study_cells",
     "summarize_cells",
     "take_trades",
     "worst_month",
@@ -74,29 +99,6 @@ MAX_DRAWDOWN_PCT = 20.0
 MIN_POSITIVE_YEARS = 3
 
 
-class IndexLedgerEntry(BaseModel):
-    """One finished run (``ledger.jsonl``, append-only)."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    at: dt.datetime
-    name: str
-    spec_hash: str
-    phase: Literal["dev", "holdout"]
-    start: dt.date
-    end: dt.date
-    cells: int
-    trades: int
-    git_sha: str
-    inputs_sha256: str
-
-
-def read_index_ledger(path: Path) -> list[IndexLedgerEntry]:
-    if not path.is_file():
-        return []
-    return [IndexLedgerEntry.model_validate_json(x) for x in path.read_text().splitlines() if x]
-
-
 def n_cells(spec: IndexSpec) -> int:
     """Rows with a CI in one run: every cell, plus the pooled row per strategy.
 
@@ -106,17 +108,82 @@ def n_cells(spec: IndexSpec) -> int:
     return n if len(spec.underlyings) == 1 else n + n // len(spec.underlyings)
 
 
-def _corrected_ci(spec: IndexSpec) -> float:
-    return 1.0 - (1.0 - spec.ci) / (n_cells(spec) + spec.prior_cells)
+#: Spec fields that do not define the trade. Any other field, also one added later, makes a new
+#: version when it changes. The lists are replaced by each cell's own value.
+_NOT_THE_TRADE = frozenset(
+    {"name", "question", "ci", "resamples", "block_months", "seed", "prior_cells", "min_trades"}
+    | {"sealed_read", "dev_start", "dev_end", "holdout_end", "underlyings", "structures"}
+    | {"widths", "dte_targets", "exits", "entry_rules", "exit_rules"}
+)
 
 
-def check_resamples(spec: IndexSpec) -> None:
+def study_cells(spec: IndexSpec, start: dt.date, end: dt.date) -> list[tuple[str, str]]:
+    """``(cell id, version)`` of every row :func:`n_cells` counts, for the trial log.
+
+    The version leaves out names and descriptions, so the same trade in two studies is one
+    version.
+    """
+    doc = spec_doc(spec)
+    shared = {k: v for k, v in doc.items() if k not in _NOT_THE_TRADE}
+
+    def rules(side: str) -> dict[str, Any]:
+        book = doc.get(side, {"rules": {}})
+        rest = {k: v for k, v in book.items() if k != "rules"}
+        return {
+            name: {**rest, **{k: v for k, v in rule.items() if k != "description"}}
+            for name, rule in book["rules"].items()
+        }
+
+    entries: dict[str | None, Any] = {None: None, **rules("entry_rules")}
+    exits = rules("exit_rules")
+
+    def row(c: Cell, underlying: str | list[str], rule: str | None) -> tuple[str, str]:
+        close: Any = {"take_profit": c.exit.take_profit, "exit_dte": c.exit.exit_dte.get(c.dte)}
+        version = {
+            **shared,
+            "window": [start.isoformat(), end.isoformat()],
+            "underlying": underlying,
+            "structure": c.structure.model_dump(mode="json"),
+            "width": c.width,
+            "dte": c.dte,
+            "exit": exits[c.exit_rule] if c.exit_rule else close,
+            "entry": entries[rule],
+        }
+        strategy = filtered_strategy(c.strategy, rule) if rule else c.strategy
+        name = POOLED if isinstance(underlying, list) else underlying
+        return f"{name}:{strategy}", version_id(version)
+
+    out = [row(c, c.underlying, r) for c in spec.cells() for r in entries]
+    if len(spec.underlyings) > 1:
+        first = [c for c in spec.cells() if c.underlying == spec.underlyings[0]]
+        out += [row(c, sorted(spec.underlyings), r) for c in first for r in entries]
+    return out
+
+
+def _corrected_ci(spec: IndexSpec, m: int) -> float:
+    return 1.0 - (1.0 - spec.ci) / m
+
+
+def expected_best(m: int) -> float:
+    """Standard errors above zero of the best of *m* independent versions without an edge.
+
+    Bailey and Lopez de Prado's approximation (the deflated Sharpe ratio's benchmark). Our
+    versions overlap, so the true figure is lower.
+    """
+    if m < 2:
+        return 0.0
+    z = NormalDist().inv_cdf
+    g = float(np.euler_gamma)
+    return (1 - g) * z(1 - 1 / m) + g * z(1 - 1 / (m * math.e))
+
+
+def check_resamples(spec: IndexSpec, m: int) -> None:
     """Refuse a corrected CI whose tails would rest on a handful of resamples."""
-    tail = (1.0 - _corrected_ci(spec)) / 2.0
+    tail = (1.0 - _corrected_ci(spec, m)) / 2.0
     if spec.resamples * tail < MIN_TAIL_DRAWS:
         need = math.ceil(MIN_TAIL_DRAWS / tail)
-        msg = f"{n_cells(spec) + spec.prior_cells} cells need resamples >= {need}"
-        raise ValueError(msg)
+        msg = f"{m} versions need resamples >= {need}, the spec has {spec.resamples}"
+        raise StudyRefusedError(msg)
 
 
 def month_bootstrap(
@@ -206,8 +273,12 @@ def worst_month(trades: pd.DataFrame) -> tuple[float, str]:
     return float(change.min()), str(change.idxmin())
 
 
-def compare_rules(trades: pd.DataFrame, decisions: pd.DataFrame, spec: IndexSpec) -> pd.DataFrame:
+def compare_rules(
+    trades: pd.DataFrame, decisions: pd.DataFrame, spec: IndexSpec, m: int
+) -> pd.DataFrame:
     """Fired against skipped entries per rule, at the best fill, in % of max loss.
+
+    Intervals are corrected for *m* versions.
 
     *trades* is the unfiltered book. ``rot_return`` is the share of rotations of the fire
     pattern whose delta-adjusted mean is at least the rule's; ``rot_drawdown`` the share whose
@@ -219,7 +290,7 @@ def compare_rules(trades: pd.DataFrame, decisions: pd.DataFrame, spec: IndexSpec
     t = base.merge(decisions[["underlying", "entry_date", "rule", "outcome"]])
     for c in ("net", "delta_adj"):
         t[c] = 100.0 * t[f"pnl_{c}"] / t["max_loss"]
-    level = _corrected_ci(spec)
+    level = _corrected_ci(spec, m)
     rows = []
     frames = [t, t.assign(underlying=POOLED)] if len(spec.underlyings) > 1 else [t]
     for (und, strat, rule), g in pd.concat(frames).groupby(
@@ -247,16 +318,16 @@ def compare_rules(trades: pd.DataFrame, decisions: pd.DataFrame, spec: IndexSpec
             own_dd = live_drawdown(g[mask])[0]
             turned = [np.roll(mask, k) for k in range(1, len(g))]
             row["rot_return"] = float(
-                np.mean([ret[m].mean() >= ret[mask].mean() - 1e-9 for m in turned])
+                np.mean([ret[r].mean() >= ret[mask].mean() - 1e-9 for r in turned])
             )
             row["rot_drawdown"] = float(
-                np.mean([live_drawdown(g[m])[0] <= own_dd + 1e-9 for m in turned])
+                np.mean([live_drawdown(g[r])[0] <= own_dd + 1e-9 for r in turned])
             )
         rows.append(row)
     return pd.DataFrame(rows)
 
 
-def compare_exits(trades: pd.DataFrame, spec: IndexSpec) -> pd.DataFrame:
+def compare_exits(trades: pd.DataFrame, spec: IndexSpec, m: int) -> pd.DataFrame:
     """Each exit less holding the same trades to expiry, at the best fill, in % of max loss.
 
     ``better_when_early`` is the share of early closes that ended above holding, net.
@@ -302,7 +373,7 @@ def compare_exits(trades: pd.DataFrame, spec: IndexSpec) -> pd.DataFrame:
                 row[f"{name}_gap"] = float(gap.mean())
                 row[f"{name}_gap_lo"], row[f"{name}_gap_hi"] = _ci(draws, spec.ci)
                 row[f"{name}_gap_lo_corr"], row[f"{name}_gap_hi_corr"] = _ci(
-                    draws, _corrected_ci(spec)
+                    draws, _corrected_ci(spec, m)
                 )
             rows.append(row)
     return pd.DataFrame(rows)
@@ -345,11 +416,11 @@ def pass_rule(cells: pd.DataFrame, *, min_trades: int | None = None) -> pd.DataF
     return pd.DataFrame(rows)
 
 
-def summarize_cells(trades: pd.DataFrame, spec: IndexSpec) -> pd.DataFrame:
-    """One row per cell and fill level; returns in % of max loss."""
+def summarize_cells(trades: pd.DataFrame, spec: IndexSpec, m: int) -> pd.DataFrame:
+    """One row per cell and fill level; returns in % of max loss, corrected for *m* versions."""
     if trades.empty:
         return pd.DataFrame()
-    level = _corrected_ci(spec)
+    level = _corrected_ci(spec, m)
     t = trades.copy()
     for c in ("pnl_mid", "cost", "pnl_net", "pnl_delta_adj", "pnl_carry_adj"):
         t[f"r_{c}"] = 100.0 * t[c] / t["max_loss"]
@@ -392,6 +463,8 @@ def summarize_cells(trades: pd.DataFrame, spec: IndexSpec) -> pd.DataFrame:
             row[name] = float(g[col].mean())
             row[f"{name}_lo"], row[f"{name}_hi"] = _ci(draws, spec.ci)
             row[f"{name}_lo_corr"], row[f"{name}_hi_corr"] = _ci(draws, level)
+        se = float(g["r_pnl_delta_adj"].std(ddof=1)) / math.sqrt(len(g))
+        row["luck"] = expected_best(m) * se
         year = pd.to_datetime(g["entry_date"]).dt.year
         for name in ("net", "delta_adj"):
             by_year = g.groupby(year)[f"r_pnl_{name}"].mean()
@@ -524,9 +597,13 @@ def render_index_report(
         f"{meta['trades']} trades.",
         f"- Spec `{meta['spec_hash'][:12]}`, code `{meta['git_sha'][:12]}`, inputs "
         f"`{meta['inputs_sha256'][:12]}`.",
-        f"- **Cells: {meta['cells']}** in this run, {meta['prior_cells']} counted from earlier "
-        f"runs. Correction: Bonferroni, so the corrected {ci} CI is a "
-        f"{meta['corrected_ci']:.3%} interval.",
+        f"- **Cells: {meta['cells']}** in this run. **Versions counted so far: "
+        f"{meta['versions_counted']}** (trial log). Correction: Bonferroni, so the corrected "
+        f"{ci} CI is a {meta['corrected_ci']:.3%} interval.",
+        f"- **Best result expected from luck alone:** {meta['expected_best_se']:.2f} standard "
+        f"errors above zero, for the best of {meta['versions_counted']} versions without an "
+        "edge. The `luck` column gives it for each cell. Similar versions make the true figure "
+        "lower; overlapping trades make it higher.",
         f"- CI: bootstrap over blocks of {meta['block_months']} entry month(s), "
         f"{meta['resamples']} resamples, seed {meta['seed']}.",
         "",
@@ -536,6 +613,12 @@ def render_index_report(
         "credits those shares with dividends and charges them the T-bill rate.",
         "",
     ]
+    sealed = meta["spec"].get("sealed_read") or {}
+    if sealed:
+        lines[4:4] = [
+            f"**Sealed read** of `{sealed['strategy']}`. Approval: {sealed['approval']}",
+            "",
+        ]
     rows = [
         [
             c.underlying,
@@ -550,6 +633,7 @@ def render_index_report(
             f"{c.delta_adj:+.1f}",
             f"[{c.delta_adj_lo:+.1f}, {c.delta_adj_hi:+.1f}]",
             f"[{c.delta_adj_lo_corr:+.1f}, {c.delta_adj_hi_corr:+.1f}]",
+            "-" if math.isnan(c.luck) else f"{c.luck:+.1f}",
             f"{c.carry_adj:+.1f}",
             f"{c.bench_spy:+.1f}",
             f"{c.bench_tbill:+.2f}",
@@ -569,12 +653,15 @@ def render_index_report(
         "delta-adj",
         f"{ci} CI",
         "corrected CI",
+        "luck",
         "carry-adj",
         "SPY shares",
         "T-bill",
     ]
     lines += _table(head, rows) if rows else ["No trades."]
-    if rows:
+    if sealed.get("descriptive"):
+        lines += ["", "**Descriptive read (D200): counted, and nothing in it can pass.**"]
+    elif rows:
         fewest = meta["spec"]["min_trades"]
         lines += [
             "",
@@ -630,76 +717,116 @@ def render_index_report(
     return "\n".join(lines)
 
 
+def result_hash(book: pd.DataFrame) -> str:
+    """Hash of what a study found: each trade of each cell, and how it ended.
+
+    Every statistic follows from these columns, so a report can gain a figure without
+    changing the hash of an old study.
+    """
+    if book.empty:
+        return document_hash([])
+    t = book.sort_values(["underlying", "strategy", "x", "entry_date"], kind="stable")
+    cols = [t[c].astype(str) for c in ("underlying", "strategy", "entry_date", "exit_date")]
+    # To a millionth of a dollar; adding 0.0 turns -0.0 into 0.0.
+    nums = ("x", "max_loss", "pnl_net", "pnl_delta_adj")
+    cols += [t[c].astype(float).round(6) + 0.0 for c in nums]
+    return document_hash([list(r) for r in zip(*(c.tolist() for c in cols), strict=True)])
+
+
+def _window(spec: IndexSpec, years: DataYears) -> tuple[dt.date, dt.date]:
+    if years == "dev":
+        return spec.dev_start, spec.dev_end
+    if years == "validation":
+        return VALIDATION_START, DEV_START - dt.timedelta(days=1)
+    if spec.holdout_end is None:
+        msg = "a holdout read needs holdout_end in the spec, so a rerun reads the same days"
+        raise StudyRefusedError(msg)
+    return HOLDOUT_START, spec.holdout_end
+
+
 def run_index_study(
-    spec: IndexSpec,
+    spec_file: Path,
     data_dir: Path,
     out_dir: Path,
     *,
     cost: CostModel,
     now: dt.datetime,
-    git_sha: str,
-    holdout: bool = False,
+    trials: TrialLog,
+    years: DataYears = "dev",
 ) -> Path:
-    """Simulate, summarise and write one run; returns its directory.
+    """Register, simulate, summarise and write one run; returns its directory.
 
-    Dev runs are unlimited. The holdout is read once for the whole index track (D146): any
-    holdout line in ``<out_dir>/ledger.jsonl`` refuses the next one, whatever the spec.
+    :mod:`arc.research.trials` decides whether the run may happen, and how many versions its
+    intervals allow for.
     """
-    check_resamples(spec)
-    ledger = out_dir / "ledger.jsonl"
-    done = [e for e in read_index_ledger(ledger) if e.phase == "holdout"]
-    if holdout and done:
-        msg = f"the index holdout was already read by {done[0].name!r} on {done[0].at:%Y-%m-%d}"
+    spec = read_index_spec(spec_file)
+    start, end = _window(spec, years)
+    check_entry_window(start, end, years=years)
+    h = spec_hash(spec)
+    if spec.prior_cells and not trials.read().study(h, years):
+        msg = "prior_cells is retired: leave it out, the trial log counts earlier versions"
         raise StudyRefusedError(msg)
-    if not holdout:
-        check_entry_window(spec.dev_start, spec.dev_end, holdout=False)
-    data = IndexData(data_dir, holdout=holdout)
-    if holdout:
-        start = HOLDOUT_START
-        end = spec.holdout_end or max(data.closes("SPY").index)
-    else:
-        start, end = spec.dev_start, spec.dev_end
-    check_entry_window(start, end, holdout=holdout)
+    data = IndexData(data_dir, years=years)
+    run_dir = out_dir / f"{spec.name}-{years}-{h[:12]}-{now:%Y%m%dT%H%M%S}"
+    result_file = f"{run_dir.name}/summary.json"
+    m = trials.register(
+        study=spec.name,
+        spec_file=spec_file,
+        spec_hash=h,
+        cells=study_cells(spec, start, end),
+        years=years,
+        start=start,
+        end=end,
+        now=now,
+        read="returns, win rate, drawdown",
+        result_file=result_file,
+        sealed=spec.sealed_read,
+        check=lambda total: check_resamples(spec, total),
+    )
     entries = weekly_entries(start, end)
     trades, skips = simulate(data, spec, entries, cost=cost)
     decisions = decide_entries(data, spec, entries)
-    cells = summarize_cells(with_rules(trades, decisions), spec)
-    gaps = compare_rules(trades, decisions, spec)
-    exits = compare_exits(trades, spec)
-    phase: Literal["dev", "holdout"] = "holdout" if holdout else "dev"
-    h = spec_hash(spec)
-    n_trades = 0 if trades.empty else int(trades["trade_id"].nunique())
-    entry = IndexLedgerEntry(
-        at=now,
-        name=spec.name,
+    book = with_rules(trades, decisions)
+    # A sealed read counts as spent before anything readable is written.
+    found = result_hash(book)
+    trials.record_result(
         spec_hash=h,
-        phase=phase,
-        start=start,
-        end=end,
-        cells=n_cells(spec),
-        trades=n_trades,
-        git_sha=git_sha,
+        years=years,
+        now=now,
         inputs_sha256=data.inputs_sha256,
+        result_sha256=found,
+        result_file=result_file,
     )
+    cells = summarize_cells(book, spec, m)
+    gaps = compare_rules(trades, decisions, spec, m)
+    exits = compare_exits(trades, spec, m)
     meta = {
-        **entry.model_dump(mode="json"),
+        "at": now.isoformat(),
+        "name": spec.name,
+        "spec_hash": h,
+        "phase": years,
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "cells": n_cells(spec),
+        "trades": 0 if trades.empty else int(trades["trade_id"].nunique()),
+        "git_sha": trials.git_sha(),
+        "inputs_sha256": data.inputs_sha256,
+        "result_sha256": found,
         "question": spec.question,
         "entry_days": len(entries),
-        "prior_cells": spec.prior_cells,
+        "versions_counted": m,
+        "prior_cells": m - n_cells(spec),
+        "expected_best_se": expected_best(m),
         "correction": "bonferroni",
         "ci": spec.ci,
-        "corrected_ci": _corrected_ci(spec),
+        "corrected_ci": _corrected_ci(spec, m),
         "block_months": spec.block_months,
         "resamples": spec.resamples,
         "seed": spec.seed,
         "spec": spec.model_dump(mode="json", by_alias=True),
         "costs": cost.model_dump(mode="json", exclude={"slippage_frac"}),
     }
-    run_dir = out_dir / f"{spec.name}-{phase}-{h[:12]}-{now:%Y%m%dT%H%M%S}"
     run_dir.mkdir(parents=True)
-    # The holdout counts as spent before anything readable is written.
-    with ledger.open("a") as fh:
-        fh.write(entry.model_dump_json() + "\n")
     trades.to_parquet(run_dir / "trades.parquet", index=False)
     skips.to_csv(run_dir / "skips.csv", index=False)
     payload = {**meta, "results": json.loads(cells.to_json(orient="records") or "[]")}

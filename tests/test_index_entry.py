@@ -17,7 +17,6 @@ from arc.research.report import (
     compare_rules,
     live_drawdown,
     n_cells,
-    run_index_study,
     summarize_cells,
 )
 from arc.research.simulate import (
@@ -29,7 +28,8 @@ from arc.research.simulate import (
     weekly_entries,
 )
 from arc.utils.calendar import sessions_between
-from tests.test_index_study import COST, DAY, NOW, _spec, _write
+from tests.research_log import run_study
+from tests.test_index_study import COST, DAY, _spec, _write
 
 REPO = Path(__file__).resolve().parent.parent
 FRESH = {"daily_close_sessions": 0, "minute_1": "3m", "quote": "1m"}
@@ -104,7 +104,7 @@ def test_index_closes_hide_2024_without_the_holdout_flag(tmp_path: Path) -> None
     last = HOLDOUT_START - dt.timedelta(days=3)
     write_index_closes(root, "VIX", {last: 13.0, HOLDOUT_START: 14.0})
     assert list(IndexData(root).index_closes("VIX").index) == [last]
-    assert len(IndexData(root, holdout=True).index_closes("VIX")) == 2
+    assert len(IndexData(root, years="holdout").index_closes("VIX")) == 2
 
 
 def test_run_adds_a_filtered_copy_per_rule(tmp_path: Path) -> None:
@@ -115,7 +115,7 @@ def test_run_adds_a_filtered_copy_per_rule(tmp_path: Path) -> None:
         entry_rules=_rules(term="vix_term_slope_pct > 0", inverted="vix_term_slope_pct < 0"),
     )
     assert n_cells(spec) == 3
-    run = run_index_study(spec, root, tmp_path / "o", cost=COST, now=NOW, git_sha="x")
+    run = run_study(spec, root, tmp_path / "o", cost=COST)
     report = (run / "report.md").read_text()
     assert "bull_put_d30_w5_dte14+term" in report
     assert "fired against skipped" in report
@@ -164,7 +164,7 @@ def _rule_spec() -> IndexSpec:
 def test_a_rule_that_skips_the_losses_beats_its_rotations() -> None:
     fired = np.arange(200) % 7 != 0
     book = _book(np.where(fired, 20.0, -100.0))
-    row = compare_rules(book, _decisions(book, fired), _rule_spec()).iloc[0]
+    row = compare_rules(book, _decisions(book, fired), _rule_spec(), 2).iloc[0]
     assert (row["fired"], row["skipped"]) == (171, 29)
     assert row["delta_adj_fired"] == pytest.approx(10.0)
     assert row["delta_adj_skipped"] == pytest.approx(-50.0)
@@ -179,7 +179,7 @@ def test_a_rule_that_only_trades_less_shows_no_gap() -> None:
     rng = np.random.default_rng(3)
     fired = np.arange(200) % 8 < 4
     book = _book(rng.normal(5.0, 60.0, 200))
-    row = compare_rules(book, _decisions(book, fired), _rule_spec()).iloc[0]
+    row = compare_rules(book, _decisions(book, fired), _rule_spec(), 2).iloc[0]
     assert row["delta_adj_gap_lo"] < 0 < row["delta_adj_gap_hi"]
     assert row["delta_adj_gap_lo_corr"] < row["delta_adj_gap_lo"]
     assert 0.05 < row["rot_return"] < 0.95
@@ -191,7 +191,7 @@ def test_a_rule_that_only_trades_less_shows_no_gap() -> None:
 
 def test_a_rule_that_always_fires_has_nothing_to_compare() -> None:
     book = _book(np.full(60, 5.0))
-    row = compare_rules(book, _decisions(book, np.ones(60, dtype=bool)), _rule_spec()).iloc[0]
+    row = compare_rules(book, _decisions(book, np.ones(60, dtype=bool)), _rule_spec(), 2).iloc[0]
     assert row["skipped"] == 0
     assert np.isnan([row["delta_adj_gap"], row["delta_adj_gap_lo"], row["rot_return"]]).all()
 
@@ -199,7 +199,7 @@ def test_a_rule_that_always_fires_has_nothing_to_compare() -> None:
 def test_filtered_rows_equal_the_fired_trades() -> None:
     book = _book(np.arange(100.0))
     fired = np.arange(100) >= 50
-    cells = summarize_cells(with_rules(book, _decisions(book, fired)), _rule_spec())
+    cells = summarize_cells(with_rules(book, _decisions(book, fired)), _rule_spec(), 2)
     rows = cells.set_index("strategy")
     assert rows.loc["s", "n"] == 100
     assert rows.loc["s+r", "n"] == 50

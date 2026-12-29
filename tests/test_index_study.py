@@ -17,12 +17,11 @@ from arc.data.history.store import ParquetHistoryStore
 from arc.research.data import HOLDOUT_START, IndexData, StudyRefusedError, check_entry_window
 from arc.research.report import (
     check_resamples,
+    expected_best,
     live_drawdown,
     month_bootstrap,
     n_cells,
     pass_rule,
-    read_index_ledger,
-    run_index_study,
     summarize_cells,
 )
 from arc.research.simulate import (
@@ -39,6 +38,7 @@ from arc.research.simulate import (
 )
 from arc.utils.calendar import ET, sessions_between
 from tests.backtest_data_fixtures import synth_rows, write_history, write_underlying
+from tests.research_log import commit, log_lines, run_study, trial_log, write_spec
 
 REPO = Path(__file__).resolve().parent.parent
 DAY = dt.date(2023, 3, 6)  # a Monday; synthetic expiries sit 4, 11, 25 and 39 days out
@@ -363,20 +363,20 @@ def test_2024_entries_are_refused_without_the_holdout_flag(tmp_path: Path) -> No
     assert locked.closes("SPY").empty
     out = tmp_path / "out"
     with pytest.raises(StudyRefusedError):
-        run_index_study(_spec(dev_end=HOLDOUT_START), root, out, cost=COST, now=NOW, git_sha="x")
+        run_study(_spec(dev_end=HOLDOUT_START), root, out, cost=COST)
     assert not out.exists()
-    trades, _ = simulate(IndexData(root, holdout=True), _spec(), [day], cost=COST)
+    trades, _ = simulate(IndexData(root, years="holdout"), _spec(), [day], cost=COST)
     assert set(trades["entry_date"]) == {day}
 
 
 def test_entry_window_edges() -> None:
     last = HOLDOUT_START - dt.timedelta(days=1)
-    check_entry_window(dt.date(2020, 1, 1), last, holdout=False)
-    check_entry_window(HOLDOUT_START, HOLDOUT_START, holdout=True)
+    check_entry_window(dt.date(2020, 1, 1), last, years="dev")
+    check_entry_window(HOLDOUT_START, HOLDOUT_START, years="holdout")
     with pytest.raises(StudyRefusedError):
-        check_entry_window(last, HOLDOUT_START, holdout=False)
+        check_entry_window(last, HOLDOUT_START, years="dev")
     with pytest.raises(StudyRefusedError):
-        check_entry_window(last, HOLDOUT_START, holdout=True)
+        check_entry_window(last, HOLDOUT_START, years="holdout")
 
 
 def test_dev_entry_that_settles_in_2024_is_skipped(tmp_path: Path) -> None:
@@ -390,12 +390,12 @@ def test_dev_entry_that_settles_in_2024_is_skipped(tmp_path: Path) -> None:
 def test_holdout_is_read_once_for_the_whole_track(tmp_path: Path) -> None:
     root = _write(tmp_path / "d", entry=dt.date(2024, 1, 2))
     out = tmp_path / "out"
-    spec = _spec(holdout_end=dt.date(2024, 1, 3))
-    run_index_study(spec, root, out, cost=COST, now=NOW, git_sha="x", holdout=True)
-    assert [e.phase for e in read_index_ledger(out / "ledger.jsonl")] == ["holdout"]
-    other = _spec(name="other", holdout_end=dt.date(2024, 1, 3))
+    sealed = {"years": "holdout", "strategy": "s1.v1", "approval": "synthetic test data"}
+    kw = {"holdout_end": dt.date(2024, 1, 3), "sealed_read": sealed}
+    run_study(_spec(**kw), root, out, cost=COST, years="holdout")
+    assert {x["data_years"] for x in log_lines(tmp_path / "repo")} == {"holdout"}
     with pytest.raises(StudyRefusedError, match="already read by 't'"):
-        run_index_study(other, root, out, cost=COST, now=NOW, git_sha="x", holdout=True)
+        run_study(_spec(name="other", **kw), root, out, cost=COST, years="holdout")
 
 
 # --- statistics and report -------------------------------------------------
@@ -417,9 +417,9 @@ def test_cell_count_correction_and_resample_floor() -> None:
     one = _spec(widths=[5, 3], dte_targets=[14, 30])
     three = _spec(underlyings=["SPY", "QQQ", "IWM"], widths=[5, 3], dte_targets=[14, 30])
     assert (n_cells(one), n_cells(three)) == (4, 16)  # 12 cells + 4 pooled rows
-    check_resamples(one)
-    with pytest.raises(ValueError, match="resamples >="):
-        check_resamples(_spec(prior_cells=500))
+    check_resamples(one, 4)
+    with pytest.raises(StudyRefusedError, match="resamples >="):
+        check_resamples(one, 501)
 
 
 def _position(entry: int, exit_: int, marks: list[float], pnl: float) -> dict[str, object]:
@@ -508,7 +508,8 @@ def test_corrected_interval_contains_the_plain_one() -> None:
     ]
     trades["exit_date"] = trades["entry_date"]
     trades["marks"] = [[] for _ in range(n)]
-    row = summarize_cells(trades, _spec(prior_cells=9, resamples=5000)).iloc[0]
+    row = summarize_cells(trades, _spec(resamples=5000), 10).iloc[0]
+    assert row["luck"] == pytest.approx(expected_best(10) * pnl.std(ddof=1) / 2 / n**0.5)
     assert row["net"] == pytest.approx(pnl.mean() / 2)
     assert row["avg_win"] == pytest.approx(pnl[pnl > 0].mean() / 2)
     assert row["avg_loss"] == pytest.approx(pnl[pnl <= 0].mean() / 2)
@@ -522,19 +523,19 @@ def test_run_writes_a_reproducible_report(tmp_path: Path) -> None:
     root = _write(tmp_path / "d")
     spec = _spec(dev_start=DAY, dev_end=DAY)
     a, b = (
-        run_index_study(
-            spec, root, tmp_path / "out", cost=COST, now=NOW + dt.timedelta(hours=h), git_sha="abc"
-        )
+        run_study(spec, root, tmp_path / "out", cost=COST, now=NOW + dt.timedelta(hours=h))
         for h in (0, 1)
     )
     report = (a / "report.md").read_text()
     assert report == (b / "report.md").read_text()
     assert "**Cells: 1**" in report
     assert "Bonferroni" in report
+    assert "Versions counted so far: 1**" in report
+    assert "expected from luck alone" in report
     summary = json.loads((a / "summary.json").read_text())
     assert (summary["cells"], summary["correction"]) == (1, "bonferroni")
     assert summary["spec_hash"] == spec_hash(spec)
-    assert len(read_index_ledger(tmp_path / "out" / "ledger.jsonl")) == 2
+    assert [x["kind"] for x in log_lines(tmp_path / "repo")] == ["cell", "result"]
 
 
 def test_missing_rate_or_dividend_inputs_fail_loudly(tmp_path: Path) -> None:
@@ -576,20 +577,25 @@ def test_committed_specs_load_and_have_enough_resamples() -> None:
         spec = read_index_spec(p)
         assert spec.name == p.stem
         assert spec.dev_end < HOLDOUT_START
-        check_resamples(spec)
+        check_resamples(spec, n_cells(spec) + spec.prior_cells)
 
 
-def test_cli_runs_and_reports_a_refusal(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_runs_and_reports_a_refusal(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
     from arc.research.cli import run_index as run_index_cli
 
     root = _write(tmp_path / "d")
-    path = tmp_path / "t.yaml"
-    spec = _spec(dev_start=DAY, dev_end=DAY).model_dump(mode="json")
-    path.write_text(json.dumps(spec))
-    args = argparse.Namespace(spec=path, data_dir=root, out=tmp_path / "o", holdout=False)
+    log = trial_log(tmp_path / "repo")
+    monkeypatch.setattr("arc.research.cli.TrialLog.default", lambda: log)
+    path = write_spec(log.root, _spec(dev_start=DAY, dev_end=DAY))
+    commit(log.root)
+    args = argparse.Namespace(
+        spec=path, data_dir=root, out=tmp_path / "o", holdout=False, validation=False
+    )
     assert run_index_cli(args) == 0
     assert "report.md" in capsys.readouterr().out
-    path.write_text(json.dumps({**spec, "dev_end": "2024-06-28"}))
+    write_spec(log.root, _spec(dev_start=DAY, dev_end=dt.date(2024, 6, 28)))
     assert run_index_cli(args) == 2
     assert "D146" in capsys.readouterr().err
 
@@ -605,7 +611,7 @@ def test_reprice_script_agrees_and_catches_a_wrong_figure(tmp_path: Path) -> Non
         dev_start=DAY,
         dev_end=DAY,
     )
-    run = run_index_study(spec, root, tmp_path / "o", cost=load_cost_model(), now=NOW, git_sha="x")
+    run = run_study(spec, root, tmp_path / "o", cost=load_cost_model())
     argv = [str(run), "--data-dir", str(root)]
     assert main(argv) == 0
     trades = pd.read_parquet(run / "trades.parquet")

@@ -77,7 +77,7 @@ def decide_entries(data: IndexData, spec: IndexSpec, entries: Sequence[dt.date])
     if spec.entry_rules is None:
         return pd.DataFrame()
     if entries:
-        check_entry_window(min(entries), max(entries), holdout=data.holdout)
+        check_entry_window(min(entries), max(entries), years=data.years)
     spy = data.closes("SPY")
     before = data.index_closes("SPY")
     spy = pd.concat([before[pd.Index(before.index) < min(spy.index)], spy])

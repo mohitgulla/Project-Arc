@@ -1,7 +1,9 @@
-"""Read-only study inputs, and the lock on 2024+ data (D146).
+"""Read-only study inputs, and the locks on 2010-2019 and 2024+ data (D146, D200).
 
-**Holdout guard.** Data from 2024-01-01 on is not opened without ``holdout=True``: not as an
-entry, a mark or a settlement.
+**Data years.** ``dev`` is 2020-2023, ``validation`` 2010-2019 and ``holdout`` 2024+. Data from
+2024-01-01 on is not opened without ``years="holdout"``: not as an entry, a mark or a
+settlement. Option quotes before 2020 need ``years="validation"``; closes do not, because the
+rules of a 2020 entry read them.
 """
 
 from __future__ import annotations
@@ -20,9 +22,22 @@ from arc.research.closes import UnderlyingStore, index_path, read_index_closes
 from arc.research.quotes import quote_marks
 from arc.utils.hashing import document_hash
 
-__all__ = ["HOLDOUT_START", "IndexData", "RateCurve", "StudyRefusedError", "check_entry_window"]
+__all__ = [
+    "DEV_START",
+    "HOLDOUT_START",
+    "VALIDATION_START",
+    "DataYears",
+    "IndexData",
+    "RateCurve",
+    "StudyRefusedError",
+    "check_entry_window",
+]
 
-#: D146: fixed in code, not a spec field, so no spec can move it.
+DataYears = Literal["dev", "validation", "holdout"]
+
+#: D146, D200: fixed in code, not spec fields, so no spec can move them.
+VALIDATION_START = dt.date(2010, 1, 1)
+DEV_START = dt.date(2020, 1, 1)
 HOLDOUT_START = dt.date(2024, 1, 1)
 PROVIDER = "thetadata"
 #: ``date``, ``rate`` as a decimal.
@@ -73,22 +88,29 @@ class RateCurve:
         return self.flat if past.empty else float(past.iloc[-1])
 
 
-def check_entry_window(start: dt.date, end: dt.date, *, holdout: bool) -> None:
-    """Refuse a dev window that reaches 2024, or a holdout window that starts before it."""
-    if not holdout and end >= HOLDOUT_START:
+def check_entry_window(start: dt.date, end: dt.date, *, years: DataYears) -> None:
+    """Refuse entries outside the data years they are declared for."""
+    if years != "holdout" and end >= HOLDOUT_START:
         msg = f"entries up to {end} need the holdout flag: {HOLDOUT_START} on is locked (D146)"
         raise StudyRefusedError(msg)
-    if holdout and start < HOLDOUT_START:
+    if years == "holdout" and start < HOLDOUT_START:
         msg = f"a holdout window starts on or after {HOLDOUT_START}, got {start}"
+        raise StudyRefusedError(msg)
+    if years == "dev" and start < DEV_START:
+        msg = f"entries from {start} need the validation flag: dev starts {DEV_START} (D200)"
+        raise StudyRefusedError(msg)
+    if years == "validation" and not VALIDATION_START <= start <= end < DEV_START:
+        msg = f"a validation window lies in 2010-2019, got {start} to {end}"
         raise StudyRefusedError(msg)
 
 
 class IndexData:
-    """Read-only inputs under one data dir; without *holdout* it never serves 2024+."""
+    """Read-only inputs under one data dir; it never serves years locked for *years*."""
 
-    def __init__(self, data_dir: Path | str, *, holdout: bool = False) -> None:
+    def __init__(self, data_dir: Path | str, *, years: DataYears = "dev") -> None:
         self.data_dir = Path(data_dir)
-        self.holdout = holdout
+        self.years = years
+        self.holdout = years == "holdout"
         self.store = ParquetHistoryStore(self.data_dir)
         self._underlying = UnderlyingStore(self.data_dir)
         self._closes: dict[str, pd.Series] = {}
@@ -123,6 +145,9 @@ class IndexData:
 
     def raw_day(self, ticker: str, day: dt.date) -> pd.DataFrame:
         self._guard(day)
+        if day < DEV_START and self.years != "validation":
+            msg = f"{day}: option quotes before {DEV_START} are locked (D200)"
+            raise StudyRefusedError(msg)
         path = self.store.path_for(PROVIDER, ticker, day)
         if path.is_file():
             self._note(path)

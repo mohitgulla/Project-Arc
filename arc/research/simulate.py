@@ -37,8 +37,8 @@ Per trade and fill level (dollars, one contract), with ``D`` = net entry delta x
 ``marks``              ``pnl_mid`` at each close between entry and exit (NaN = unmarked)
 =====================  ==========================================================
 
-**Holdout guard** (D146): :mod:`arc.research.data` refuses 2024+ data. A dev entry that would
-expire in 2024 is therefore skipped and counted (``settles_in_holdout``).
+**Locked years** (D146, D200): :mod:`arc.research.data` refuses 2024+ data. A dev entry that
+would expire in 2024 is therefore skipped and counted (``settles_in_holdout``).
 """
 
 from __future__ import annotations
@@ -47,12 +47,19 @@ import datetime as dt
 import math
 from collections import Counter
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import numpy as np
 import pandas as pd
 import structlog
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from arc.research.data import HOLDOUT_START, IndexData, check_entry_window
 from arc.research.legs import (
@@ -85,11 +92,13 @@ __all__ = [
     "ExitPolicy",
     "IndexSpec",
     "IndexStructure",
+    "SealedRead",
     "implied_forward",
     "read_index_spec",
     "pick_expiry",
     "pick_spread",
     "simulate",
+    "spec_doc",
     "spec_hash",
     "weekly_entries",
 ]
@@ -175,6 +184,28 @@ class Cell(BaseModel):
         return f"{s.kind}_{side}d{s.delta * 100:g}_w{self.width:g}_dte{self.dte}{tail}"
 
 
+class SealedRead(BaseModel):
+    """The owner's approval to read 2010-2019 or 2024+ once (D200, :mod:`arc.research.trials`)."""
+
+    model_config = _FORBID
+
+    years: Literal["validation", "holdout"]
+    strategy: str = Field(..., pattern=r"^[a-z0-9][a-z0-9.-]*$", description="e.g. s1.v1")
+    approval: Annotated[str, StringConstraints(strip_whitespace=True, min_length=10)] = Field(
+        ..., description="Where the owner approved it: date and card, thread or PR"
+    )
+    descriptive: bool = Field(
+        False, description="Counted, but cannot pass and takes none of the three reads"
+    )
+
+    @model_validator(mode="after")
+    def _one_holdout(self) -> SealedRead:
+        if self.descriptive and self.years == "holdout":
+            msg = "the one holdout read cannot be descriptive"
+            raise ValueError(msg)
+        return self
+
+
 class IndexSpec(BaseModel):
     """``config/index_studies/<name>.yaml``; hash-locked by :func:`spec_hash`."""
 
@@ -200,17 +231,18 @@ class IndexSpec(BaseModel):
     max_loss_cap: float | None = Field(500.0, gt=0.0, description="$ per contract (live cap)")
     dev_start: dt.date = dt.date(2020, 1, 1)
     dev_end: dt.date = dt.date(2023, 12, 31)
-    holdout_end: dt.date | None = Field(None, description="None = last settled session")
+    holdout_end: dt.date | None = Field(None, description="Required for a holdout read")
     ci: float = Field(0.90, gt=0.0, lt=1.0)
     resamples: int = Field(50_000, ge=100)
     block_months: int = Field(1, ge=1, description="Consecutive entry months per block")
     seed: int = 7
     prior_cells: int = Field(
-        0, ge=0, description="Cells already viewed in earlier runs, added to the correction"
+        0, ge=0, description="Old specs only: the count now comes from the trial log (E33.2)"
     )
     min_trades: int | None = Field(
         None, ge=1, description="Pass rule: a cell with fewer trades cannot pass (E30.9)"
     )
+    sealed_read: SealedRead | None = Field(None, description="Needed outside 2020-2023")
 
     @field_validator("underlyings", "widths", "dte_targets", "fills", "structures")
     @classmethod
@@ -303,13 +335,17 @@ def read_index_spec(path: Path | str) -> IndexSpec:
     return IndexSpec.model_validate(safe_load(Path(path).read_text()))
 
 
-def spec_hash(spec: IndexSpec) -> str:
+def spec_doc(spec: IndexSpec) -> dict[str, Any]:
     doc = spec.model_dump(mode="json", by_alias=True)
     # Fields added later are left out when unset, so older specs keep their hash.
-    for key in ("entry_rules", "exit_rules", "min_trades"):
+    for key in ("entry_rules", "exit_rules", "min_trades", "sealed_read"):
         if doc[key] is None:
             del doc[key]
-    return document_hash(doc)
+    return doc
+
+
+def spec_hash(spec: IndexSpec) -> str:
+    return document_hash(spec_doc(spec))
 
 
 # ---------------------------------------------------------------------------
@@ -685,7 +721,7 @@ def simulate(
     days without a trade by reason. Entries plus skips always equal the entry days.
     """
     if entries:
-        check_entry_window(min(entries), max(entries), holdout=data.holdout)
+        check_entry_window(min(entries), max(entries), years=data.years)
     rows: list[dict[str, Any]] = []
     skips: Counter[tuple[str, str, str]] = Counter()
     cells = spec.cells()
