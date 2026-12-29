@@ -1,0 +1,42 @@
+# Which strategy versions run, where, and how big (E34.6). **Owner-only:** the owner approves
+# every change by merging its PR. A stage or limit change does not change a strategy's hash.
+#
+#   hash      the content of config/strategies/<label>.yaml the owner approved. A file with any
+#             other hash does not run, in the engine or in a backtest: it needs a new version.
+#             `arc engine strategies` prints it.
+#   stage     shadow | paper | live. A new version starts in shadow. At most one strategy each
+#             on paper and live. Live also needs the date lock passed and the owner's switch on.
+#   account   none (shadow) | alpaca-paper | robinhood
+#   limits    account_usd: what results are measured against. max_open: spreads open at once.
+#             Ceilings are in arc/strategies/stages.py: $500 a trade; 4 full-size spreads in
+#             shadow, 2 on paper, 2 live (start live with 1, D205).
+#   approval  {by, at}: needed above shadow
+#
+# S0 is a benchmark: it is never traded, so it is not listed.
+
+strategies:
+  s1.v1:
+    hash: e46bbf5f07924a7ec50af2aaa1b9dfe7d3c3c8f67e4bf8e5b979b3a241253775
+    stage: shadow
+    account: none
+    limits: {account_usd: 5000, max_loss_per_trade_usd: 500, max_open: 4}
+  s2.v1:
+    hash: 5ab349bde36afe320d2f09726591b96c62221d5bdbd3b33887721b6d8f0fed97
+    stage: shadow
+    account: none
+    limits: {account_usd: 5000, max_loss_per_trade_usd: 500, max_open: 4}
+  s3.v1:
+    hash: 977b83db465acb1aed7258177c51145a71abb09ca00bd870a5a4cc0200bd43c0
+    stage: shadow
+    account: none
+    limits: {account_usd: 5000, max_loss_per_trade_usd: 500, max_open: 4}
+  s4.v1:
+    hash: c327babcddc9b32d493134657dae773a6dd336a08408180e0561efdc9ee746e3
+    stage: shadow
+    account: none
+    limits: {account_usd: 5000, max_loss_per_trade_usd: 500, max_open: 4}
+  s5.v1:
+    hash: 92e375dabf4380a026db92b014b4c97b38e9805ef10a2a832523da13d40e8b60
+    stage: shadow
+    account: none
+    limits: {account_usd: 5000, max_loss_per_trade_usd: 500, max_open: 20}  # 20 x 0.2 = 4

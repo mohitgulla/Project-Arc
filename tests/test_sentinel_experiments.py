@@ -13,6 +13,7 @@ import datetime as _dt
 import importlib.util
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -20,11 +21,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from hypothesis import given, settings
 
 from arc.experiments.models import Area
 from arc.experiments.store import ExperimentStore
 from arc.store.migrate import migrate
 from tests import experiment_fixtures as fx
+from tests.lane_bodies import ANY_BODY, BODIES, load_check
 
 REPO = Path(__file__).resolve().parents[1]
 SENTINEL = REPO / "hermes" / "sentinel"
@@ -43,6 +46,7 @@ def _load() -> Any:
 
 
 se = _load()
+lane = load_check()
 
 
 def _registry(tmp_path: Path, *, wal: bool = False) -> tuple[Path, dict[str, str]]:
@@ -300,11 +304,11 @@ def test_config_value_changes_parser() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 3. strategy-lane citations (E10.7; XP-advisory per D86 / E21.1)
+# 3. strategy-lane commits (D86): the reading before E34.6, then Study: / Fix:
 # ---------------------------------------------------------------------------
 
 
-def test_lane_citations_from_commit_and_pr_body(tmp_path: Path) -> None:
+def test_lane_citations_before_e34_6(tmp_path: Path) -> None:
     repo = Repo(tmp_path / "r")
     base = repo.commit({"README.md": "x"}, "init", NOW - _dt.timedelta(days=9))
     t = NOW - _dt.timedelta(days=5)
@@ -332,6 +336,149 @@ def test_lane_citations_from_commit_and_pr_body(tmp_path: Path) -> None:
     text = se.render([], [], out, "areas", [], [])
     assert "NO XP-ADVISORY" in text and "NOT IN REGISTRY: XP-9" in text
     assert "XP-advisory: none" in text and "(pre-D86 line)" in text
+    assert "NO STUDY OR FIX" not in text
+
+
+S1 = "config/strategies/s1.v1.yaml"
+STAGES = "config/strategy_stages.yaml"
+OLD_LANE = "strategy_paths:\n  - arc/scanner/*  # old\n  - config/exits.yaml\n"
+NEW_LANE = (REPO / "config" / "strategy_lane.yaml").read_text()
+
+
+class LaneRepo(Repo):
+    """A repository in which E34.6 has landed after one older commit."""
+
+    def __init__(self, root: Path) -> None:
+        super().__init__(root)
+        self.at = NOW - _dt.timedelta(days=5)
+        self.base = self.commit({se.LANE_FILE: OLD_LANE}, "init", self.at)
+        self.commit({"config/exits.yaml": "a: 0\n"}, "E33.1: before the rule", self.at)
+        self.commit({se.LANE_FILE: NEW_LANE, S1: "a: 1\n"}, "E34.6: x (#423)", self.at)
+
+    def add(self, files: dict[str, str], message: str) -> None:
+        self.commit(files, message, self.at)
+
+    def section(self, bodies: dict[int, str | None] | None = None) -> dict[str, str]:
+        """Section 3 of the real report: ``{card id: line}``, other lines under ``""``."""
+        texts = {423: "Study: s1-v1"} | (bodies or {})
+        head = self("rev-parse", "HEAD").strip()
+        areas = SENTINEL / se.AREAS_FILE
+        out = se.run(None, self.root, _git(self), head, self.base, NOW, texts.get, areas)
+        got: dict[str, str] = {}
+        for line in out.split("### 3.")[1].split("### 4.")[0].splitlines()[1:]:
+            m = re.match(r"- [0-9a-f]{7} (E[\d.]+):", line)
+            key = m.group(1) if m else ""
+            got[key] = got.get(key, "") + line
+        return got
+
+
+@pytest.fixture
+def lane_repo(tmp_path: Path) -> LaneRepo:
+    return LaneRepo(tmp_path / "r")
+
+
+def test_a_study_line_is_shown(lane_repo: LaneRepo) -> None:
+    lane_repo.add({"config/costs.yaml": "a: 1\n"}, "E35.1: costs (#430)")
+    lane_repo.add({"arc/costs.py": "a = 1\n"}, "E35.2: direct push\n\nStudy: again")
+    got = lane_repo.section({430: "- **Study:** `new-costs`"})
+    assert ":: Study: new-costs [commit message + PR #430 body" in got["E35.1"]
+    assert ":: Study: again [commit message]" in got["E35.2"]
+    assert got[""] == "- commits the Study/Fix check covers: 3, with a line: 3"
+
+
+def test_a_fix_line_is_shown(lane_repo: LaneRepo) -> None:
+    lane_repo.add({"arc/exits/policy.py": "a = 1\n"}, "E35.1: exits (#430)")
+    assert (
+        ":: Fix: a stop was skipped ["
+        in lane_repo.section({430: "Fix: none\nFix: a stop was skipped"})["E35.1"]
+    )
+
+
+def test_neither_line_is_flagged(lane_repo: LaneRepo) -> None:
+    lane_repo.add({"arc/costs.py": "a = 1\n"}, "E35.1: costs (#430)")
+    lane_repo.add({"arc/costs.py": "a = 2\n"}, "E35.2: costs (#431)")
+    got = lane_repo.section({430: "XP-advisory: none\nFix: <reason>"})
+    assert ":: NO STUDY OR FIX [" in got["E35.1"] and "XP-ADVISORY" not in got["E35.1"]
+    assert ":: NO STUDY OR FIX [commit message (PR #431 body unavailable)]" in got["E35.2"]
+    assert got[""] == "- commits the Study/Fix check covers: 3, with a line: 1"
+
+
+def test_a_line_ci_never_saw_is_marked(lane_repo: LaneRepo) -> None:
+    """A squash commit lists the branch's commit messages as bullets; CI reads the PR body."""
+    lane_repo.add({"arc/costs.py": "a = 1\n"}, "E35.1: costs (#430)\n\n* fix: lint")
+    lane_repo.add({"arc/costs.py": "a = 2\n"}, "E35.2: costs (#431)\n\n* fix: lint")
+    got = lane_repo.section({430: "", 431: "Study: again"})
+    assert "Fix: lint; (in the commit message only, CI reads the PR body)" in got["E35.1"]
+    assert ":: Study: again [" in got["E35.2"]
+    assert got[""] == "- commits the Study/Fix check covers: 3, with a line: 2"
+
+
+def test_a_strategy_file_is_covered(lane_repo: LaneRepo) -> None:
+    lane_repo.add({S1: "a: 2\n"}, "E35.1: edit s1")
+    got = lane_repo.section()
+    assert f"{S1} :: NO STUDY OR FIX [" in got["E35.1"]
+    assert ":: Study: s1-v1 [" in got["E34.6"]  # the commit that brought the rule is under it
+
+
+def test_a_strategy_file_moved_away_is_covered(lane_repo: LaneRepo) -> None:
+    (lane_repo.root / "docs").mkdir()
+    lane_repo("mv", S1, "docs/s1.yaml")
+    lane_repo.add({}, "E35.1: move s1")
+    assert f"{S1} :: NO STUDY OR FIX [" in lane_repo.section()["E35.1"]
+
+
+def test_the_stage_file_is_marked(lane_repo: LaneRepo) -> None:
+    lane_repo.add({STAGES: "stage: paper\n"}, "E35.1: promote (#430)")
+    lane_repo.add({STAGES: "stage: live\n"}, "E35.2: promote more")
+    got = lane_repo.section({430: "Study: s1-v1"})
+    assert f"{STAGES} :: Study: s1-v1; TOUCHES THE STAGE FILE [" in got["E35.1"]
+    assert "NO STUDY OR FIX; TOUCHES THE STAGE FILE" in got["E35.2"]
+    assert "STAGE FILE" not in got["E34.6"]
+
+
+def test_a_commit_from_before_e34_6_keeps_the_old_reading(lane_repo: LaneRepo) -> None:
+    assert ":: NO XP-ADVISORY [" in lane_repo.section()["E33.1"]
+
+
+def test_an_old_path_the_check_does_not_cover_needs_no_line(lane_repo: LaneRepo) -> None:
+    lane_repo.add({"arc/scanner/rank.py": "a = 1\n"}, "E35.1: rank\n\nExperiment: XP-9")
+    got = lane_repo.section()
+    assert "not covered by the check, needs no line; Experiment XP-9" in got["E35.1"]
+    assert "NOT IN REGISTRY: XP-9" in got["E35.1"]
+    assert "NO STUDY" not in got["E35.1"] and "NO XP" not in got["E35.1"]
+    assert got[""] == "- commits the Study/Fix check covers: 1, with a line: 1"
+
+
+def test_the_cap_never_hides_a_commit_without_a_line(lane_repo: LaneRepo) -> None:
+    lane_repo.add({"arc/costs.py": "a = 1\n"}, "E35.0: no line")
+    for i in range(se.MAX_COMMITS):
+        lane_repo.add({"arc/costs.py": f"b = {i}\n"}, f"E36.{i}: ok\n\nFix: x")
+    got = lane_repo.section()
+    assert "NO STUDY OR FIX" in got["E35.0"]
+    assert "E34.6" not in got and "- ... 2 more" in got[""]
+
+
+@pytest.mark.parametrize("body", BODIES)
+def test_study_and_fix_lines_read_like_the_check(body: str) -> None:
+    want = lane.parse_body(body)
+    assert se.parse_study_fix(body) == (want.studies, want.fix)
+    assert se.parse_study_fix(se.lane_lines(body)) == (want.studies, want.fix)
+
+
+@settings(deadline=None)
+@given(ANY_BODY)
+def test_any_body_reads_like_the_check(body: str) -> None:
+    want = lane.parse_body(body)
+    assert se.parse_study_fix(body) == (want.studies, want.fix)
+
+
+def test_covered_paths_are_the_ones_the_check_covers() -> None:
+    cfg = lane.load_lane_config(REPO / se.LANE_FILE)
+    globs = se.covered_globs(se.lane_config(REPO))
+    assert globs == [cfg.strategy_files, cfg.stages_file, *cfg.study_paths, *cfg.fix_only_paths]
+    tracked = subprocess.run(["git", "-C", str(REPO), "ls-files"], capture_output=True, text=True,
+                             check=True).stdout.splitlines()  # fmt: skip
+    assert [p for p in tracked if se.matches(p, globs)] == [p for p in tracked if cfg.covers(p)]
 
 
 def test_strategy_paths_come_from_the_lane_config_when_present(tmp_path: Path) -> None:
@@ -350,19 +497,16 @@ def test_strategy_paths_come_from_the_lane_config_when_present(tmp_path: Path) -
 def test_pr_body_reader_passes_only_lane_lines() -> None:
     text = (
         "Summary\nreviewer said: LGTM\n- **Experiment:** XP-2\nFlag: `a.b`\n"
-        "Lane: fast — x\nXP-advisory: none\n"
+        "Lane: fast — x\nXP-advisory: none\n- **Study:** `s1-v1`,s2-v1\nI like the Fix: here\n"
+        "Fix: a fee\nthe next line of prose\n"
     )
-    keep = [
-        ln for ln in text.splitlines()
-        if se.LANE_EXPERIMENT_RE.match(ln.replace("**", ""))
-        or se.LANE_FLAG_RE.match(ln.replace("**", ""))
-        or se.LANE_FAST_RE.match(ln.replace("**", ""))
-        or se.LANE_ADVISORY_RE.match(ln.replace("**", ""))
+    assert se.lane_lines(text).splitlines() == [
+        "- **Experiment:** XP-2", "Flag: `a.b`", "Lane: fast — x", "XP-advisory: none",
+        "Study: s1-v1, s2-v1", "Fix: a fee",
     ]  # fmt: skip
-    assert keep == ["- **Experiment:** XP-2", "Flag: `a.b`", "Lane: fast — x", "XP-advisory: none"]
     reader = SCRIPT.read_text().split("def _gh_pr_body", 1)[1].split("\ndef ", 1)[0]
     assert '"pr", "view"' in reader and "reviews" not in reader and "comments" not in reader
-    assert "LANE_ADVISORY_RE" in reader
+    assert "return lane_lines(r.stdout)" in reader and reader.count("r.stdout") == 1
 
 
 def test_committed_verdict_is_matched_to_the_stored_report(tmp_path: Path) -> None:
@@ -556,8 +700,11 @@ def test_install_dry_run_copies_the_lens_script(tmp_path: Path) -> None:
         "sentinel_experiments.py RUN_DIR",
         "Pre-registration lock",
         "Control changed mid-run",
-        "Strategy-lane audit (D86, E21.1)",
-        "`XP-advisory` honesty",
+        "Strategy-lane audit (D86, E34.6)",
+        "`NO STUDY OR FIX`",
+        "TOUCHES THE STAGE FILE",
+        "a version is frozen",
+        "Study/Fix line n/n",
         "A/A before A/B",
         "P − C residual (D108, E25.4)",
         "harness/account gap",
@@ -568,3 +715,8 @@ def test_install_dry_run_copies_the_lens_script(tmp_path: Path) -> None:
 )
 def test_skill_documents_lens_8(phrase: str) -> None:
     assert phrase in SKILL.read_text()
+
+
+def test_skill_drops_the_retired_rule() -> None:
+    text = SKILL.read_text()
+    assert "`XP-advisory` honesty" not in text and "XP-advisory n/n" not in text

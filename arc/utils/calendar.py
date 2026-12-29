@@ -126,6 +126,15 @@ def sessions_between(start: _dt.date, end: _dt.date) -> list[_dt.date]:
     return [ts.date() for ts in sessions]
 
 
+def weekly_entries(start: _dt.date, end: _dt.date) -> list[_dt.date]:
+    """The first exchange session of each ISO week, kept when it falls in [start, end]."""
+    first: dict[tuple[int, int], _dt.date] = {}
+    for d in sessions_between(start - _dt.timedelta(days=7), end):
+        iso = d.isocalendar()
+        first.setdefault((iso.year, iso.week), d)
+    return [d for d in first.values() if d >= start]
+
+
 def last_known_session() -> _dt.date:
     """The last session the exchange calendar covers (callers clamp forward ranges)."""
     return _cal().last_session.date()

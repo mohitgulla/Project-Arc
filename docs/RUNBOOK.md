@@ -10,13 +10,15 @@ Old detail is in `docs/archive/2026-12/OPS.md`. Code comments that say "OPS §5.
 
 | Want | Slack | Shell |
 |---|---|---|
-| Stop everything, exits included | `!halt <reason>` | `.venv/bin/arc halt --actor <owner id> --reason "<why>"` |
-| Stop new opens only | - | the same with `--scope opens` |
+| Stop everything, exits included | `!stop all <reason>` (or `!halt`) | `.venv/bin/arc halt --actor <owner id> --reason "<why>"` |
+| Stop new trades, let exits run | `!stop opens` or `!stop opens: <reason>` | the same with `--scope opens` |
 | See active halts | - | `.venv/bin/arc halt-status` (exit 0 = not halted) |
 | Clear halts (**owner only**) | `!resume` | `.venv/bin/arc resume --actor <owner id>` |
 
-- **A full halt also stops exits.** With a position open, prefer `--scope opens` unless you want nothing to trade.
-- Once `data/arc-live.db` exists, `!halt` and `!resume` act on paper and live.
+- **A full stop also stops exits.** With a position open, prefer `!stop opens` unless you want nothing to trade. The reply says whether exits still run.
+- **Each command covers the audit store and the engine's database** (section 13) and reports on each. If one fails, the reply says which one was not stopped or not cleared.
+- Text that starts like a stop, halt or resume command but is unclear counts as `!stop all`, never as a resume. A bare `!stop` also interrupts the Hermes agent.
+- Once `data/arc-live.db` exists, the Slack commands act on paper and live. In live, `!stop all` also cancels Arc's Robinhood orders; `!stop opens` leaves its closing orders working.
 - A worker never clears a halt, not even one that looks wrong.
 
 **Halts Arc raises by itself**
@@ -25,7 +27,7 @@ Old detail is in `docs/archive/2026-12/OPS.md`. Code comments that say "OPS §5.
 |---|---|---|
 | Daily loss, after 2 checks in a row | Opens | At the next session's first tick |
 | Position open too close to expiry, or an assignment | Opens | Owner |
-| Reconcile mismatch | Everything (opens only after E34.4) | Owner |
+| Reconcile mismatch | Opens, and the exits of the positions in doubt (`arc halt-status` lists them) | Owner |
 | Live kill switch | Opens | Owner |
 | Live store has stale paper data | Opens | By itself on the next healthy tick. Fix the paper job it names |
 
@@ -138,7 +140,7 @@ hermes/monitoring/install.sh           # install or refresh the agent
 **After a mismatch halt**
 
 1. `.venv/bin/arc reconcile --no-halt` shows `mismatches` and `notices` without a new halt.
-2. List the day's broker orders with their client ids. `arc2.` is Arc's prefix and `test.` is the tests'.
+2. List the day's broker orders with their client ids. `arc2.` is Arc's prefix, `arc3.<strategy>.v<version>.` is an order of the rules engine, and `test.` is the tests'.
 3. Close stray legs by hand in the broker's dashboard, never through Arc.
 4. Run step 1 again. `position_*` mismatches must be gone. Today's stray fills keep showing until midnight ET.
 5. The owner clears the halt.
@@ -236,13 +238,36 @@ hermes/watcher/install.sh                    # after a change to arc/watcher, ar
 - Commit the spec, the rules and the pass rule **before** the run.
 - **Trial log** (D216): `docs/RESEARCH/trials.jsonl` gets one line per version before the study runs, and one line that locks its result. Commit it with the report. The correction uses its count, so leave `prior_cells` out of new specs.
   - A run is refused when the spec, `arc/` or `config/` is not committed, when the log lacks a line of `HEAD` or `origin/main`, or when the same spec gave another result before.
-  - A rerun adds nothing and keeps the correction of its first run.
+  - A rerun keeps the correction of its first run. It adds a result line only when a cost or rule file changed since.
   - Two branches do not see each other's versions. Merge `origin/main` before a study.
   - A script that shows a new version's outcome must log it too (`TrialLog.register`).
 - **Sealed years** (D200): `--validation` reads 2010-2019 and `--holdout` 2024+. Both need `sealed_read` in the spec (years, strategy, the owner's approval), and the spec must be on `origin/main`. At most three strategies read 2010-2019, one spec each. `descriptive: true` is counted, cannot pass and takes none of the three.
 - **Never pass `--holdout`.** Only E30.7 may, once, after the owner writes "holdout ok".
+- **Closes** (D219): put `closes: official` in every new 2020-2023 spec. Without it a study reads the old closes, which are wrong on many days of 2018-2022.
 - Results go to `data/backtest/index/`. Keep `trades.parquet` out of git, because it holds derived prices.
 - Write the result in `docs/RESEARCH/<study>.md` and add one paragraph to `docs/RESEARCH.md`.
+
+**Strategy files (E34.6, D86).** One version is one file, `config/strategies/<id>.v<n>.yaml`. `config/strategy_stages.yaml` holds the hash the owner approved, the stage and the limits. A file with another hash does not run, in the engine or in a backtest.
+
+```
+.venv/bin/arc engine strategies                                             # hash, stage, and what will not run
+.venv/bin/arc research index --spec config/strategies/s1.v1.yaml            # test one (2020-2023)
+.venv/bin/arc research index --spec config/strategies/s3.v1.yaml --register-only   # count it, do not run it
+```
+
+- **New version:** copy the file to `v<n+1>`, change it, and commit. Run it or register it, add its hash to the stage file at `shadow`, and commit the trial log.
+- **Promotion:** the owner merges a PR that changes only the stage line. The CI check wants a result for that hash on today's cost and rule files. Live also needs the date lock and the owner's switch.
+- **Retire:** remove the stage line and keep the file, because old rows name it.
+
+What the `strategy-lane` CI job wants in the PR body:
+
+| Change | Line |
+|---|---|
+| New strategy version | `Study: <name>`, registered with its hash, or `Fix: <reason>` |
+| Stage raised to paper or live | `Study: <name>` with a result. `Fix:` is not enough |
+| Costs or rule code (`study_paths` in `config/strategy_lane.yaml`) | `Study: <name>` run or rerun with the new file, or `Fix: <reason>` |
+| Exit rules of the old system (`fix_only_paths`) | `Fix: <reason>` |
+| A value in an existing version | Never passes |
 
 ## 10. Remote access
 
@@ -312,7 +337,7 @@ Every live Slack post starts with `🔴 LIVE`.
 - **Merge only when** the PR's `check` job is green, main is green, and the owner has approved in the card's thread. If main is red, the next merge is the fix.
 - `check` waits for the parallel jobs `static`, `tests (1-4)`, `gate`, `slow`, `heavy (1-4)` and `audit`. Branch protection uses the name `check`, so never rename it.
 - `heavy` and `audit` run only when relevant files change, and every night on main. Paths are in `scripts/ci_heavy_paths.py`.
-- `strategy-lane` fails only when a PR changes a setting locked by an open experiment. None is open. E34.6 replaces it.
+- `strategy-lane` fails when a PR changes a strategy, an exit rule or a cost assumption without `Study: <name>` or `Fix: <reason>` in its body (section 9).
 - **Doc sizes.** `tests/test_docs.py` fails when PLAN or DECISIONS passes 12 KB, or when a doc link points to a missing file.
 - The cron `arc-ci-watch` posts in `#project-arc` when main goes red or a nightly run is missing.
 
@@ -334,7 +359,7 @@ That opens and closes one real SPY **paper** spread, in market hours, one run at
 - `arc engine init` creates the engine's file for the current `ARC_ENV` and copies every active halt from the matching audit store. Running it again only adds halts that are missing.
 - `arc engine status` says whether the engine may start, and lists its halts. It writes nothing.
 - The engine refuses to start while the audit store has an active halt that was never copied, or cannot be read. The fix is `arc engine init`.
-- Until the engine runs, `!halt` and `!resume` act on the audit store only. A halt copied into the engine's file stays there until the owner clears it there too.
+- `!stop`, `!halt`, `!resume` and `arc halt-status` cover both databases. A stop links the engine's row to the audit row, so `arc engine init` does not copy it again. They never create the engine's file. On copies, name both: `--db <copy> --engine-db <copy>`.
 
 **The engine's inputs (E34.9).** `daily_inputs` in the engine's file holds every daily value with its source, the time it describes and the time we read it.
 

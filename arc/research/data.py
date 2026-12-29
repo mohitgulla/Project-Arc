@@ -8,7 +8,12 @@ rules of a 2020 entry read them.
 **Two input sets, one layout** (E33.4). SPY closes, dividends and T-bill rates come from the data
 dir itself for ``dev`` and ``holdout``, and from ``<data-dir>/inputs_2009_2023/`` for
 ``validation``, so adding 2010-2019 changed no input of a published study. VIX and VIX3M are one
-file each for all years. Option quotes of 2010-2019 have no default source: the caller names one.
+file each for all years. Option quotes of 2010-2019 have no default source: the caller names one,
+and may widen its bid-ask spreads around the same mid (``spread_times``, D217).
+
+**Corrected closes** (E33.9, D219). Many stored ETF closes of 2018-2022 are a late trade and not
+the official close. ``closes_from="official"`` reads ``<data-dir>/closes_official/`` instead. The
+default stays ``stored``, so every study published before still reads what it read then.
 """
 
 from __future__ import annotations
@@ -30,8 +35,10 @@ from arc.utils.hashing import document_hash
 __all__ = [
     "DEV_START",
     "HOLDOUT_START",
+    "OFFICIAL_CLOSES",
     "VALIDATION_INPUTS",
     "VALIDATION_START",
+    "ClosesFrom",
     "DataYears",
     "IndexData",
     "RateCurve",
@@ -40,6 +47,7 @@ __all__ = [
 ]
 
 DataYears = Literal["dev", "validation", "holdout"]
+ClosesFrom = Literal["stored", "official"]
 
 #: D146, D200: fixed in code, not spec fields, so no spec can move them.
 VALIDATION_START = dt.date(2010, 1, 1)
@@ -48,6 +56,8 @@ HOLDOUT_START = dt.date(2024, 1, 1)
 PROVIDER = "thetadata"
 #: Closes, dividends and rates for 2010-2019 entries: scripts/index_inputs_2009.py.
 VALIDATION_INPUTS = Path("inputs_2009_2023")
+#: SPY, QQQ and IWM closes of 2018-06 to 2023: scripts/index_closes_official.py.
+OFFICIAL_CLOSES = Path("closes_official")
 #: ``date``, ``rate`` as a decimal.
 TREASURY_FILE = Path("rates") / "treasury_3m.parquet"
 DIVIDENDS_FILE = Path("rates") / "dividends.json"
@@ -117,7 +127,8 @@ class IndexData:
 
     *quotes_from* is the option history to read (a provider under ``options_eod/``), and with it
     the source of implied volatility. *inputs_dir* replaces the default folder of closes,
-    dividends and rates; it must lie inside *data_dir*.
+    dividends and rates; it must lie inside *data_dir*. *closes_from* replaces the closes alone.
+    *spread_times* multiplies every bid-ask spread, at entry and exit alike; mid prices stay.
     """
 
     def __init__(
@@ -127,15 +138,24 @@ class IndexData:
         years: DataYears = "dev",
         quotes_from: str | None = None,
         inputs_dir: Path | None = None,
+        closes_from: ClosesFrom = "stored",
+        spread_times: float = 1.0,
     ) -> None:
+        if closes_from == "official" and years != "dev":
+            msg = f"the official closes are for 2020-2023 entries, not for {years}: leave them out"
+            raise StudyRefusedError(msg)
         self.data_dir = Path(data_dir)
+        self.spread_times = spread_times
         self.quotes_from = quotes_from or (None if years == "validation" else PROVIDER)
         default = self.data_dir / VALIDATION_INPUTS if years == "validation" else self.data_dir
         self.inputs_dir = inputs_dir or default
         self.years = years
         self.holdout = years == "holdout"
         self.store = ParquetHistoryStore(self.data_dir)
-        self._underlying = UnderlyingStore(self.inputs_dir)
+        official = self.data_dir / OFFICIAL_CLOSES
+        self._underlying = UnderlyingStore(
+            official if closes_from == "official" else self.inputs_dir
+        )
         self._closes: dict[str, pd.Series] = {}
         self._hashes: dict[str, str] = {}
         self.quotes = lru_cache(maxsize=QUOTE_CACHE_DAYS)(self._quotes)
@@ -190,14 +210,15 @@ class IndexData:
         if day not in marks:
             return {}
         m = marks[day]
-        pairs = zip(m["mid"].astype(float), m["spread"].astype(float), strict=True)
+        spread = m["spread"].astype(float) * self.spread_times
+        pairs = zip(m["mid"].astype(float), spread, strict=True)
         return dict(zip(m["symbol"], pairs, strict=True))
 
     def closes(self, ticker: str) -> pd.Series:
         if ticker not in self._closes:
             s = self._underlying.read(ticker).dropna()
             if s.empty:
-                msg = f"no underlying closes for {ticker} in {self.inputs_dir}"
+                msg = f"no underlying closes for {ticker} in {self._underlying.root}"
                 raise FileNotFoundError(msg)
             self._note(self._underlying.path_for(ticker))
             if not self.holdout:

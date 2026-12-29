@@ -128,6 +128,8 @@ def read_limits(path: Path | str) -> Limits:
 class QuoteSource:
     """One provider's closing SPY quotes, with the closes and rates used to mark them."""
 
+    spread_times = 1.0  # the check judges the file as it is
+
     def __init__(self, data_dir: Path, provider: str, closes: pd.Series, rates: RateCurve) -> None:
         self.store = ParquetHistoryStore(data_dir)
         self.provider = provider

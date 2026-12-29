@@ -14,7 +14,8 @@ Bonferroni correction of the next study.
 **Registration (gate G1).** :meth:`TrialLog.register` refuses a study when its spec is not
 committed, when ``arc/`` or ``config/`` has uncommitted changes, or when the log lacks a line
 that ``HEAD`` or ``origin/main`` has. :meth:`TrialLog.record_result` refuses a second,
-different result for the same spec. A rerun keeps the correction of its first run.
+different result for the same spec. A rerun keeps the correction of its first run. It adds a
+result line only when a cost or rule file changed since: same trades, so the new file is proven.
 
 **Data years** (D200). Dev runs are unlimited. The other two need ``sealed_read`` in the spec,
 naming the owner's approval, and the spec must be merged to ``origin/main``:
@@ -37,6 +38,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
 
 from arc.research.data import DataYears, StudyRefusedError
+from arc.strategies.assumptions import assumption_hashes
 from arc.utils.hashing import document_hash
 
 if TYPE_CHECKING:
@@ -89,6 +91,7 @@ class TrialCell(BaseModel):
     result_file: str | None = Field(None, description="Relative to the study's --out")
     corrected_for: int = Field(..., ge=1, description="Versions the study's interval allows for")
     strategy: str | None = None
+    strategy_hash: str | None = Field(None, description="Set when the study is a strategy file")
     approval: str | None = None
     descriptive: bool = False
     source: str = Field(..., description="The spec, script or report the cell comes from")
@@ -108,6 +111,9 @@ class ResultLine(BaseModel):
     inputs_sha256: str
     result_sha256: str
     result_file: str
+    assumptions: dict[str, str] | None = Field(
+        None, description="Hash of each cost and rule file it ran with (E34.6)"
+    )
 
 
 class NoteLine(BaseModel):
@@ -149,6 +155,11 @@ class Trials:
     def result(self, spec_hash: str, years: DataYears) -> ResultLine | None:
         mine = (r for r in self.results if (r.spec_hash, r.data_years) == (spec_hash, years))
         return next(mine, None)
+
+    def proves(self, spec_hash: str, years: DataYears, used: dict[str, str] | None) -> bool:
+        """Is there a result of this spec with exactly these cost and rule files?"""
+        mine = (r for r in self.results if (r.spec_hash, r.data_years) == (spec_hash, years))
+        return used is None or any(r.assumptions == used for r in mine)
 
     def validation_strategies(self) -> dict[str, str]:
         """Strategy -> the spec hash that took one of the three 2010-2019 reads."""
@@ -193,8 +204,9 @@ class TrialLog:
         end: dt.date,
         now: dt.datetime,
         read: str,
-        result_file: str,
+        result_file: str | None,
         sealed: SealedRead | None = None,
+        strategy_hash: str | None = None,
         check: Callable[[int], None] = lambda _: None,
     ) -> int:
         """Log *cells* (``(cell id, version)``) before the study runs; returns the correction.
@@ -214,6 +226,9 @@ class TrialLog:
                 if sorted(c.cell for c in before) != sorted(c for c, _ in cells):
                     msg = f"{study}: registered on {before[0].at:%Y-%m-%d} with other cells"
                     raise StudyRefusedError(msg)
+                if before[0].strategy_hash != strategy_hash:
+                    msg = f"{study}: registered on {before[0].at:%Y-%m-%d} as another strategy"
+                    raise StudyRefusedError(msg)
                 check(before[0].corrected_for)
                 return before[0].corrected_for
             new = [
@@ -231,6 +246,7 @@ class TrialLog:
                     result_file=result_file,
                     corrected_for=1,
                     strategy=sealed.strategy if sealed else None,
+                    strategy_hash=strategy_hash,
                     approval=sealed.approval if sealed else None,
                     descriptive=bool(sealed and sealed.descriptive),
                     source=source,
@@ -269,7 +285,8 @@ class TrialLog:
                     "saved. Find out why, then commit a new spec."
                 )
                 raise StudyRefusedError(msg)
-            if old is None:
+            used = assumption_hashes(self.root) or None
+            if old is None or not trials.proves(spec_hash, years, used):
                 line = ResultLine(
                     study=cells[0].study,
                     spec_hash=spec_hash,
@@ -279,6 +296,7 @@ class TrialLog:
                     inputs_sha256=inputs_sha256,
                     result_sha256=result_sha256,
                     result_file=result_file,
+                    assumptions=used,
                 )
                 _append(fh, [line])
         return old is None

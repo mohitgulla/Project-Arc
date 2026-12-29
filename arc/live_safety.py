@@ -74,25 +74,27 @@ class KillSwitchHit(BaseModel):
     reason: str
 
 
-def cancel_venue_orders(broker: Any) -> str:
+def cancel_venue_orders(broker: Any, *, opens_only: bool = False) -> str:
     """Cancel Arc's open venue orders; a short result line for the halt reply.
 
     *broker* is the live adapter; one without ``cancel_open_orders`` (paper Alpaca)
-    is skipped. Never raises: the halt already stands.
+    is skipped. *opens_only* (E34.4) leaves closing orders alone. Never raises: the halt
+    already stands.
     """
-    cancel: Callable[[], int] | None = getattr(broker, "cancel_open_orders", None)
+    cancel: Callable[..., int] | None = getattr(broker, "cancel_open_orders", None)
     if cancel is None:
         return ""
     try:
-        n = cancel()
+        n = cancel(opens_only=opens_only)
     except Exception as exc:  # noqa: BLE001 - the halt row is written; report and go on
         log.error("live.halt_cancel_failed", error=type(exc).__name__)
         return (
             f"Robinhood cancel FAILED ({type(exc).__name__}); cancel open orders in the "
             "Robinhood app"
         )
-    log.warning("live.halt_cancelled", count=n)
-    return f"Robinhood: cancelled/declined {n} open Arc order(s)"
+    log.warning("live.halt_cancelled", count=n, opens_only=opens_only)
+    kept = "; closing orders were left working" if opens_only else ""
+    return f"Robinhood: cancelled/declined {n} open Arc order(s){kept}"
 
 
 def equity_floor_hit(equity: Decimal, settings: ArcSettings) -> KillSwitchHit | None:

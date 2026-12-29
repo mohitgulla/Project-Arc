@@ -473,6 +473,27 @@ def test_status_strip(conn: sqlite3.Connection) -> None:
     assert s.order_budget is not None and (s.order_budget.used, s.order_budget.limit) == (31, 200)
 
 
+def test_status_strip_lists_every_active_halt(tmp_path: Path) -> None:
+    """E34.4: the opens-only halt of 2026-11-20 sat behind the full one of 2026-11-23."""
+    from arc.gate.halt import HaltScope, HaltSwitch
+    from arc.store.repos import HaltRepo
+
+    path = tmp_path / "halts.db"
+    c = connect(path)
+    migrate(c)
+    sw = HaltSwitch(HaltRepo(c))
+    sw.halt(actor="arc:expiry", reason="a", now=NOW - dt.timedelta(3), scope=HaltScope.OPENS)
+    sw.halt(actor="arc:reconcile", reason="b", now=NOW - dt.timedelta(1))
+    c.close()
+    ro = connect_ro(path)
+    try:
+        s = _overview(ro).status
+        assert [(h.scope, h.reason) for h in s.halts] == [("all", "b"), ("opens", "a")]
+        assert s.halt == s.halts[0] and s.active_halts == 2
+    finally:
+        ro.close()
+
+
 def test_marks_stale_both_ways(conn: sqlite3.Connection) -> None:
     fresh = _overview(conn, now=NOW)
     assert not fresh.marks_stale  # last mark 2 min old, threshold 15 min

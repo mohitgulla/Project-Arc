@@ -1,0 +1,34 @@
+# E33.9 (D219): the published 2020-2023 `all_four` result of E30.4 again, on corrected closes.
+# Only the price file changes: `closes: official`. Trade, rules, thresholds, fills, blocks and seed
+# are those of entry-rules.yaml. SPY only, because SPY decides.
+#
+# Fixed before the run:
+# * It runs once. Same trades as before, so it adds no version to the count.
+# * Old against new is read from the two runs by scripts/index_closes_recheck.py, with the same
+#   correction for both: 364 versions (today's count) decides, 272 (as published) is shown.
+# * The verdict changes when the D146 pass rule says pass for one and not for the other.
+# * A full loss is a net loss of at least 90% of the most the trade could lose, as before.
+# Run: arc research index --spec config/index_studies/entry-rules-closes.yaml   (dev data only)
+name: entry-rules-closes
+question: Does the SPY put spread with all four rules still pass on 2020-2023 with the official closes?
+underlyings: [SPY]
+structures:
+  - {kind: bull_put, delta: 0.16}
+widths: [5]
+dte_targets: [30]
+closes: official
+entry_rules:
+  freshness: {daily_close_sessions: 0, minute_1: 3m, quote: 1m}
+  rules:
+    all_four:
+      side: entry
+      description: The four rules together
+      when:
+        all:
+          - spy_vs_sma200_pct > 0
+          - vix_term_slope_pct > 0
+          - iv_minus_rv_pts > 0
+          - sessions_to_fomc > 2
+          - sessions_to_cpi > 2
+block_months: 2
+resamples: 100000

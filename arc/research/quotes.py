@@ -86,12 +86,19 @@ def delta_vec(
 
 
 def quote_rows(
-    rows: pd.DataFrame, spot: float, *, r: float, q: float = 0.0, max_spread_pct: float
+    rows: pd.DataFrame,
+    spot: float,
+    *,
+    r: float,
+    q: float = 0.0,
+    max_spread_pct: float,
+    spread_times: float = 1.0,
 ) -> tuple[pd.DataFrame, dict[str, NDArray[np.bool_]]]:
     """Every unexpired contract of one session, marked, and a mask per :data:`DROP_REASONS`.
 
-    ``mid = (bid + ask) / 2`` and ``spread = ask - bid`` from the closing NBBO; ``quoted`` is
-    False when any reason applies, and such a contract has no IV or delta:
+    ``mid = (bid + ask) / 2`` and ``spread = ask - bid`` from the closing NBBO, the spread
+    multiplied by *spread_times* (D217). ``quoted`` is False when any reason applies, and such a
+    contract has no IV or delta:
 
     1. ``no_quote``: bid or ask missing;
     2. ``ask_le_zero``: ask <= 0;
@@ -107,7 +114,7 @@ def quote_rows(
     ask = df["ask"].to_numpy(dtype=float) if "ask" in df else np.full(len(df), np.nan)
     with np.errstate(invalid="ignore", divide="ignore"):
         mid = (bid + ask) / 2.0
-        spread = ask - bid
+        spread = (ask - bid) * spread_times
         wide = ~(spread / mid <= max_spread_pct)
     no_quote = ~(np.isfinite(bid) & np.isfinite(ask))
     ask_le_zero = ~no_quote & (ask <= 0)
@@ -132,10 +139,10 @@ def quote_rows(
 
 
 def quoted_marks(
-    rows: pd.DataFrame, spot: float, *, r: float, max_spread_pct: float
+    rows: pd.DataFrame, spot: float, *, r: float, max_spread_pct: float, spread_times: float = 1.0
 ) -> pd.DataFrame:
     """The tradeable contracts of :func:`quote_rows`."""
-    df, _ = quote_rows(rows, spot, r=r, max_spread_pct=max_spread_pct)
+    df, _ = quote_rows(rows, spot, r=r, max_spread_pct=max_spread_pct, spread_times=spread_times)
     return df[df["quoted"]].reset_index(drop=True)
 
 

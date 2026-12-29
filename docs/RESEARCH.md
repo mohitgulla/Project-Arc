@@ -2,7 +2,7 @@
 
 One paragraph per study. Keep it under 10 KB. Full reports are in `docs/RESEARCH/`.
 
-**Versions of the index strategy tested so far: 359.** The count comes from the trial log, `docs/RESEARCH/trials.jsonl` (D216); `arc research trials` prints it. Update this number after a study. Stock-era studies below are not in this count.
+**Versions of the index strategy tested so far: 370.** The count comes from the trial log, `docs/RESEARCH/trials.jsonl` (D216); `arc research trials` prints it. Update this number after a study. Stock-era studies below are not in this count.
 
 **How to read the numbers.** Unless it says otherwise, a return is the average per trade as a % of max loss, after costs, with the market's move removed. "Corrected" ranges allow for every version tested. A pass needs a corrected range above 0, a positive result at double the cost, at least 3 of 4 years positive, and drawdown within 20%.
 
@@ -10,7 +10,7 @@ One paragraph per study. Keep it under 10 KB. Full reports are in `docs/RESEARCH
 
 ## Where we stand
 
-One version passed on 2020-2023: the SPY put spread with four entry rules. It is a hypothesis, not a proven edge. Closed the day before expiry, as live must do, it stays positive but no longer passes (E33.5). Next is one test on 2010-2019 (E33.7).
+One version passed on 2020-2023: the SPY put spread with four entry rules. Closed the day before expiry, as live must do, it stays positive but no longer passes (E33.5). **On 2010-2019 it failed (E33.7).** It does not go live and the holdout stays sealed. No strategy has passed both history tests.
 
 ## Index studies (2020-2023, SPY decides)
 
@@ -23,12 +23,21 @@ One version passed on 2020-2023: the SPY put spread with four entry rules. It is
 | Both directions (E30.9) | 328 |
 | Chart indicators (rebuild plan) | 350 |
 | Gaps to live trading (E33.5) | 359 |
+| Strategy files S3, S4 and S5 | 364 |
+| 2010-2019 test (E33.7) | 370 |
 
 **Strategy review and pilot** ([report](RESEARCH/strategy-review-2026-12.md)). Compared SPY, QQQ and IWM with 18 large stocks on the same option structures. Index spreads did better after costs and not before, so the advantage is lower trading cost. **Verdict:** work on the index first. No edge shown on either.
 
 **Baseline, no rules** ([report](RESEARCH/index-baseline.md)). 72 combinations of structure, expiry and exit. **None passed.** Most profit came from the market rising. The best candidate, a 16-delta SPY put spread at 30 days held to expiry, made +1.2 with a corrected range of -4.5 to +6.2 and a 38% drawdown.
 
 **Entry rules** ([report](RESEARCH/index-entry-rules.md)). Four rules set in advance: uptrend, VIX3M above VIX, implied above realised volatility, no Fed or CPI event close by. No single rule passed. **All four together passed on SPY:** +6.1, corrected +1.2 to +11.4, 9% drawdown, 71 trades and no full loss. It did not pass on QQQ or IWM, and it did not pass when the rules were read one session earlier. Break-even is a full loss in 8.7% of trades, and 71 overlapping trades cannot rule that out.
+
+**The same result on corrected closes** ([report](RESEARCH/index-closes-official.md)). Many stored SPY closes of 2018-2022 were the last trade on the tape, not the official close. **The verdict stands:**
+
+| All four rules, SPY | Average | Corrected for 364 versions | Trades | Full losses |
+|---|---|---|---|---|
+| Stored closes (published) | +6.11 | +1.14 to +11.50 | 71 | 0 |
+| Official closes | +6.10 | +1.14 to +11.51 | 71 | 0 |
 
 **Exit rules** ([report](RESEARCH/index-exit-rules.md)). Profit target, 21-day exit, both together, and a stop at twice the credit, against holding. **None passed.** Holding made +1.2, and the others between -1.0 and +0.2. The stop fired 69 times, and 54 of those trades would have ended in profit. The 21-day exit cut drawdown from 38% to 14% at the cost of return.
 
@@ -37,6 +46,8 @@ One version passed on 2020-2023: the SPY put spread with four entry rules. It is
 **Chart indicators** (2026-12-27, no separate report). Asked whether more indicators with looser thresholds find more winning trades. Tested ADX below 25, MFI above 50, EMA 8 over 21 and a volume shelf, alone and in scores such as "any 3 of 4" and "any 6 of 8". **No version beat the four rules.** Loosening the thresholds added 46 winners and 4 full losses, which nearly cancel out. The comparison favours the four rules, because they were chosen on the same years. **Verdict:** track the indicators, block nothing, and check them once on 2010-2019 (E33.8).
 
 **Gaps to live trading** ([report](RESEARCH/index-live-gaps.md)). The passing trade again, changed towards what we would really run. Closing the day before expiry: +6.1 becomes +4.0, corrected -1.0 to +8.1, **no longer a pass**. Two trades that recovered on expiry day cause most of it. A width of 0.7% of price (today's $5) made +2.1 and could not be built in a third of the weeks. A width of 1.2% matches the $5 trade; its one passing row skipped the week with the only full loss. Cash settlement, the stand-in for XSP, keeps +6.1 on SPY prices and costs. **Verdict:** go on to the 2010-2019 test with the early close, and count skipped weeks and partial losses.
+
+**The 2010-2019 test: fail** ([report](RESEARCH/spy-2010-2019.md)). One read, with the rule frozen before it. The average was +0.1 at the low cost and -1.6 at the high cost, and both had to be above 0. 9 of 211 trades were full losses (4.3%, break-even 6.9%), too many to show the rate is below break-even (p = 0.186, limit 0.05). Drawdown was 35% against 20%. Today's width did worse: -0.4 / -3.0. Lower cost assumptions do not give a pass. The rules blocked most weeks in the sell-offs, but the trades already open and the few let through took seven of the nine full losses.
 
 **Outside evidence.** Papers and Cboe's index data show no reliable extra return from selling S&P options since about 2012. Three of our four rules added nothing measurable to Cboe's put-selling indices from October 2009 to December 2026. Those trades are similar to ours, not the same. This check counts as a look at 2010-2019.
 
@@ -57,6 +68,8 @@ One version passed on 2020-2023: the SPY put spread with four entry rules. It is
 **Robinhood** ([report](RESEARCH/robinhood-spike.md)). Multi-leg reviews were accepted, each option leg maps to one stable id, and buying power equals cash. The multi-day login and quote checks were still running when it was written.
 
 **Inputs for 2010-2019** ([report](RESEARCH/index-inputs-2009-2019.md)). SPY closes, dividends, T-bill rates, VIX, VIX3M and Fed and CPI dates are complete. All four rules pass in 248 of 522 weeks, with volatility from the option file chosen in D217. No trade was priced. Our stored SPY closes differ from three other sources on many days in 2018-2022, by up to $7.13 on 2020-03-12.
+
+**Spec of the 2010-2019 test** ([report](RESEARCH/spy-2010-2019-spec.md)). The trade, the pass rule with its formulas, and the chance of each verdict from simulated prices. No result was read. Break-even there is a full loss in 6.9% of trades, not 8.7%. At a true rate of 2% the test passes about 60% of the time, at 4% about 20%, and at break-even 1% to 2%.
 
 **ThetaData coverage** ([report](RESEARCH/theta-history-coverage.md)). 500 names from 2020-01 to 2026-10, complete. Closing quotes and open interest. The paid plan has ended.
 

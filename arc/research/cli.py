@@ -13,7 +13,7 @@ from pathlib import Path
 from arc.costs import load_cost_model
 from arc.research import two_way
 from arc.research.data import StudyRefusedError
-from arc.research.report import expected_best, run_index_study
+from arc.research.report import expected_best, register_index_study, run_index_study
 from arc.research.trials import MAX_VALIDATION_STRATEGIES, TrialCell, TrialLog
 from arc.utils.calendar import now_et
 
@@ -21,10 +21,20 @@ __all__ = ["add_index_args", "add_research_parser", "main", "run_index", "run_re
 
 
 def add_index_args(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--spec", type=Path, required=True, help="config/index_studies/<name>.yaml")
+    p.add_argument(
+        "--spec",
+        type=Path,
+        required=True,
+        help="config/index_studies/<name>.yaml, or a strategy: config/strategies/<id>.v<n>.yaml",
+    )
     p.add_argument("--data-dir", type=Path, default=Path("data"))
     p.add_argument("--out", type=Path, default=Path("data/backtest/index"))
     sealed = p.add_mutually_exclusive_group()
+    sealed.add_argument(
+        "--register-only",
+        action="store_true",
+        help="Count the study in the trial log without running it (E34.6)",
+    )
     sealed.add_argument(
         "--validation",
         action="store_true",
@@ -54,6 +64,11 @@ def add_research_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]
 
 def run_index(args: argparse.Namespace) -> int:
     try:
+        if args.register_only:
+            total = register_index_study(args.spec, now=now_et(), trials=TrialLog.default())
+            sys.stdout.write(f"registered, not run. Versions counted: {total}\n")
+            sys.stdout.write("Commit docs/RESEARCH/trials.jsonl.\n")
+            return 0
         run_dir = run_index_study(
             args.spec,
             args.data_dir,

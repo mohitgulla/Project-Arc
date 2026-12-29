@@ -62,6 +62,7 @@ OWN_TABLES: frozenset[str] = frozenset(
         "experiments",
         "fills",
         "gate_decisions",
+        "halt_positions",
         "halts",
         "heartbeats",
         "ingest_cursors",

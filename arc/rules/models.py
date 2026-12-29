@@ -64,7 +64,8 @@ Side = Literal["entry", "exit"]
 
 
 def _duration(v: Any) -> Any:
-    return parse_duration(v) if isinstance(v, str) else v
+    # ISO 8601 ("PT3M") is what a dumped model holds, such as a strategy in the engine's store.
+    return parse_duration(v) if isinstance(v, str) and not v.startswith("P") else v
 
 
 def _known_inputs(v: str) -> str:

@@ -288,7 +288,8 @@ def _check(**kw: Any) -> m.RuleEvent:
 
 def _intent(kind: m.TradeKind, window: str = "2026-W53", **kw: Any) -> m.Intent:
     base = {**SID, "kind": kind, "action": "open", "window": window, "outcome": "fired",
-            "legs": LEGS, "quotes": QUOTES, "qty": 1, "created_at": NOW}  # fmt: skip
+            "legs": LEGS, "quotes": QUOTES, "qty": 1, "created_at": NOW, "expires_at": NOW + MIN,
+            "band": {"lo": "-0.85", "hi": "-0.80", "max_steps": 2}}  # fmt: skip
     return m.Intent(**{**base, **kw})
 
 
@@ -491,6 +492,14 @@ def test_one_open_per_strategy_kind_and_window(conn: sqlite3.Connection) -> None
     repo.add(_intent(SHADOW, window="2027-W01"))
     found = repo.for_window("s1", 1, "2026-W53", kind=SHADOW)
     assert found == blocked and found.only_blocker == "vix"
+
+
+def test_a_quote_without_a_bid_reads_back(conn: sqlite3.Connection) -> None:
+    """Nobody bids for a worthless long leg: normal for a close (D218)."""
+    quotes = (QUOTES[0].model_copy(update={"bid": None}), QUOTES[1])
+    i = _intent(PAPER, quotes=quotes)
+    r.IntentRepo(conn).add(i)
+    assert r.IntentRepo(conn).get(i.id) == i
 
 
 def test_a_position_shrinks_and_closes_once(conn: sqlite3.Connection) -> None:

@@ -50,6 +50,7 @@ __all__ = [
     "active_audit_halts",
     "engine_db_path",
     "init_engine_store",
+    "open_engine_halts",
     "open_engine_ro",
     "open_engine_store",
     "start_problems",
@@ -179,6 +180,24 @@ def open_engine_store(
         if problems := start_problems(conn, env, audit):
             msg = f"{path.name}: {'; '.join(problems)}. Run `arc engine init`"
             raise EngineStoreError(msg)
+    except BaseException:
+        conn.close()
+        raise
+    return conn
+
+
+def open_engine_halts(env: object, *, db: Path | None = None) -> sqlite3.Connection:
+    """A read-write connection for the stop and resume commands only (E34.4).
+
+    No start check: a stop must work on a store the engine itself may not start on.
+    Never creates a file.
+    """
+    path = db or engine_db_path(env)
+    _need_file(path)
+    conn = connect(path)
+    try:
+        conn.execute("PRAGMA recursive_triggers = ON")
+        _check_file(conn, env, path)
     except BaseException:
         conn.close()
         raise

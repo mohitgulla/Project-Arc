@@ -336,6 +336,19 @@ export function haltWhen(at: string | null | undefined, dayPct: number | null | 
 }
 
 /**
+ * E34.4: every active halt with its scope, reason, actor and start, newest first. Empty for one
+ * halt or none (the Trading slot already says it all).
+ */
+export function haltLines(s: Overview["status"]): { id: string; text: string }[] {
+  const halts = s.halts ?? [];
+  if (halts.length < 2) return [];
+  return halts.map((h) => ({
+    id: h.id,
+    text: `${h.scope === "opens" ? "Opens only (exits run)" : "Everything (exits too)"} · ${h.reason} · ${h.actor}${h.at ? ` · since ${formatEt(h.at)}` : ""}`,
+  }));
+}
+
+/**
  * Slot order (fixed, D92; was D50 Trading · env · Health · Orders · Tick · Alerts):
  * Account · Trading · Orders · Tick · Health · Alerts. The account slot reads
  * `Paper Trade · Arc Investor`; Trading carries the account's session count, `Enabled (7)`;

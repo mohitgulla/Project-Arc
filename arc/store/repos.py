@@ -13,12 +13,15 @@ import json
 import sqlite3
 import uuid
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import structlog
 
 from arc.models import OrderState
 from arc.store.order_state import validate_transition
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 log = structlog.get_logger()
 
@@ -596,16 +599,73 @@ class HaltRepo:
         run_id: str | None = None,
         id: str | None = None,
         scope: str = "all",
+        origin_id: str | None = None,
+        freeze: Mapping[str, str] | None = None,
     ) -> str:
-        row_id = id or _uuid()
-        self.conn.execute(
-            """INSERT INTO halts (id, at, reason, actor, kind, session_date, run_id, scope)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (row_id, at or _now_iso(), reason, actor, kind, session_date, run_id, scope),
-        )
+        """Insert one halt, with the positions it freezes, in one transaction.
+
+        *origin_id*: the audit store's id of the same halt; only the engine's table has
+        the column. *freeze*: ``open_structures.id -> why`` (audit store only).
+        """
+        row_id, when = id or _uuid(), at or _now_iso()
+        cols = "id, at, reason, actor, kind, session_date, run_id, scope"
+        vals = [row_id, when, reason, actor, kind, session_date, run_id, scope]
+        if origin_id is not None:
+            cols += ", origin_id"
+            vals.append(origin_id)
+        marks = ", ".join("?" * len(vals))
+        try:
+            self.conn.execute(f"INSERT INTO halts ({cols}) VALUES ({marks})", vals)  # noqa: S608 - fixed names
+            self._freeze(row_id, freeze or {}, at=when, run_id=run_id)
+        except BaseException:
+            self.conn.rollback()
+            raise
         self.conn.commit()
         log.info("halt.set", halt_id=row_id, kind=kind, actor=actor, reason=reason, scope=scope)
         return row_id
+
+    def _freeze(
+        self, halt_id: str, positions: Mapping[str, str], *, at: str, run_id: str | None
+    ) -> None:
+        if positions:
+            self.conn.executemany(
+                """INSERT INTO halt_positions (halt_id, structure_id, reason, at, run_id)
+                   VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING""",
+                [(halt_id, sid, why, at, run_id) for sid, why in positions.items()],
+            )
+
+    def freeze(
+        self,
+        halt_id: str,
+        positions: Mapping[str, str],
+        *,
+        at: str | None = None,
+        run_id: str | None = None,
+    ) -> None:
+        """Freeze more positions under an existing halt (E34.4)."""
+        self._freeze(halt_id, positions, at=at or _now_iso(), run_id=run_id)
+        self.conn.commit()
+
+    def frozen(self) -> dict[str, str]:
+        """``structure id -> why`` for every position an active halt freezes (E34.4).
+
+        Empty on a store without the table (the engine's, or one not migrated yet):
+        nothing was ever frozen there.
+        """
+        if not self.conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'halt_positions'"
+        ).fetchone():
+            return {}
+        rows = self.conn.execute(
+            """SELECT p.structure_id, p.reason FROM halt_positions p
+               JOIN halts h ON h.id = p.halt_id
+               WHERE h.cleared_at IS NULL ORDER BY p.at DESC, p.rowid DESC"""
+        ).fetchall()
+        return {str(r[0]): str(r[1]) for r in rows}  # the oldest reason wins
+
+    def origins(self) -> dict[str, str | None]:
+        """Engine store only: ``halt id -> audit store's id of the same halt`` (all rows)."""
+        return {str(r[0]): r[1] for r in self.conn.execute("SELECT id, origin_id FROM halts")}
 
     def resume(self, halt_id: str, *, actor: str = "", at: str | None = None) -> bool:
         """Clear one halt row (no-op if already cleared); True when this call cleared it."""

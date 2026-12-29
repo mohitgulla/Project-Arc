@@ -96,7 +96,12 @@ line under "Obvious Flaws" as `→ Sentinel` and do not draft a card for it.
    - `expected_effect`, `risk`, `rollback`;
    - `apply`: for `config`, the Slack command `!arc config set <key> <value> -- <reason>` (the
      owner sends it; you never do). For `code`, `action: new-card` with a `draft_card` whose body
-     asks for the PR line `XP-advisory: none — Analyst quick change A-<n>`;
+     asks for the line `Analyst quick change A-<n>` in the PR body. If the change touches a file
+     the `strategy-lane` CI check covers (`strategy_files`, `stages_file`, `study_paths`,
+     `fix_only_paths` in `config/strategy_lane.yaml`), it also asks for `Fix: <reason>` when
+     `evidence_kind` is `flaw`, and for `Study: <name>` for every other kind. `Fix:` is only for
+     a bug or safety fix (D86). `record` rejects a draft that asks for the retired
+     `XP-advisory:` line, or for `Fix:` on another kind;
    - `watch` `{metric, n}`: what the next run checks, and at what n.
    After the owner's `ship A-<n>`, **the next run reviews it**: one `quick_change_reviews` entry
    per shipped change (`keep | roll-back | too-early`, `n` since it shipped, `before`/`after` on
@@ -155,7 +160,9 @@ line under "Obvious Flaws" as `→ Sentinel` and do not draft a card for it.
      drafts. Each stays in context until you turn it into a proposal (`seed_ref`) or drop it in
      `seed_drops` (`{seed_id, reason}`). Use one only with your own evidence.
    - **Merged strategy PRs.** The context lists PRs merged since the last run with their
-     `XP-advisory` lines. An advisory that says "might deserve an XP" is a lead for a proposal.
+     `Study:` or `Fix:` line, which says why a change shipped. It is not a lead for an experiment
+     proposal. PRs from before E34.6 show an `XP-advisory` line instead: one that says "might
+     deserve an XP" is a lead for a proposal.
    - Every run gives each draft/queued/registered/running/stopped experiment one line in
      `experiments` (status equal to the registry's).
    - Read verdicts, do not re-derive them. `win`, `futility`, `invalid` and `continue` come from
@@ -472,8 +479,9 @@ from `python3 ~/.hermes/profiles/arc-analyst/scripts/arc_analyst.py backlog`.
 - `ship A-<n>` (quick changes only): `arc_analyst.py ship A-<n> "<note>"` marks it shipped (the
   next run must review it) and prints how to apply it. `kind: config`: reply with the printed
   `!arc config set …` command for the owner to send (never run it yourself). `kind: code`: run
-  the `create A-<n>` flow above but skip its `triage` step (the card body carries the
-  `XP-advisory: none — Analyst quick change A-<n>` PR line).
+  the `create A-<n>` flow above but skip its `triage` step (the card body asks for the
+  `Analyst quick change A-<n>` line in the PR body, and for the `Study:` or `Fix:` line that
+  `ship` prints if the change touches a covered file).
 - `comment A-<n>`: `hermes -p default kanban --board project-arc comment <card id> "ANALYST A-<n>: <finding + acceptance delta>"`,
   then `triage A-<n> accepted "commented <card>"`.
 - `wontfix A-<n> <why>`: `triage A-<n> wontfix "<why>"`, and append a one-line rule to

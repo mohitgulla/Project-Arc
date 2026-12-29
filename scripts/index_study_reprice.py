@@ -19,7 +19,7 @@ import re
 import sys
 from pathlib import Path
 from statistics import NormalDist, median
-from typing import Any
+from typing import Any, NamedTuple
 
 import pandas as pd
 
@@ -48,9 +48,32 @@ def delta_of(price: float, call: bool, f: float, k: float, t: float, df: float) 
     return black(call, f, k, t, df, (lo + hi) / 2)[1]
 
 
-def chain(data: Path, u: str, day: dt.date) -> pd.DataFrame:
+class Inputs(NamedTuple):
+    """The files one run read, as its spec and data years name them."""
+
+    quotes: Path  # one folder per underlying
+    spread_times: float
+    closes: Path
+    rates: Path
+
+
+def inputs(data: Path, meta: dict[str, Any]) -> Inputs:
+    """Specs from before E33.6 name no option history, those from before E33.9 no closes."""
+    spec = meta["spec"]
+    history = spec.get("quotes") or {"provider": "thetadata", "spread_times": 1.0}
+    own = data / "inputs_2009_2023" if meta["phase"] == "validation" else data
+    closes = data / "closes_official" if spec.get("closes") == "official" else own
+    return Inputs(
+        quotes=data / "options_eod" / f"provider={history['provider']}",
+        spread_times=history["spread_times"],
+        closes=closes / "underlying_daily",
+        rates=own / "rates",
+    )
+
+
+def chain(src: Inputs, u: str, day: dt.date) -> pd.DataFrame:
     return pd.read_parquet(
-        data / "options_eod" / "provider=thetadata" / f"underlying={u}" / f"{day}.parquet",
+        src.quotes / f"underlying={u}" / f"{day}.parquet",
         columns=["symbol", "expiration", "strike", "right", "bid", "ask"],
     )
 
@@ -75,14 +98,14 @@ RULES: dict[str, dict[str, Any]] = {
 }
 
 
-def first_exit(tr: pd.Series, data: Path, policy: dict[str, Any]) -> dt.date | None:
+def first_exit(tr: pd.Series, src: Inputs, policy: dict[str, Any]) -> dt.date | None:
     """First close after entry that meets *policy*, up to the recorded exit day."""
     day, exp, end = (pd.Timestamp(tr[c]).date() for c in ("entry_date", "expiration", "exit_date"))
     target = int(re.search(r"_dte(\d+)", tr["strategy"])[1])
     legs = [(1 if s[0] == "+" else -1, s[1:]) for s in tr["legs"].split()]
 
     def value(d: dt.date) -> float | None:
-        q = chain(data, tr["underlying"], d).set_index("symbol")
+        q = chain(src, tr["underlying"], d).set_index("symbol")
         total = 0.0
         for side, sym in legs:
             if sym not in q.index:
@@ -94,10 +117,10 @@ def first_exit(tr: pd.Series, data: Path, policy: dict[str, Any]) -> dt.date | N
         return total
 
     entry = value(day)
-    folder = data / "options_eod" / "provider=thetadata" / f"underlying={tr['underlying']}"
+    folder = src.quotes / f"underlying={tr['underlying']}"
     if policy.get("before_expiry"):
         # Due at the session before the settlement day, and only with a quote for both legs.
-        closes = pd.read_parquet(data / "underlying_daily" / f"{tr['underlying']}.parquet")
+        closes = pd.read_parquet(src.closes / f"{tr['underlying']}.parquet")
         due = sorted(pd.Timestamp(d).date() for d in closes["date"])
         due = [d for d in due if d <= exp][-2]
         known = (folder / f"{due}.parquet").is_file() and value(due) is not None
@@ -111,19 +134,19 @@ def first_exit(tr: pd.Series, data: Path, policy: dict[str, Any]) -> dt.date | N
     return None
 
 
-def reprice(tr: pd.Series, data: Path) -> dict[str, float]:
+def reprice(tr: pd.Series, src: Inputs) -> dict[str, float]:
     day, exp, end = (pd.Timestamp(tr[c]).date() for c in ("entry_date", "expiration", "exit_date"))
     early = tr["exit_reason"] != "expiry"
-    u = tr["underlying"]
-    q = chain(data, u, day)
-    out = chain(data, u, end).set_index("symbol") if early else None
+    u, x = tr["underlying"], tr["x"] * src.spread_times
+    q = chain(src, u, day)
+    out = chain(src, u, end).set_index("symbol") if early else None
     close = {
-        s: pd.read_parquet(data / "underlying_daily" / f"{s}.parquet").set_index("date")["close"]
+        s: pd.read_parquet(src.closes / f"{s}.parquet").set_index("date")["close"]
         for s in {u, "SPY"}
     }
-    rates = pd.read_parquet(data / "rates" / "treasury_3m.parquet")
+    rates = pd.read_parquet(src.rates / "treasury_3m.parquet")
     r = float(rates[rates["date"] <= day]["rate"].iloc[-1])
-    divs = json.loads((data / "rates" / "dividends.json").read_text())
+    divs = json.loads((src.rates / "dividends.json").read_text())
 
     def paid(s: str) -> float:
         return sum(a for ex, a in divs[s]["rows"] if day.isoformat() < ex <= end.isoformat())
@@ -149,12 +172,12 @@ def reprice(tr: pd.Series, data: Path) -> dict[str, float]:
         row = by_symbol.loc[sym]
         bid, ask, k, call = row["bid"], row["ask"], row["strike"], row["right"] == "call"
         mid = (bid + ask) / 2
-        fill = mid + side * tr["x"] * (ask - bid)
+        fill = mid + side * x * (ask - bid)
         value = paid_out = max(s1 - k, 0.0) if call else max(k - s1, 0.0)
         if out is not None:
             b, a = out.loc[sym, "bid"], out.loc[sym, "ask"]
             value = (b + a) / 2
-            paid_out = max(value - side * tr["x"] * (a - b), 0.0)
+            paid_out = max(value - side * x * (a - b), 0.0)
         entry_mid += side * mid
         entry_net += side * fill
         exit_mid += side * value
@@ -196,8 +219,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--seed", type=int, default=30)
     args = ap.parse_args(argv)
     trades = pd.read_parquet(args.run_dir / "trades.parquet")
-    spec = json.loads((args.run_dir / "summary.json").read_text())["spec"]
-    policies = RULES | {p["name"]: p for p in spec["exits"]}
+    meta = json.loads((args.run_dir / "summary.json").read_text())
+    src = inputs(args.data_dir, meta)
+    policies = RULES | {p["name"]: p for p in meta["spec"]["exits"]}
     late = 0
     ids = pd.Series(sorted(trades["trade_id"].unique()))
     ids = ids.sample(min(args.n, len(ids)), random_state=args.seed).sort_values()
@@ -211,9 +235,9 @@ def main(argv: list[str] | None = None) -> int:
         if policy is not None:
             early = one["exit_reason"] != "expiry"
             want = pd.Timestamp(one["exit_date"]).date() if early else None
-            late += first_exit(one, args.data_dir, policy) != want
+            late += first_exit(one, src, policy) != want
         for _, tr in trades[trades["trade_id"] == tid].sort_values("x").iterrows():
-            hand = reprice(tr, args.data_dir)
+            hand = reprice(tr, src)
             gap = max(abs(hand[k] - float(tr[k])) for k in hand)
             worst = max(worst, gap)
             exp = pd.Timestamp(tr["expiration"]).date()

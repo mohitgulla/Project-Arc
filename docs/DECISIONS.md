@@ -1,10 +1,10 @@
 # Decisions
 
-One line per decision: the rule, why, and the date. When two rows conflict, the higher number wins.
+One line per decision: the rule, why, and the date. If two rows conflict, the higher number wins.
 
 - **New decision:** take the next free number from D216, checking main and open PRs. Never renumber or reuse an id.
 - **Limit:** 12 KB, checked in CI. To make room, shorten a row. Details go in the PR or `docs/RUNBOOK.md`.
-- **Old text:** the full rows D1 to D147 are in `docs/archive/2026-12/PLAN.md` §0. Code comments still cite them.
+- **Old text:** D1 to D147 in full: `docs/archive/2026-12/PLAN.md` §0. Code comments still cite them.
 
 ## SPY rebuild (approved by Mohit 2026-12-28)
 
@@ -21,22 +21,25 @@ One line per decision: the rule, why, and the date. When two rows conflict, the 
 | D208 | If nothing has passed both history tests by 2027-06-30, stop building strategies | Limits time spent without an edge |
 | D209 | Archive old docs and cards on the same board. Pause the Analyst | Keeps the test count and the audit trail |
 | D210 | Pause every job the rebuild does not need | They cannot affect a SPY trade |
-| D211 | One paper account: the experiment account, if flat. Leave the old production account as a record | One clean ledger |
+| D211 | One paper account: the experiment account, if flat. Keep the old one as a record | One clean ledger |
 | D212 | Early assignment: Arc stops opens and alerts, the owner acts in the broker app | Arc has no approved way to trade shares |
-| D213 | Copy the 40 GB data archive to a drive or cloud. Remove nothing until the copy is verified | Some of it cannot be bought again cheaply |
-| D214 | After a reboot Arc may wait for a login. Accepted for paper, decided again before live | An alert covers it on paper |
+| D213 | Copy the 40 GB data archive to a drive or cloud. Remove nothing until it is verified | Some of it cannot be bought again cheaply |
+| D214 | After a reboot Arc may wait for a login. Accepted for paper, decided again before live | An alert covers it |
 | D215 | Track ADX, MFI, EMA and volume shelf without blocking trades. Keep the four-rule baseline. Check them once on 2010-2019 | Looser rules earned less on 2020-2023 |
-| D216 | Every strategy version is counted in `docs/RESEARCH/trials.jsonl`, seeded at 350. A study is registered before it runs, and refused if its spec or code is not committed or the same spec gave another result. 2010-2019: three strategies, one spec each. 2024+: one read. Both need the owner's approval named in a merged spec (E33.2, 2026-12-28) | A hand-typed count missed versions, and the count sets how strong a result must be |
-| D217 | The 2010-2019 test uses the free `lambdaclass` SPY option file, with its bid-ask spreads multiplied by 1.5. Its "rejected" verdict and the committed limits stand unchanged (E33.3, 2026-12-28) | Mid prices match ours in 2020-2023, but spreads are a third narrower. The true gap before 2020 is unknown |
-| D218 | Amends D24. A close reads only the held legs, their quotes and the account. Its limit may reach the spread width plus one price step per leg (0 plus one step per leg for a debit spread being sold). Wide, skewed or off-curve quotes and an old account read warn. A missing or stale leg quote still blocks: alert, retry every minute, never a market order. A long leg with no bid counts as zero (E34.3, 2026-12-28) | A losing spread expired worthless while its closes were refused for wide quotes and one missing volatility |
+| D216 | Every strategy version is counted in `docs/RESEARCH/trials.jsonl`, seeded at 350. A study is registered before it runs, and refused if its spec or code is not committed or the same spec gave another result. 2010-2019: three strategies, one spec each. 2024+: one read. Both need the owner's approval named in a merged spec (E33.2, 2026-12-28) | The count sets how strong a result must be |
+| D217 | The 2010-2019 test uses the free `lambdaclass` SPY option file, its bid-ask spreads times 1.5. Its "rejected" verdict and limits stand (E33.3, 2026-12-28) | Mid prices match ours in 2020-2023, but spreads are a third narrower. Unknown before 2020 |
+| D218 | Amends D24. A close reads only the held legs, their quotes and the account. Its limit may reach the spread width plus one price step per leg (0 plus one step per leg for a debit spread being sold). Wide, skewed or off-curve quotes and an old account read warn. A missing or stale leg quote still blocks: alert, retry every minute, never a market order. A long leg with no bid counts as zero (E34.3, 2026-12-28) | A losing spread expired while its closes were refused over quote quality |
+| D219 | The stored ETF closes of 2018-2022 are corrected in a new folder, read with `closes: official`. Old files and specs stay (E33.9, owner 2026-12-28) | They were the tape's last trade, up to $7.13 off |
+| D220 | Details of D206. A mismatch halt also freezes the positions in doubt: legs not held in full at the broker, a contract shared with such a position, or an own order with an unknown result. They send no exit until the owner's `!resume`; all others do. `!stop opens`, `!stop all` (`!halt`) and `!resume` act on both databases; unclear text means stop all (E34.4, 2026-12-28) | Closing what the broker may not hold opens a new position. A halt must not half-clear |
+| D221 | 2010-2019 test (gate G2): `spy-2010-2019.yaml`. A loss of 50% of the maximum is a full loss; drawdown is measured at $5 wide. Rules read at the previous close decide. Expiry: nearest 30 days, within 23 to 37, where the width can be built. Live reads the previous close of VIX and VIX3M (E33.6, owner 2026-12-29) | Fixed before any result was read |
 
 **Older rows changed in part:**
 
-- **D24** (D206, D218): a close may be priced up to the spread width plus one price step per leg, and a wide quote warns instead of blocking.
-- **D142** (D205, D207): the live limit is 1 spread, then 2 (was 4), and Arc may close without waiting for approval in Arc.
+- **D24** (D206, D218): the price limit and quote checks of a close follow D218.
+- **D142** (D205, D207): the live limit is 1 spread, then 2 (was 4), and Arc may close by itself.
 - **D146** (D203, D204): the 2010-2019 test comes before the holdout, and paper no longer waits for a pass.
 
-These changes take effect as their cards merge (E34.3, E34.4, E34.8, E36.1). Until then the code follows the old rows.
+They take effect as their cards merge (E34.8, E36.1). Until then the old rows hold.
 
 ## Carried over unchanged
 
@@ -78,7 +81,7 @@ These changes take effect as their cards merge (E34.3, E34.4, E34.8, E36.1). Unt
 
 ## Rewritten for the rebuild
 
-These keep their old ids. The wording is new, dated 2026-12-28.
+Old ids, new wording of 2026-12-28.
 
 | Id | Rule (rewritten) | Why |
 |---|---|---|
@@ -105,15 +108,15 @@ These keep their old ids. The wording is new, dated 2026-12-28.
 | D80 | Paper mirrors live size: $5,000 per strategy | Comparable results |
 | D84 | Keep the ThetaData history. No raw rows in git. The holdout is 2024+ | Licence; honest test |
 | D85 | Config defaults equal the running config | No hidden overrides |
-| D86 | A strategy change needs a frozen spec and a recorded result | No untested changes |
+| D86 | A strategy change needs a frozen spec and a recorded result. CI fails a strategy, exit or cost change without a study of the same hash or `Fix: <reason>`. Shadow needs only a registered study (E34.6, 2026-12-28) | No untested changes |
 | D101 | Gate again when the price leaves the band; no retry of missed ideas | Entries have a fixed window |
 | D125 | Keep a small live-versus-backtest fill comparison | Checks cost assumptions |
-| D131 | Keep the 40% open-risk cap. The 200-day filter is a strategy rule, the same one the backtest used | Can be measured |
+| D131 | Keep the 40% open-risk cap. The 200-day filter is a strategy rule, as in the backtest | Can be measured |
 | D143 | Robinhood data may be used for paper trading, SPY needs only | Owner, 2026-12-26 |
 
 ## Retired
 
-Read these only as history. They describe code that E37 deletes.
+History only: code that E37 deletes.
 
 - **Personas and news:** D12, D13, D14, D15, D21, D28, D30, D31, D33, D45, D46, D47, D49, D53, D54, D55, D56, D60, D61, D63, D65, D68, D91, D94, D96
 - **Stock universe:** D51, D58, D64, D67, D81, D90, D123, D138
@@ -122,4 +125,4 @@ Read these only as history. They describe code that E37 deletes.
 - **Study queue and ML:** D121, D126, D127, D133, D140
 - **Old Tower and Slack look:** D38, D50, D59, D87, D88, D89, D92, D93, D95, D99, D100, D103, D104, D105, D109, D110, D113, D115, D124, D139
 
-D107 was never used. D23 was used twice: D23a is the managed exit value, D23b is Sentinel.
+D107 was never used. D23 was used twice: D23a is the managed exit value, D23b Sentinel.

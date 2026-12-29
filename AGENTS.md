@@ -33,7 +33,7 @@ You are working a Kanban card for Project Arc, a small rules-driven **SPY option
 - Work in the worktree Hermes gave you. Branch name is preset. Commit small, message format: `E1.2: <what changed>`.
 - Open a PR against `main` and pass its URL as `metadata.published_pr` on completion (completion contract).
 - Never force-push, never merge your own PR.
-- **Strategy lane (D86, CI job `strategy-lane`).** It fails only when a PR changes a config value locked by an open experiment (a spec in `config/experiments/live/` with no verdict file). For other changes to a path in `config/strategy_lane.yaml` it only warns; add `XP-advisory: none | <reason>` to the PR body to clear the warning. E34.6 replaces this check.
+- **Strategy lane (D86, CI job `strategy-lane`).** It fails when a PR changes a strategy file, an exit rule or a cost assumption (`config/strategy_lane.yaml`) unless the PR body has `Study: <name>` (a study in the trial log with a matching hash) or `Fix: <reason>` for a bug or safety fix. An existing `config/strategies/<id>.v<n>.yaml` never changes: add the next version. How: `docs/RUNBOOK.md` section 9.
 
 ## Comms
 - Progress, blockers, and the PR link go in the card's thread in `#project-arc` (Hermes posts card events there).

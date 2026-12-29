@@ -49,6 +49,7 @@ from arc.research.data import (
     check_entry_window,
 )
 from arc.research.entry import decide_entries, filtered_strategy, with_rules
+from arc.research.gate import judge
 from arc.research.legs import MULT
 from arc.research.simulate import (
     MIN_WIDTH,
@@ -56,13 +57,13 @@ from arc.research.simulate import (
     Cell,
     ExitPolicy,
     IndexSpec,
-    read_index_spec,
     simulate,
     spec_doc,
     spec_hash,
-    weekly_entries,
 )
+from arc.research.strategy import read_study, stamp_trades
 from arc.research.trials import version_id
+from arc.strategies.files import entry_sessions
 from arc.utils.calendar import sessions_between
 from arc.utils.hashing import document_hash
 
@@ -71,6 +72,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from arc.costs import CostModel
+    from arc.research.gate import GateResult
     from arc.research.trials import TrialLog
 
 __all__ = [
@@ -82,6 +84,7 @@ __all__ = [
     "month_bootstrap",
     "n_cells",
     "pass_rule",
+    "register_index_study",
     "render_index_report",
     "result_hash",
     "run_index_study",
@@ -99,6 +102,8 @@ ACCOUNT_USD = 5000.0
 MAX_OPEN = 4
 MAX_DRAWDOWN_PCT = 20.0
 MIN_POSITIVE_YEARS = 3
+#: Test level of the second and third strategy on 2010-2019; the first has 5% (PLAN section 3).
+LATER_TEST_LEVEL = 0.025
 
 
 def n_cells(spec: IndexSpec) -> int:
@@ -112,12 +117,13 @@ def n_cells(spec: IndexSpec) -> int:
 
 
 #: Spec fields that do not define the trade. Any other field, also one added later, makes a new
-#: version when it changes. The lists are replaced by each cell's own value.
+#: version when it changes. The lists are replaced by each cell's own value. ``closes`` says which
+#: price file is read: the same trade on corrected prices is not another version (E33.9).
 _NOT_THE_TRADE = frozenset(
     {"name", "question", "ci", "resamples", "block_months", "seed", "prior_cells", "min_trades"}
     | {"sealed_read", "dev_start", "dev_end", "holdout_end", "underlyings", "structures"}
     | {"widths", "dte_targets", "exits", "entry_rules", "exit_rules"}
-    | {"width_shares", "previous_close"}
+    | {"width_shares", "previous_close", "closes", "gate"}
 )
 
 
@@ -278,9 +284,14 @@ def live_drawdown(trades: pd.DataFrame, max_open: int = MAX_OPEN) -> tuple[float
     return float((peak - pnl).max()), taken
 
 
-def worst_month(trades: pd.DataFrame) -> tuple[float, str]:
+def _slots(spec: IndexSpec) -> int:
+    """Trades open at once: one of weight 0.2 takes a fifth of a full-size slot."""
+    return round(MAX_OPEN / spec.weight)
+
+
+def worst_month(trades: pd.DataFrame, max_open: int = MAX_OPEN) -> tuple[float, str]:
     """``(dollars, YYYY-MM)`` of the live book's worst calendar month, open trades marked."""
-    days, pnl, _ = _live_equity(trades)
+    days, pnl, _ = _live_equity(trades, max_open)
     ends = pd.Series(pnl, index=[f"{d:%Y-%m}" for d in days]).groupby(level=0).last()
     change = ends.diff().fillna(ends.iloc[0])
     return float(change.min()), str(change.idxmin())
@@ -328,13 +339,14 @@ def compare_rules(
         row["rot_return"] = row["rot_drawdown"] = math.nan
         if und != POOLED and fired.any() and not fired.all():
             mask, ret = fired.to_numpy(), g["delta_adj"].to_numpy()
-            own_dd = live_drawdown(g[mask])[0]
+            slots = _slots(spec)
+            own_dd = live_drawdown(g[mask], slots)[0]
             turned = [np.roll(mask, k) for k in range(1, len(g))]
             row["rot_return"] = float(
                 np.mean([ret[r].mean() >= ret[mask].mean() - 1e-9 for r in turned])
             )
             row["rot_drawdown"] = float(
-                np.mean([live_drawdown(g[r])[0] <= own_dd + 1e-9 for r in turned])
+                np.mean([live_drawdown(g[r], slots)[0] <= own_dd + 1e-9 for r in turned])
             )
         rows.append(row)
     return pd.DataFrame(rows)
@@ -483,10 +495,10 @@ def summarize_cells(trades: pd.DataFrame, spec: IndexSpec, m: int) -> pd.DataFra
             by_year = g.groupby(year)[f"r_pnl_{name}"].mean()
             row[f"{name}_by_year"] = {int(y): float(v) for y, v in by_year.items()}
         # The pooled row would need three books in one account: not simulated.
-        row["max_dd_usd"], row["live_trades"] = (math.nan, 0) if und == POOLED else live_drawdown(g)
-        row["worst_month_usd"], row["worst_month"] = (
-            (math.nan, "") if und == POOLED else worst_month(g)
-        )
+        dd, taken = (math.nan, 0) if und == POOLED else live_drawdown(g, _slots(spec))
+        usd, month = (math.nan, "") if und == POOLED else worst_month(g, _slots(spec))
+        row["max_dd_usd"], row["live_trades"] = dd * spec.weight, taken
+        row["worst_month_usd"], row["worst_month"] = usd * spec.weight, month
         held = pd.to_datetime(g["exit_date"]) - pd.to_datetime(g["entry_date"])
         row["days_held"] = float(held.dt.days.mean())
         rows.append(row)
@@ -592,21 +604,80 @@ def _exit_lines(meta: dict[str, Any], cells: pd.DataFrame, gaps: pd.DataFrame) -
     ]
 
 
+def _gate_lines(v: GateResult) -> list[str]:
+    def num(x: float | None, form: str = "+.1f") -> str:
+        return "-" if x is None else format(x, form)
+
+    return [
+        "",
+        f"## Gate G2: {v.outcome}",
+        "",
+        f"`{v.strategy}` decides. Formulas: `arc/research/gate.py`.",
+        "",
+        *_table(
+            ["condition", "value", "needed to pass"],
+            [
+                [
+                    "full losses",
+                    f"{v.full_losses} of {v.trades} ({num(v.loss_rate_pct, '.1f')}%)",
+                    f"below break-even, {num(v.break_even_pct, '.1f')}%",
+                ],
+                [
+                    f"loss-rate test, overlap {num(v.overlap, '.2f')}",
+                    f"p = {num(v.p_value, '.3f')}",
+                    f"at most {v.test_level:g}",
+                ],
+                [
+                    "average, low / high cost",
+                    f"{num(v.average_low_cost)} / {num(v.average_high_cost)}",
+                    "both above 0",
+                ],
+                [
+                    "drawdown, scaled to $5 wide",
+                    f"{num(v.drawdown_pct, '.0f')}%",
+                    f"at most {v.max_drawdown_pct:g}%",
+                ],
+            ],
+        ),
+        "",
+        f"Today's width, `{v.live_strategy}`: {v.live_trades} trades, average "
+        f"{num(v.live_average_low_cost)} / {num(v.live_average_high_cost)}. "
+        f"Counts for live: **{'yes' if v.counts_for_live else 'no'}**.",
+    ]
+
+
+def _check_gate(spec: IndexSpec, used: dict[str, str]) -> None:
+    """A 2010-2019 read that can pass carries its rule, at the level its place in line allows."""
+    sealed = spec.sealed_read
+    if sealed is None or sealed.descriptive:
+        return
+    if spec.gate is None:
+        msg = "a 2010-2019 read needs its pass rule in the spec (gate), or descriptive: true"
+        raise StudyRefusedError(msg)
+    first = next(iter(used), sealed.strategy) == sealed.strategy
+    if not first and spec.gate.test_level > LATER_TEST_LEVEL:
+        msg = f"the second and third 2010-2019 reads are tested at {LATER_TEST_LEVEL}"
+        raise StudyRefusedError(msg)
+
+
 def render_index_report(
     meta: dict[str, Any],
     cells: pd.DataFrame,
     skips: pd.DataFrame,
     gaps: pd.DataFrame | None = None,
     exits: pd.DataFrame | None = None,
+    verdict: GateResult | None = None,
 ) -> str:
     """Aggregates only; ThetaData's terms keep raw quotes out of any shared file."""
     ci = f"{meta['ci']:.0%}"
+    weight = meta["spec"]["weight"]
+    days = "weekly" if meta["spec"]["entry_days"] == "first_session_of_week" else "daily"
     lines = [
         f"# Index study `{meta['name']}` ({meta['phase']})",
         "",
         meta["question"],
         "",
-        f"- Entries {meta['start']} to {meta['end']}: {meta['entry_days']} weekly sessions, "
+        f"- Entries {meta['start']} to {meta['end']}: {meta['entry_days']} {days} sessions, "
         f"{meta['trades']} trades.",
         f"- Spec `{meta['spec_hash'][:12]}`, code `{meta['git_sha'][:12]}`, inputs "
         f"`{meta['inputs_sha256'][:12]}`.",
@@ -626,6 +697,12 @@ def render_index_report(
         "credits those shares with dividends and charges them the T-bill rate.",
         "",
     ]
+    if weight != 1.0:
+        lines[4:4] = [
+            f"**Weight {weight:g}:** an entry counts as {weight:g} contracts in the account "
+            f"figures, so {round(MAX_OPEN / weight)} may be open instead of {MAX_OPEN}.",
+            "",
+        ]
     sealed = meta["spec"].get("sealed_read") or {}
     if sealed:
         lines[4:4] = [
@@ -674,6 +751,8 @@ def render_index_report(
     lines += _table(head, rows) if rows else ["No trades."]
     if sealed.get("descriptive"):
         lines += ["", "**Descriptive read (D200): counted, and nothing in it can pass.**"]
+    elif verdict is not None:
+        lines += _gate_lines(verdict)
     elif rows:
         fewest = meta["spec"]["min_trades"]
         lines += [
@@ -757,6 +836,29 @@ def _window(spec: IndexSpec, years: DataYears) -> tuple[dt.date, dt.date]:
     return HOLDOUT_START, spec.holdout_end
 
 
+def register_index_study(spec_file: Path, *, now: dt.datetime, trials: TrialLog) -> int:
+    """Count a 2020-2023 study without running it; returns the versions counted so far.
+
+    For a strategy that starts in shadow before it has a result (E34.6).
+    """
+    spec, strategy = read_study(spec_file, trials.root)
+    start, end = _window(spec, "dev")
+    return trials.register(
+        study=spec.name,
+        spec_file=spec_file,
+        spec_hash=spec_hash(spec),
+        cells=study_cells(spec, start, end),
+        years="dev",
+        start=start,
+        end=end,
+        now=now,
+        read="registered before any result",
+        result_file=None,
+        strategy_hash=strategy.hash if strategy else None,
+        check=lambda total: check_resamples(spec, total),
+    )
+
+
 def run_index_study(
     spec_file: Path,
     data_dir: Path,
@@ -772,20 +874,35 @@ def run_index_study(
     :mod:`arc.research.trials` decides whether the run may happen, and how many versions its
     intervals allow for.
     """
-    spec = read_index_spec(spec_file)
+    spec, strategy = read_study(spec_file, trials.root)
+    if "XSP" in spec.underlyings:
+        msg = (
+            "there is no XSP option history. --register-only records the study; SPY held to "
+            "expiry is the stand-in (live-gaps-expiry)"
+        )
+        raise StudyRefusedError(msg)
     start, end = _window(spec, years)
     check_entry_window(start, end, years=years)
     h = spec_hash(spec)
     if spec.prior_cells and not trials.read().study(h, years):
         msg = "prior_cells is retired: leave it out, the trial log counts earlier versions"
         raise StudyRefusedError(msg)
-    data = IndexData(data_dir, years=years)
+    q = spec.quotes
+    data = IndexData(
+        data_dir,
+        years=years,
+        closes_from=spec.closes,
+        quotes_from=q.provider if q else None,
+        spread_times=q.spread_times if q else 1.0,
+    )
     run_dir = out_dir / f"{spec.name}-{years}-{h[:12]}-{now:%Y%m%dT%H%M%S}"
     result_file = f"{run_dir.name}/summary.json"
 
     def check(total: int) -> None:
         data.quotes_provider()  # refuse before a sealed read is registered, not after
         check_resamples(spec, total)
+        if years == "validation":
+            _check_gate(spec, trials.read().validation_strategies())
 
     m = trials.register(
         study=spec.name,
@@ -799,9 +916,10 @@ def run_index_study(
         read="returns, win rate, drawdown",
         result_file=result_file,
         sealed=spec.sealed_read,
+        strategy_hash=strategy.hash if strategy else None,
         check=check,
     )
-    entries = weekly_entries(start, end)
+    entries = entry_sessions(spec.entry_days, start, end)
     trades, skips = simulate(data, spec, entries, cost=cost)
     decisions = decide_entries(data, spec, entries)
     book = with_rules(trades, decisions)
@@ -844,15 +962,25 @@ def run_index_study(
         "spec": spec.model_dump(mode="json", by_alias=True),
         "costs": cost.model_dump(mode="json", exclude={"slippage_frac"}),
     }
+    if strategy is not None:
+        meta["strategy"] = strategy.stamp
+        trades = stamp_trades(trades, decisions, strategy)
+        decisions = decisions.assign(**strategy.stamp)
     run_dir.mkdir(parents=True)
     trades.to_parquet(run_dir / "trades.parquet", index=False)
     skips.to_csv(run_dir / "skips.csv", index=False)
     payload = {**meta, "results": json.loads(cells.to_json(orient="records") or "[]")}
+    verdict = None
+    if spec.gate is not None:
+        verdict = judge(book, spec)
+        payload["gate"] = verdict.model_dump(mode="json")
     if spec.entry_rules is not None:
         decisions.to_csv(run_dir / "decisions.csv", index=False)
         payload["fired_vs_skipped"] = json.loads(gaps.to_json(orient="records") or "[]")
     if len(exits):
         payload["exits_vs_hold"] = json.loads(exits.to_json(orient="records"))
     (run_dir / "summary.json").write_text(json.dumps(payload, indent=2) + "\n")
-    (run_dir / "report.md").write_text(render_index_report(meta, cells, skips, gaps, exits))
+    (run_dir / "report.md").write_text(
+        render_index_report(meta, cells, skips, gaps, exits, verdict)
+    )
     return run_dir

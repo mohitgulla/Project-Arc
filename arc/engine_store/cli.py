@@ -3,6 +3,7 @@
     arc engine init   [--db P] [--audit-db P]
     arc engine status [--db P] [--audit-db P]
     arc engine inputs [--db P] [--audit-db P] [--update] [--live]
+    arc engine strategies
 
 ``init`` creates ``data/engine-<env>.db`` and copies the audit store's active halts in the same
 transaction. Again on an existing file it only adds halts that are missing. ``status`` opens
@@ -12,6 +13,9 @@ Neither ever clears a halt.
 ``inputs`` (E34.9) lists every rule input with its value, source, age and, when it may not be
 used, the reason. ``--update`` first runs the daily writer; ``--live`` adds SPY's price, VIX
 and the 30-day implied volatility of this moment. It places no order and decides no rule.
+
+``strategies`` lists every strategy file with its hash and stage, and why one may not run
+(exit 1). It reads the files only.
 """
 
 from __future__ import annotations
@@ -45,6 +49,7 @@ def add_engine_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
             c.add_argument("--update", action="store_true", help="Run the daily writer first")
             c.add_argument("--live", action="store_true", help="Also read SPY, VIX and IV now")
             c.add_argument("--short-strike", type=float, help="For the volume shelf inputs")
+    esub.add_parser("strategies", help="List the strategy files, their hashes and stages (E34.6)")
 
 
 def _write(text: str) -> None:
@@ -86,7 +91,33 @@ def _inputs(args: argparse.Namespace, db: Path, audit: Path) -> int:
     return 1 if failed else 0
 
 
+def _show_strategies() -> int:
+    from arc.strategies.files import STRATEGIES_DIR, is_strategy, load_strategy
+    from arc.strategies.stages import load_registry
+    from arc.utils.yamlload import safe_load
+
+    registry = load_registry()
+    for label, (strategy, line) in registry.ready.items():
+        _write(f"{label}  {strategy.hash}  {line.stage.value}")
+    for path in sorted(STRATEGIES_DIR.glob("*.yaml")):
+        if path.stem in registry.ready or not is_strategy(safe_load(path.read_bytes())):
+            continue
+        why = registry.refused.get(path.stem, "no line in config/strategy_stages.yaml")
+        try:
+            found = load_strategy(path).hash
+        except ValueError:
+            found = "unreadable"
+        _write(f"{path.stem}  {found}  WILL NOT RUN: {why}")
+    for label in registry.refused:
+        if not (STRATEGIES_DIR / f"{label}.yaml").is_file():
+            _write(f"{label}  no file  WILL NOT RUN: {registry.refused[label]}")
+    return 1 if registry.refused else 0
+
+
 def run_engine(args: argparse.Namespace) -> int:
+    if args.engine_command == "strategies":
+        return _show_strategies()
+
     from arc.engine_store.files import (
         EngineStoreError,
         engine_db_path,
