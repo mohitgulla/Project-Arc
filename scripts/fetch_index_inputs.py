@@ -21,6 +21,10 @@ import os
 import sys
 import urllib.request
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -35,8 +39,23 @@ def investment_yield(discount_pct: float, days: int = 91) -> float:
     return 365.0 * d / (360.0 - days * d)
 
 
-def main(argv: list[str] | None = None) -> int:
+def treasury_rates(start: dt.date, end: dt.date) -> pd.DataFrame:
+    """``date`` and ``rate`` of the 3-month T-bill, as described above."""
     import pandas as pd
+
+    with urllib.request.urlopen(FRED.format(start=start, end=end), timeout=60) as resp:
+        csv = pd.read_csv(io.StringIO(resp.read().decode()))
+    csv["DTB3"] = pd.to_numeric(csv["DTB3"], errors="coerce")
+    csv = csv.dropna()
+    return pd.DataFrame(
+        {
+            "date": [dt.date.fromisoformat(d) for d in csv["observation_date"]],
+            "rate": [investment_yield(v) for v in csv["DTB3"]],
+        }
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
     from alpaca.data.enums import CorporateActionsType
     from alpaca.data.historical.corporate_actions import CorporateActionsClient
     from alpaca.data.requests import CorporateActionsRequest
@@ -52,16 +71,7 @@ def main(argv: list[str] | None = None) -> int:
     end = args.end or now_et().date() - dt.timedelta(days=1)
     out = args.data_dir / "rates"
 
-    with urllib.request.urlopen(FRED.format(start=args.start, end=end), timeout=60) as resp:
-        csv = pd.read_csv(io.StringIO(resp.read().decode()))
-    csv["DTB3"] = pd.to_numeric(csv["DTB3"], errors="coerce")
-    csv = csv.dropna()
-    rates = pd.DataFrame(
-        {
-            "date": [dt.date.fromisoformat(d) for d in csv["observation_date"]],
-            "rate": [investment_yield(v) for v in csv["DTB3"]],
-        }
-    )
+    rates = treasury_rates(args.start, end)
 
     _load_alpaca_env()
     client = CorporateActionsClient(os.environ["ALPACA_API_KEY"], os.environ["ALPACA_SECRET_KEY"])

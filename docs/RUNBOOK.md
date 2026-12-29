@@ -184,6 +184,7 @@ Every position must be closed by the end of the session before expiry.
 | CPI dates | BLS CPI page, then its `.ics` | The same file |
 | Option history 2020 on | ThetaData, `data/options_eod/` | Cannot be re-pulled free |
 | 2010-2019 study inputs | `scripts/index_inputs_2009.py fetch`, into `data/inputs_2009_2023/` | Run it again |
+| SPY option history 2008-2023, research only | `scripts/spy_history.py fetch` | None; the source may vanish, so keep `data/vendor_files/` |
 
 - **Macro dates.** If two sources disagree within the next 45 days, the earlier date counts. If no date is known, entry rules do not fire and exit rules still do. The committed lists end 2027-11-17 (Fed) and 2027-12-10 (CPI).
 - **Past Fed and CPI dates** for studies are in `config/backtest/macro_calendar_*.yaml`. Studies see the schedule as it was known on the entry day; unscheduled Fed decisions are only a record.

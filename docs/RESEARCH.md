@@ -53,9 +53,11 @@ One version passed on 2020-2023: the SPY put spread with four entry rules. It is
 
 **Robinhood** ([report](RESEARCH/robinhood-spike.md)). Multi-leg reviews were accepted, each option leg maps to one stable id, and buying power equals cash. The multi-day login and quote checks were still running when it was written.
 
-**Inputs for 2010-2019** ([report](RESEARCH/index-inputs-2009-2019.md)). SPY closes, dividends, T-bill rates, VIX, VIX3M and Fed and CPI dates are complete. All four rules pass in 248 of 522 weeks; the volatility part waits for E33.3. No trade was priced. Our stored SPY closes differ from three other sources on many days in 2018-2022, by up to $7.13 on 2020-03-12.
+**Inputs for 2010-2019** ([report](RESEARCH/index-inputs-2009-2019.md)). SPY closes, dividends, T-bill rates, VIX, VIX3M and Fed and CPI dates are complete. All four rules pass in 248 of 522 weeks, with volatility from the option file chosen in D217. No trade was priced. Our stored SPY closes differ from three other sources on many days in 2018-2022, by up to $7.13 on 2020-03-12.
 
 **ThetaData coverage** ([report](RESEARCH/theta-history-coverage.md)). 500 names from 2020-01 to 2026-10, complete. Closing quotes and open interest. The paid plan has ended.
+
+**Free SPY option file, 2008-2023** ([report](RESEARCH/spy-history-2008-2019.md)). Checked for the 2010-2019 test, on quotes only. **Rejected against limits set in advance** (66 of 81 hold). Mid prices match ours within 1%, but its bid-ask spreads are about a third narrower. The other failures come from the market or the check: a trade 1.2% of price wide can be built in 66% of weeks with the nearest expiry, and in 86% with any expiry 23 to 37 days out.
 
 ## Stock era (closed)
 

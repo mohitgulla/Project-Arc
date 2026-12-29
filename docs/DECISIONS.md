@@ -27,6 +27,7 @@ One line per decision: the rule, why, and the date. When two rows conflict, the 
 | D214 | After a reboot Arc may wait for a login. Accepted for paper, decided again before live | An alert covers it on paper |
 | D215 | Track ADX, MFI, EMA and volume shelf without blocking trades. Keep the four-rule baseline. Check them once on 2010-2019 | Looser rules earned less on 2020-2023 |
 | D216 | Every strategy version is counted in `docs/RESEARCH/trials.jsonl`, seeded at 350. A study is registered before it runs, and refused if its spec or code is not committed or the same spec gave another result. 2010-2019: three strategies, one spec each. 2024+: one read. Both need the owner's approval named in a merged spec (E33.2, 2026-12-28) | A hand-typed count missed versions, and the count sets how strong a result must be |
+| D217 | The 2010-2019 test uses the free `lambdaclass` SPY option file, with its bid-ask spreads multiplied by 1.5. Its "rejected" verdict and the committed limits stand unchanged (E33.3, 2026-12-28) | Mid prices match ours in 2020-2023, but spreads are a third narrower. The true gap before 2020 is unknown |
 
 **Older rows changed in part:**
 

@@ -100,8 +100,8 @@ Entry weeks (first session of each week) in which each rule passes:
 | 2019 | 52 | 45 | 47 | 37 | 38 | 23 |
 | **All** | **522** | **442** | **475** | **363** | **401** | **248** |
 
-- **The volatility column is provisional.** It uses the E33.3 option file, whose own check was not
-  finished on this date.
+- **The volatility column uses the E33.3 option file**, chosen for this test in D217. Multiplying its
+  bid-ask spreads by 1.5, as D217 asks, changes no rule outcome in any of the 522 weeks.
 - **One week is unknown:** 2019-09-03 has no option quotes in that file, so the rule does not pass.
 - **31 weeks in 2010-2012 have expiries on one side of 30 days only.** Implied volatility then comes
   from the nearest one, 31 to 39 days out, as the live code does. 15 of them pass all four rules.
@@ -118,8 +118,8 @@ Entry weeks (first session of each week) in which each rule passes:
 
 ## 6. Left for E33.6
 
-- `arc research index --validation` still refuses to run: the spec must name the option history, and
-  that choice waits for E33.3.
+- `arc research index --validation` still refuses to run: the spec must name the option history
+  (`lambdaclass`, D217) and apply the 1.5 to its spreads.
 - Whether to correct the stored 2018-2022 closes. That can change published 2020-2023 results, so it
   is the owner's decision and a separate card.
 
