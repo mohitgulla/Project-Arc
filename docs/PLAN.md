@@ -23,7 +23,7 @@ All decisions are in `docs/DECISIONS.md`. If a card needs one that is not there 
 
 A small system that tests option rules on SPY honestly, then trades the ones that pass.
 
-We do not have a proven strategy. One candidate passed our 2020-2023 test, on 71 overlapping trades with no full loss. That is too few to know how often a full loss happens. SPY and T-bills are the benchmark on every results page.
+We do not have a proven strategy. One candidate passed our 2020-2023 test, on 71 overlapping trades. **It failed the 2010-2019 test (E33.7, 2026-12-29), so it cannot go live and the holdout stays sealed.** SPY and T-bills are the benchmark on every results page.
 
 **The candidate (S1):** sell a SPY put spread, short leg at 16 delta, $5 wide, 30 days to expiry, entered weekly. Enter only when all four rules pass:
 
@@ -99,7 +99,7 @@ Data contracts are pydantic models in `arc/models.py`.
 | Gate | What must be true | Who decides |
 |---|---|---|
 | G1 Registered | Spec, pass rule and costs committed before any result | Automatic |
-| G2 History | Passes one read of 2010-2019 (E33.7) | Rule set in advance |
+| G2 History | Passes one read of 2010-2019 (S1 failed, E33.7) | Rule set in advance |
 | G3 Holdout | Passes one read of 2024+ (E30.7) | Owner approves the read |
 | G4 Shadow | 20 sessions with no unexplained difference from the backtest (E34.14) | Automatic report |
 | G5 Paper | 20 sessions, one full cycle, drills and Sentinel audit done (E36.6) | Owner |
