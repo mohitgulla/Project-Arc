@@ -21,6 +21,7 @@ from typing import Any
 
 import pytest
 import yaml
+from hypothesis import given, settings
 
 from arc.config import ArcSettings
 from arc.journal.models import OutcomeRecord, OutcomeStatus
@@ -29,6 +30,7 @@ from arc.pipeline.runner import fixture_run
 from arc.routines.config import load_routines
 from arc.store.repos import HaltRepo
 from arc.utils.calendar import ET
+from tests.lane_bodies import ANY_BODY, BODIES, load_check
 
 REPO = Path(__file__).resolve().parents[1]
 ANALYST = REPO / "hermes" / "analyst"
@@ -46,6 +48,7 @@ def _load() -> Any:
 
 
 aa = _load()
+lane = load_check()
 
 
 @pytest.fixture(scope="module")
@@ -517,6 +520,14 @@ def _qc(n: int = 24, **over: Any) -> dict[str, Any]:
     }  # fmt: skip
 
 
+TRACE = "Goal: x\nThe PR body needs the line `Analyst quick change A-<n>`"
+
+
+def _qc_code(body: str, **over: Any) -> dict[str, Any]:
+    qc = _qc(kind="code", apply="edit steps.py", **over)
+    return {**qc, "action": "new-card", "draft_card": {"title": "E1.1a · x", "body": body}}
+
+
 def _overlay(v: Any) -> dict[str, Any]:
     return {"overlay": {"exits": {"default": {"take_profit_pct": v}}}}
 
@@ -650,8 +661,10 @@ def test_min_sample_is_20_for_live_evidence() -> None:
         (_qc(kind="yaml"), "kind must be one of"),
         (_qc(evidence_kind="xp-winner"), "winning XP-<n>"),
         (_qc(kind="code", apply="edit arc/pipeline/steps.py"), "action new-card"),
-        ({**_qc(kind="code", apply="edit steps.py"), "action": "new-card",
-          "draft_card": {"title": "E1.1a · x", "body": "Goal"}}, "XP-advisory: none"),
+        (_qc_code("Goal"), "must ask for the PR line `Analyst quick change A-<n>`"),
+        (_qc_code(f"{TRACE}\nPR body: `XP-advisory: none`"), "retired `XP-advisory:` line"),
+        (_qc_code(f"{TRACE}\nPR body: `Fix: <reason>`"), "only for evidence_kind flaw"),
+        (_qc_code(f"{TRACE}\n- **fix:** a typo", evidence_kind="cost-model"), "only for evidence"),
         ({**_flaw(), "quick_change": _qc()["quick_change"]}, "only allowed on a quick-change"),
         ({**_qc(), "forward_spec": {}}, "retired (D86)"),
     ],
@@ -659,6 +672,19 @@ def test_min_sample_is_20_for_live_evidence() -> None:
 def test_quick_change_rules(finding: dict[str, Any], needle: str) -> None:
     errs = _errs([finding])
     assert any(needle in e for e in errs), errs
+
+
+@pytest.mark.parametrize(
+    ("body", "kind"),
+    [
+        (f"{TRACE}\nand `Fix: <reason>`", "flaw"),
+        (f"{TRACE}\nand `Study: <name>`", "live"),
+        (f"{TRACE}\nIt touches no covered file.", "live"),
+        (TRACE, "flaw"),
+    ],
+)
+def test_code_quick_change_card_is_accepted(body: str, kind: str) -> None:
+    assert _errs([_qc_code(body, evidence_kind=kind)]) == []
 
 
 def test_quick_change_track_needs_items_or_a_reason() -> None:
@@ -1337,6 +1363,25 @@ def test_ship_then_the_next_run_must_review(
     assert aa.review_lines(aa.load_json(p.ledger, {})) == ["- none shipped since the last review"]
 
 
+@pytest.mark.parametrize(
+    ("kind", "line"), [("flaw", "Fix: <reason>"), ("cost-model", "Study: <name>")]
+)
+def test_ship_prints_the_pr_lines_of_a_code_change(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], kind: str, line: str
+) -> None:
+    p = _paths(tmp_path, tmp_path / "unused.db")
+    run_dir = p.runs / "r1"
+    run_dir.mkdir(parents=True)
+    aa.save_json(run_dir / "metrics.json", {"now": aa.iso(NOW), "closed_max_rowid": 7})
+    _write_valid_findings(run_dir, [_qc_code(TRACE, evidence_kind=kind)])
+    assert aa.main(["record", str(run_dir)], p, NOW) == 0
+    capsys.readouterr()
+    assert aa.main(["ship", "A-1"], p, NOW) == 0
+    out = capsys.readouterr().out
+    assert f"PR body `Analyst quick change A-1`, plus `{line}` if the change touches" in out
+    assert "XP-advisory" not in out
+
+
 def test_seed_leads_disposed_by_proposal_or_drop() -> None:
     ideas, errs = aa.load_seed(ANALYST / aa.IDEA_SEED_FILE)
     assert not errs and ideas
@@ -1356,23 +1401,54 @@ def test_seed_leads_disposed_by_proposal_or_drop() -> None:
     ))  # fmt: skip
 
 
-def test_merged_pr_lines_and_max_arms(tmp_path: Path, _pipeline_db: bytes) -> None:
-    run_dir = tmp_path / "run"
-    run_dir.mkdir()
-    prs = [{"number": 221, "title": "E21.2: retire", "mergedAt": "2026-10-09T20:00:00Z",
-            "body": "Summary\n\nXP-advisory: might deserve an XP on trending velocity\n"},
-           {"number": 222, "title": "D88: Movers", "mergedAt": "2026-10-09T21:00:00Z",
-            "body": "no lane line"}]  # fmt: skip
+def _merged(tmp_path: Path, *bodies: str, code: int = 0) -> list[str]:
+    """``merged_pr_lines`` on PRs #1, #2, ... with these bodies, through a fake ``gh``."""
+    prs = [{"number": i, "title": "E1.1: x", "mergedAt": f"2026-10-09T2{i}:00:00Z", "body": b}
+           for i, b in enumerate(bodies, 1)]  # fmt: skip
     fake = tmp_path / "gh.py"
-    fake.write_text(f"import sys\nprint({json.dumps(json.dumps(prs))})\n")
+    fake.write_text(f"import sys\nprint({json.dumps(json.dumps(prs))})\nsys.exit({code})\n")
     p = aa.Paths(**{**_paths(tmp_path, tmp_path / "x.db").__dict__,
                     "gh": (sys.executable, str(fake))})  # fmt: skip
-    lines = aa.merged_pr_lines(p, "2026-10-04T15:00:00-04:00", run_dir)
-    assert lines == [
-        "- #221 E21.2: retire (merged 2026-10-09): "
-        "XP-advisory: might deserve an XP on trending velocity"
+    return aa.merged_pr_lines(p, "2026-10-04T15:00:00-04:00", tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("body", "want"),
+    [
+        ("Summary\n\n- **Study:** `s1-v2`, s2-v1\n\nReviewer: ship it", "Study: s1-v2, s2-v1"),
+        ("fix: none\nFIX: a stop was skipped\nmore prose", "Fix: a stop was skipped"),
+        ("Summary\n\nXP-advisory: might deserve an XP\nmore", "XP-advisory: might deserve an XP"),
+        ("Lane: fast\nFlag: a\nExperiment: XP-1\nStudy: s", "Study: s | Lane: fast | Flag: a"),
+    ],
+)
+def test_merged_pr_lines_pass_on_the_lane_lines_only(tmp_path: Path, body: str, want: str) -> None:
+    assert _merged(tmp_path, "no lane line", body) == [f"- #2 E1.1: x (merged 2026-10-09): {want}"]
+    assert not (tmp_path / "merged-prs.log").exists()  # the agent can read RUN_DIR
+
+
+def test_merged_pr_lines_without_any_line_or_gh(tmp_path: Path) -> None:
+    assert _merged(tmp_path, "no lane line", "Fix: <reason>") == [
+        "- none with a Study / Fix line (or an older XP-advisory / lane line)"
     ]
-    assert aa.merged_pr_lines(p, None, run_dir) == ["- skipped (no gh, or first run)"]
+    assert "gh failed (exit 1" in _merged(tmp_path, code=1)[0]
+    p = _paths(tmp_path, tmp_path / "x.db")
+    assert aa.merged_pr_lines(p, None, tmp_path) == ["- skipped (no gh, or first run)"]
+
+
+@pytest.mark.parametrize("body", BODIES)
+def test_study_and_fix_lines_read_like_the_check(body: str) -> None:
+    want = lane.parse_body(body)
+    assert aa.parse_study_fix(body) == (want.studies, want.fix)
+
+
+@settings(deadline=None)
+@given(ANY_BODY)
+def test_any_body_reads_like_the_check(body: str) -> None:
+    want = lane.parse_body(body)
+    assert aa.parse_study_fix(body) == (want.studies, want.fix)
+
+
+def test_max_parallel_arms(_pipeline_db: bytes) -> None:
     conn = _conn(_pipeline_db)
     assert aa.max_parallel_arms(conn, REPO) == 10
     conn.execute(
