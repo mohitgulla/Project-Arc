@@ -142,6 +142,12 @@ def _overlap(fake: Fake, a: str, b: str) -> bool:
     return a0 < b1 and b0 < a1
 
 
+def _shared(fake: Fake) -> float:
+    """Seconds during which both branches were under way; zero or less when one waited."""
+    windows = [(fake.spans[b[0]][0], fake.spans[b[-1]][1]) for b in (EXIT, OPEN)]
+    return min(end for _, end in windows) - max(start for start, _ in windows)
+
+
 # ---------------------------------------------------------------------------
 # config
 # ---------------------------------------------------------------------------
@@ -216,16 +222,13 @@ class TestConfig:
 class TestParallel:
     @pytest.mark.serial  # wall-clock budget: flakes under xdist CPU contention
     def test_branches_overlap_and_wall_is_max_not_sum(self, tmp_path: Path) -> None:
-        def run(r: RoutinesConfig, name: str) -> tuple[Fake, dict[str, Any], float]:
+        def run(r: RoutinesConfig, name: str) -> tuple[Fake, dict[str, Any]]:
             fake = Fake()
             fake.delays = {s: 0.5 for s in [*EXIT, *OPEN]}
-            conn = _db(tmp_path, name)
-            t0 = time.monotonic()
-            outs = _slot(_disp(conn, r, fake))
-            return fake, outs, time.monotonic() - t0
+            return fake, _slot(_disp(_db(tmp_path, name), r, fake))
 
-        _, _, serial_wall = run(_routines(**SERIAL), "serial.db")
-        fake, outs, wall = run(load_routines(), "parallel.db")
+        serial, _ = run(_routines(**SERIAL), "serial.db")
+        fake, outs = run(load_routines(), "parallel.db")
         conn = _db(tmp_path, "parallel.db")
         assert [o.status for o in outs.values()] == ["ok"] * len(CHAIN)
         assert _overlap(fake, "quant.exit", "quant.open")
@@ -238,9 +241,10 @@ class TestParallel:
         # the join: quant.propose starts after both branches end
         assert fake.spans["quant.propose"][0] >= fake.spans["risk.exit"][1]
         assert fake.spans["quant.propose"][0] >= fake.spans["quant.revise"][1]
-        # exit branch 1.0 s + open branch 1.5 s: serial pays the sum, parallel the max
-        assert serial_wall >= 2.5
-        assert wall < serial_wall - 0.7
+        # exit branch 1.0 s + open branch 1.5 s: serial pays the sum, parallel the max. Compared
+        # within one run: two runs' wall clocks differ by more than the margin on a busy runner.
+        assert _shared(serial) <= 0
+        assert _shared(fake) >= 0.7
         # own connection per branch, never the dispatcher's
         assert fake.conns["quant.exit"] != fake.conns["quant.open"]
         assert fake.conns["research"] not in {fake.conns["quant.exit"], fake.conns["quant.open"]}
