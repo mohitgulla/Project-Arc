@@ -28,10 +28,11 @@ One line per decision: the rule, why, and the date. When two rows conflict, the 
 | D215 | Track ADX, MFI, EMA and volume shelf without blocking trades. Keep the four-rule baseline. Check them once on 2010-2019 | Looser rules earned less on 2020-2023 |
 | D216 | Every strategy version is counted in `docs/RESEARCH/trials.jsonl`, seeded at 350. A study is registered before it runs, and refused if its spec or code is not committed or the same spec gave another result. 2010-2019: three strategies, one spec each. 2024+: one read. Both need the owner's approval named in a merged spec (E33.2, 2026-12-28) | A hand-typed count missed versions, and the count sets how strong a result must be |
 | D217 | The 2010-2019 test uses the free `lambdaclass` SPY option file, with its bid-ask spreads multiplied by 1.5. Its "rejected" verdict and the committed limits stand unchanged (E33.3, 2026-12-28) | Mid prices match ours in 2020-2023, but spreads are a third narrower. The true gap before 2020 is unknown |
+| D218 | Amends D24. A close reads only the held legs, their quotes and the account. Its limit may reach the spread width plus one price step per leg (0 plus one step per leg for a debit spread being sold). Wide, skewed or off-curve quotes and an old account read warn. A missing or stale leg quote still blocks: alert, retry every minute, never a market order. A long leg with no bid counts as zero (E34.3, 2026-12-28) | A losing spread expired worthless while its closes were refused for wide quotes and one missing volatility |
 
 **Older rows changed in part:**
 
-- **D24** (D206): a close may be priced up to the spread width plus a small tolerance, and a wide quote warns instead of blocking.
+- **D24** (D206, D218): a close may be priced up to the spread width plus one price step per leg, and a wide quote warns instead of blocking.
 - **D142** (D205, D207): the live limit is 1 spread, then 2 (was 4), and Arc may close without waiting for approval in Arc.
 - **D146** (D203, D204): the 2010-2019 test comes before the holdout, and paper no longer waits for a pass.
 
