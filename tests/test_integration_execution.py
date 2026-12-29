@@ -11,7 +11,7 @@ paper account (``ALPACA_API_KEY``). It skips when the TEST_ keys are unset and
 fails if the test key equals the production key. Every order goes through
 :class:`tests.alpaca_test_account.PrefixedOrderBroker`, so its
 ``client_order_id`` is ``test.<arc2 token>.s<k>`` (a stray fill reconciles as
-``fill_test``, not ``fill_unknown``). See docs/OPS.md 5.12.
+``fill_test``, not ``fill_unknown``). See docs/RUNBOOK.md §12.
 
 The proposal is a 1-lot SPY bull call vertical ~30-45 DTE near the money, whose
 combo far touch is below its width (:func:`select_sane_bull_call_vertical`), so
@@ -322,7 +322,7 @@ def test_approve_then_work_band_on_paper() -> None:
     )
 
     # (a) before opening: the close must be priceable from fresh quotes, else skip.
-    # The indicative feed jitters per read (docs/OPS.md 5.12), so re-read a few times;
+    # The indicative feed jitters per read (docs/RUNBOOK.md §12), so re-read a few times;
     # every read goes through the unchanged check.
     reads: list[str] = []
     for _ in range(_READS):

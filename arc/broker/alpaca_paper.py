@@ -7,7 +7,7 @@ they never trade the production paper account. Production code never does.
 The base URL is **hard-pinned** to ``https://paper-api.alpaca.markets`` when
 ``ARC_ENV=paper`` (default).
 
-See PLAN.md §4 (E1.4) and AGENTS.md.
+See docs/archive/2026-12/PLAN.md §4 (E1.4) and AGENTS.md.
 """
 
 from __future__ import annotations

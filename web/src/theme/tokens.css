@@ -1,5 +1,5 @@
 /*
- * Control tower design tokens: docs/TOWER_DESIGN.md §2 (D35). The single source of every
+ * Control tower design tokens: docs/archive/2026-12/TOWER_DESIGN.md §2 (D35). The single source of every
  * colour, radius, spacing and type size. Components use them through Tailwind
  * (tailwind.config.ts) or var(--token); never a raw hex value.
  *

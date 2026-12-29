@@ -4,7 +4,7 @@ Every state transition is validated against a fixed transition table.
 Illegal transitions raise ``IllegalTransitionError``.  Each valid
 transition produces an ``OrderEvent`` row with ``run_id`` and ``actor``.
 
-The transition table matches PLAN.md §2.3:
+The transition table matches docs/archive/2026-12/PLAN.md §2.3:
 
     proposed → gated → approved → submitted →
         partially_filled → filled | cancelled | rejected | expired

@@ -26,7 +26,7 @@ Paths, each from the tool's own docs (read 2026-12-24) or its installed source:
 Projects are the ones Claude Code (``projects`` in ``~/.claude.json``) or Codex
 (``[projects."<path>"]``) recorded. Not visible here: cloud connectors, a config home
 moved by ``CLAUDE_CONFIG_DIR`` / ``CODEX_HOME``, servers passed on a command line,
-packaged ``.mcpb`` bundles, and other machines (docs/OPS.md § Live runbook).
+packaged ``.mcpb`` bundles, and other machines (docs/RUNBOOK.md §11).
 """
 
 from __future__ import annotations

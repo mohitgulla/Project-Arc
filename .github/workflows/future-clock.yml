@@ -2,7 +2,7 @@ name: Future clock
 
 # D145: runs the suite with the machine's clock 60 days ahead, so a test whose hard-coded
 # date is about to pass fails here first, not on every PR on the day it expires.
-# Never a required check. A failure means: pin the test's date (docs/OPS.md §7.2).
+# Never a required check. A failure means: pin the test's date (docs/RUNBOOK.md §12).
 on:
   schedule:
     - cron: "30 9 * * *"

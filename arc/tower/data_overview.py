@@ -4,7 +4,7 @@ Pure reads over the audit store (``mode=ro`` connection from
 :func:`arc.tower.data.connect_ro`), built on the E8.3 section loaders in
 :mod:`arc.tower.data` (extended, not forked). Every section carries the
 timestamp of the row it came from, so the SPA can show an age next to every
-number (``docs/TOWER_DESIGN.md`` §7).
+number (``docs/archive/2026-12/TOWER_DESIGN.md`` §7).
 
 ========================  ==========================================================
 Section                   Source

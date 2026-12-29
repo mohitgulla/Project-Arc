@@ -44,7 +44,7 @@ __all__ = [
 ]
 
 _MAX_COID = 128  # Alpaca's client_order_id limit
-RUNBOOK = "docs/OPS.md 5.12 'Two paper accounts'"
+RUNBOOK = "docs/RUNBOOK.md §12 'Which account'"
 
 
 class IntegrationAccountSettings(BaseSettings):

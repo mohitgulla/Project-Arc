@@ -28,7 +28,7 @@
 #   short_strike_delta_abs    |delta| of the short leg nearest the money (exit rules only)
 
 # An older input is stale: an entry rule then never fires, and an exit rule is journaled
-# and alerted. minute_1 comes from the live session of 2026-12-28 (docs/OPS.md E31.2): bars
+# and alerted. minute_1 comes from the live session of 2026-12-28 (docs/RUNBOOK.md §8): bars
 # arrived 0.3s after their minute (p95; 1.6s at worst) and QQQ once had two minutes without
 # a bar, so the newest bar was up to 3 minutes plus the delay old on a healthy feed.
 freshness:

@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 
 class TestDefaults:
-    """All defaults match PLAN.md §5 / D9."""
+    """All defaults match docs/archive/2026-12/PLAN.md §5 / D9."""
 
     def test_default_env_is_paper(self) -> None:
         s = get_settings()
