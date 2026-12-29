@@ -113,10 +113,12 @@ An arrow names the cards that must finish first.
 
 **Kept from before the rebuild**
 - E30.6 Spread cost log by time of day (quotes only)
-- E30.7 One holdout read of the frozen strategy (2024+) ← E33.7
+- E30.7 One holdout read of the frozen strategy (2024+) ← E33.7, E30.6
 - E29.8 Readiness audit before paper orders ← E36.3, E34.4, E34.14, E34.15
 - E29.9 OPS · Owner: live go-live ladder ← E38.2
 - E29.10 Evaluate Robinhood data tools
+
+E32.8 archives the older open cards: E24.3, E24.4, E29.6, E30.8, E31.3, E31.4.
 
 **E32 Make it safe and clean**
 - E32.0 OPS · Owner: off-machine alert account, pause the Analyst
