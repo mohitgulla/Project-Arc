@@ -68,7 +68,7 @@ from pydantic import (
     model_validator,
 )
 
-from arc.research.data import HOLDOUT_START, IndexData, check_entry_window
+from arc.research.data import HOLDOUT_START, ClosesFrom, IndexData, check_entry_window
 from arc.research.legs import (
     CREDIT_KINDS,
     MULT,
@@ -275,6 +275,9 @@ class IndexSpec(BaseModel):
         None, ge=1, description="Pass rule: a cell with fewer trades cannot pass (E30.9)"
     )
     sealed_read: SealedRead | None = Field(None, description="Needed outside 2020-2023")
+    closes: ClosesFrom = Field(
+        "stored", description="'official': the corrected ETF closes of 2018-2023 (E33.9, D219)"
+    )
 
     @field_validator("underlyings", "widths", "width_shares", "dte_targets", "fills", "structures")
     @classmethod
@@ -391,6 +394,8 @@ def spec_doc(spec: IndexSpec) -> dict[str, Any]:
         del doc["entry_days"]
     if spec.weight == 1.0:
         del doc["weight"]
+    if spec.closes == "stored":
+        del doc["closes"]
     for policy in doc["exits"]:
         if not policy["before_expiry"]:
             del policy["before_expiry"]

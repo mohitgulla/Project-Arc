@@ -30,6 +30,13 @@ One version passed on 2020-2023: the SPY put spread with four entry rules. It is
 
 **Entry rules** ([report](RESEARCH/index-entry-rules.md)). Four rules set in advance: uptrend, VIX3M above VIX, implied above realised volatility, no Fed or CPI event close by. No single rule passed. **All four together passed on SPY:** +6.1, corrected +1.2 to +11.4, 9% drawdown, 71 trades and no full loss. It did not pass on QQQ or IWM, and it did not pass when the rules were read one session earlier. Break-even is a full loss in 8.7% of trades, and 71 overlapping trades cannot rule that out.
 
+**The same result on corrected closes** ([report](RESEARCH/index-closes-official.md)). Many stored SPY closes of 2018-2022 were the last trade on the tape, not the official close. **The verdict stands:**
+
+| All four rules, SPY | Average | Corrected for 364 versions | Trades | Full losses |
+|---|---|---|---|---|
+| Stored closes (published) | +6.11 | +1.14 to +11.50 | 71 | 0 |
+| Official closes | +6.10 | +1.14 to +11.51 | 71 | 0 |
+
 **Exit rules** ([report](RESEARCH/index-exit-rules.md)). Profit target, 21-day exit, both together, and a stop at twice the credit, against holding. **None passed.** Holding made +1.2, and the others between -1.0 and +0.2. The stop fired 69 times, and 54 of those trades would have ended in profit. The 21-day exit cut drawdown from 38% to 14% at the cost of return.
 
 **Both directions** ([report](RESEARCH/index-two-way.md)). Added bearish spreads in downtrends and a buy-the-pullback rule. **None passed.** Bear calls added $127 to a $5,000 account over four years and raised drawdown from 6% to 28%. The losses came in rebounds.

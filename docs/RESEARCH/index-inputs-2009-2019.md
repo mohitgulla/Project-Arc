@@ -46,7 +46,7 @@ are untouched, so no published input hash changes. Event days are in
 **Why we trust the new closes.** On 2020-03-12 the fund's own net asset value and the price implied
 by our ThetaData option quotes are both within $0.50 of the new close, and about $7 from the stored
 one. Against net asset value, the worst day of 2020 is 0.8% off with the new closes and 2.7% off with
-the stored ones. Why the stored closes are off is not known.
+the stored ones. The cause was found later: [index-closes-official.md](index-closes-official.md).
 
 **The 55 days in 2015.** Yahoo and the E33.3 file differ by a few cents to $0.22. Net asset value
 does not clearly favour either. We keep Yahoo for all years.
@@ -120,8 +120,8 @@ Entry weeks (first session of each week) in which each rule passes:
 
 - `arc research index --validation` still refuses to run: the spec must name the option history
   (`lambdaclass`, D217) and apply the 1.5 to its spreads.
-- Whether to correct the stored 2018-2022 closes. That can change published 2020-2023 results, so it
-  is the owner's decision and a separate card.
+- Done in E33.9 (D219): the stored 2018-2022 closes are corrected, and the published 2020-2023 verdict
+  stands.
 
 ```
 .venv/bin/python scripts/index_inputs_2009.py fetch

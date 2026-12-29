@@ -75,7 +75,15 @@ RULES: dict[str, dict[str, Any]] = {
 }
 
 
-def first_exit(tr: pd.Series, data: Path, policy: dict[str, Any]) -> dt.date | None:
+def closes_folder(data: Path, spec: dict[str, Any]) -> Path:
+    """The ETF closes the study read; specs from before E33.9 do not name them."""
+    official = spec.get("closes") == "official"
+    return (data / "closes_official" if official else data) / "underlying_daily"
+
+
+def first_exit(
+    tr: pd.Series, data: Path, policy: dict[str, Any], etf_closes: Path
+) -> dt.date | None:
     """First close after entry that meets *policy*, up to the recorded exit day."""
     day, exp, end = (pd.Timestamp(tr[c]).date() for c in ("entry_date", "expiration", "exit_date"))
     target = int(re.search(r"_dte(\d+)", tr["strategy"])[1])
@@ -97,7 +105,7 @@ def first_exit(tr: pd.Series, data: Path, policy: dict[str, Any]) -> dt.date | N
     folder = data / "options_eod" / "provider=thetadata" / f"underlying={tr['underlying']}"
     if policy.get("before_expiry"):
         # Due at the session before the settlement day, and only with a quote for both legs.
-        closes = pd.read_parquet(data / "underlying_daily" / f"{tr['underlying']}.parquet")
+        closes = pd.read_parquet(etf_closes / f"{tr['underlying']}.parquet")
         due = sorted(pd.Timestamp(d).date() for d in closes["date"])
         due = [d for d in due if d <= exp][-2]
         known = (folder / f"{due}.parquet").is_file() and value(due) is not None
@@ -111,14 +119,14 @@ def first_exit(tr: pd.Series, data: Path, policy: dict[str, Any]) -> dt.date | N
     return None
 
 
-def reprice(tr: pd.Series, data: Path) -> dict[str, float]:
+def reprice(tr: pd.Series, data: Path, etf_closes: Path) -> dict[str, float]:
     day, exp, end = (pd.Timestamp(tr[c]).date() for c in ("entry_date", "expiration", "exit_date"))
     early = tr["exit_reason"] != "expiry"
     u = tr["underlying"]
     q = chain(data, u, day)
     out = chain(data, u, end).set_index("symbol") if early else None
     close = {
-        s: pd.read_parquet(data / "underlying_daily" / f"{s}.parquet").set_index("date")["close"]
+        s: pd.read_parquet(etf_closes / f"{s}.parquet").set_index("date")["close"]
         for s in {u, "SPY"}
     }
     rates = pd.read_parquet(data / "rates" / "treasury_3m.parquet")
@@ -197,6 +205,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     trades = pd.read_parquet(args.run_dir / "trades.parquet")
     spec = json.loads((args.run_dir / "summary.json").read_text())["spec"]
+    closes = closes_folder(args.data_dir, spec)
     policies = RULES | {p["name"]: p for p in spec["exits"]}
     late = 0
     ids = pd.Series(sorted(trades["trade_id"].unique()))
@@ -211,9 +220,9 @@ def main(argv: list[str] | None = None) -> int:
         if policy is not None:
             early = one["exit_reason"] != "expiry"
             want = pd.Timestamp(one["exit_date"]).date() if early else None
-            late += first_exit(one, args.data_dir, policy) != want
+            late += first_exit(one, args.data_dir, policy, closes) != want
         for _, tr in trades[trades["trade_id"] == tid].sort_values("x").iterrows():
-            hand = reprice(tr, args.data_dir)
+            hand = reprice(tr, args.data_dir, closes)
             gap = max(abs(hand[k] - float(tr[k])) for k in hand)
             worst = max(worst, gap)
             exp = pd.Timestamp(tr["expiration"]).date()
