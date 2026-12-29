@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Callable
 from decimal import Decimal as D
 from typing import TYPE_CHECKING
 
 import pytest
 
 from arc.config import ArcEnv, ArcSettings
+from arc.engine_store.models import Intent
 from arc.execution import RefusalCode, SubmitRefused, attempt_order_id, build_order, submit
 from arc.gate import HaltSwitch, issue_token, order_payload, proposal_hash
 from arc.gate.band import PriceBand
@@ -26,6 +28,7 @@ from arc.store.migrate import migrate
 from arc.store.repos import HaltRepo
 from arc.structures import credit_vertical, format_occ, long_call
 from arc.utils.calendar import ET
+from tests.intent_fixtures import intent, signed
 
 if TYPE_CHECKING:
     from arc.broker.base import MlegOrder
@@ -76,7 +79,27 @@ def proposal(**kw: object) -> Proposal:
     return Proposal(**base)  # type: ignore[arg-type]
 
 
-def gated(p: Proposal, band: PriceBand | None = None) -> GateDecision:
+Payload = Proposal | Intent
+Make = Callable[..., Payload]
+
+
+@pytest.fixture(params=["proposal", "intent"])
+def make(request: pytest.FixtureRequest) -> Make:
+    """Both payloads ``submit()`` takes: the old one until E37.5, and the engine's (E34.7)."""
+
+    def new_intent(*, thesis: str = "", **kw: object) -> Intent:
+        return intent(**kw)  # it has no thesis; each one has its own id, so it always differs
+
+    return proposal if request.param == "proposal" else new_intent
+
+
+def signed_hash(p: Payload) -> str:
+    return p.payload_hash if isinstance(p, Intent) else proposal_hash(p)
+
+
+def gated(p: Payload, band: PriceBand | None = None) -> GateDecision:
+    if isinstance(p, Intent):  # its band is its own
+        return signed(p)
     d = GateDecision(proposal_hash=proposal_hash(p), passed=True)
     return issue_token(d, p, secret=SECRET.encode(), now=NOW, band=band)
 
@@ -90,9 +113,9 @@ def switch() -> HaltSwitch:
 BAND = PriceBand(lo=D("-0.85"), hi=D("-0.76"), max_steps=3)
 
 
-def approved(p: Proposal, **kw: object) -> ApprovalRecord:
+def approved(p: Payload, **kw: object) -> ApprovalRecord:
     base: dict[str, object] = {
-        "proposal_hash": proposal_hash(p),
+        "proposal_hash": signed_hash(p),
         "slack_user": "U0C5KUMH28G",
         "slack_ts": "1790000000.000100",
         "decision": ApprovalDecision.APPROVED,
@@ -168,58 +191,58 @@ def test_build_order_matches_order_payload() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_refuses_without_decision() -> None:
-    p = proposal()
+def test_refuses_without_decision(make: Make) -> None:
+    p = make()
     assert refused(p, None, approved(p))[0] is RefusalCode.NO_DECISION
 
 
-def test_refuses_failed_decision() -> None:
-    p = proposal()
-    d = GateDecision(proposal_hash=proposal_hash(p), passed=False, violations=["halted: x"])
+def test_refuses_failed_decision(make: Make) -> None:
+    p = make()
+    d = GateDecision(proposal_hash=signed_hash(p), passed=False, violations=["halted: x"])
     assert refused(p, d, approved(p))[0] is RefusalCode.GATE_FAILED
 
 
-def test_refuses_passed_decision_with_violations() -> None:
-    p = proposal()
+def test_refuses_passed_decision_with_violations(make: Make) -> None:
+    p = make()
     d = gated(p).model_copy(update={"violations": ["x"]})
     assert refused(p, d, approved(p))[0] is RefusalCode.GATE_FAILED
 
 
-def test_refuses_passed_decision_without_token() -> None:
-    p = proposal()
-    d = GateDecision(proposal_hash=proposal_hash(p), passed=True)
+def test_refuses_passed_decision_without_token(make: Make) -> None:
+    p = make()
+    d = GateDecision(proposal_hash=signed_hash(p), passed=True)
     assert refused(p, d, approved(p))[0] is RefusalCode.TOKEN_INVALID
 
 
-def test_refuses_forged_token() -> None:
-    p = proposal()
+def test_refuses_forged_token(make: Make) -> None:
+    p = make()
     d = gated(p)
     assert d.token is not None
     forged = d.model_copy(update={"token": d.token[:-2] + ("AA" if d.token[-2:] != "AA" else "BB")})
     assert refused(p, forged, approved(p))[0] is RefusalCode.TOKEN_INVALID
 
 
-def test_refuses_decision_for_other_proposal() -> None:
-    p, other = proposal(), proposal(thesis="other")
+def test_refuses_decision_for_other_proposal(make: Make) -> None:
+    p, other = make(), make(thesis="other")
     assert refused(p, gated(other), approved(p))[0] is RefusalCode.DECISION_MISMATCH
 
 
-def test_refuses_token_lifted_onto_modified_proposal() -> None:
+def test_refuses_token_lifted_onto_modified_proposal(make: Make) -> None:
     """A valid token from proposal A, pasted into a decision relabelled for B, fails binding."""
-    a = proposal()
-    b = proposal(sizing=Sizing(contracts=5, notional=D("1"), pct_equity=0.01))
-    d = gated(a).model_copy(update={"proposal_hash": proposal_hash(b)})
+    a = make()
+    b = make(thesis="other")
+    d = gated(a).model_copy(update={"proposal_hash": signed_hash(b)})
     assert refused(b, d, approved(b))[0] is RefusalCode.TOKEN_INVALID
 
 
-def test_refuses_expired_token() -> None:
-    p = proposal()
+def test_refuses_expired_token(make: Make) -> None:
+    p = make()
     code, _ = refused(p, gated(p), approved(p), now=p.expires_at)
     assert code is RefusalCode.TOKEN_INVALID
 
 
-def test_refuses_when_secret_missing_or_rotated() -> None:
-    p = proposal()
+def test_refuses_when_secret_missing_or_rotated(make: Make) -> None:
+    p = make()
     d = gated(p)
     assert refused(p, d, approved(p), config=cfg(gate_secret=None))[0] is RefusalCode.TOKEN_INVALID
     rotated = cfg(gate_secret="r" * 32)
@@ -231,19 +254,19 @@ def test_refuses_when_secret_missing_or_rotated() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_refuses_without_approval() -> None:
-    p = proposal()
+def test_refuses_without_approval(make: Make) -> None:
+    p = make()
     assert refused(p, gated(p), None)[0] is RefusalCode.NO_APPROVAL
 
 
-def test_refuses_approval_for_other_proposal() -> None:
-    p, other = proposal(), proposal(thesis="other")
+def test_refuses_approval_for_other_proposal(make: Make) -> None:
+    p, other = make(), make(thesis="other")
     assert refused(p, gated(p), approved(other))[0] is RefusalCode.APPROVAL_MISMATCH
 
 
 @pytest.mark.parametrize("decision", [ApprovalDecision.REJECTED, ApprovalDecision.EXPIRED])
-def test_refuses_non_approved_decision(decision: ApprovalDecision) -> None:
-    p = proposal()
+def test_refuses_non_approved_decision(make: Make, decision: ApprovalDecision) -> None:
+    p = make()
     code, _ = refused(p, gated(p), approved(p, decision=decision))
     assert code is RefusalCode.NOT_APPROVED
 
@@ -255,13 +278,13 @@ def test_refuses_non_approved_decision(decision: ApprovalDecision) -> None:
         dt.datetime(2026, 10, 9, 9, 59),  # naive
     ],
 )
-def test_refuses_bad_approval_time(at: dt.datetime) -> None:
-    p = proposal()
+def test_refuses_bad_approval_time(make: Make, at: dt.datetime) -> None:
+    p = make()
     assert refused(p, gated(p), approved(p, at=at))[0] is RefusalCode.APPROVAL_TIME
 
 
-def test_refuses_approval_at_or_after_proposal_expiry() -> None:
-    p = proposal(expires_at=NOW + dt.timedelta(minutes=10))
+def test_refuses_approval_at_or_after_proposal_expiry(make: Make) -> None:
+    p = make(expires_at=NOW + dt.timedelta(minutes=10))
     late = approved(p, at=p.expires_at)
     # `now` before expiry so only the approval timestamp is wrong
     assert refused(p, gated(p), late, now=NOW)[0] is RefusalCode.APPROVAL_TIME
@@ -272,14 +295,14 @@ def test_refuses_approval_at_or_after_proposal_expiry() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_refuses_naive_now() -> None:
-    p = proposal()
+def test_refuses_naive_now(make: Make) -> None:
+    p = make()
     code, _ = refused(p, gated(p), approved(p), now=dt.datetime(2026, 10, 9, 10, 0))
     assert code is RefusalCode.BAD_TIME
 
 
-def test_refuses_non_paper_env() -> None:
-    p = proposal()
+def test_refuses_non_paper_env(make: Make) -> None:
+    p = make()
     c = cfg()
     c.env = ArcEnv.LIVE  # bypass the live.env validator: submit() must still refuse
     assert refused(p, gated(p), approved(p), config=c)[0] is RefusalCode.NOT_PAPER
@@ -295,8 +318,8 @@ def test_refusal_str() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_submit_refuses_when_halted() -> None:
-    p = proposal()
+def test_submit_refuses_when_halted(make: Make) -> None:
+    p = make()
     sw = switch()
     sw.halt(actor="U1", reason="vol spike", now=NOW)
     code, broker = refused(p, gated(p, BAND), approved(p), halt=sw)
@@ -304,16 +327,16 @@ def test_submit_refuses_when_halted() -> None:
     assert broker.orders == []
 
 
-def test_submit_refuses_halted_before_checking_the_token() -> None:
+def test_submit_refuses_halted_before_checking_the_token(make: Make) -> None:
     """Halt wins even over a missing decision: it is checked first."""
-    p = proposal()
+    p = make()
     sw = switch()
     sw.halt(actor="U1", reason="x", now=NOW)
     assert refused(p, None, None, halt=sw)[0] is RefusalCode.HALTED
 
 
-def test_submit_without_halt_switch_fails_closed() -> None:
-    p = proposal()
+def test_submit_without_halt_switch_fails_closed(make: Make) -> None:
+    p = make()
     assert refused(p, gated(p, BAND), approved(p), halt=None)[0] is RefusalCode.HALTED
 
 

@@ -28,6 +28,12 @@ FILL activities carry the order id only, so the tag is how a fill is attributed 
 an arm. The gate token and its verification are unchanged: :func:`parse_order_id`
 strips the code and the gate verifies the bare ``arc2.<token>.s<k>``. Control's
 ids carry no code. This module is the only place the tag is built or parsed.
+
+E34.7: the same path takes an engine :class:`~arc.engine_store.models.Intent` in place of a
+proposal, with an ``arc3`` token (:mod:`arc.gate.intent_token`) whose id names the strategy.
+Every check above applies. The intent itself says whether it closes and which position, and a
+close needs that position's current row: it may only make it smaller. A proposal cannot use an
+intent's token or approval, nor the other way round. The proposal form goes with E37.5.
 """
 
 from __future__ import annotations
@@ -42,9 +48,17 @@ import structlog
 
 from arc.broker.base import MlegLeg, MlegOrder
 from arc.config import ArcEnv
+from arc.engine_store.models import Intent
 from arc.execution.guard import TradingHaltedError, require_trading_allowed
+from arc.gate.intent_token import (
+    intent_order,
+    intent_order_id,
+    is_intent_token,
+    strategy_of,
+    verify_intent_order_id,
+)
 from arc.gate.rules import proposal_hash
-from arc.gate.ticks import legs_grid, max_decimal_places_ok
+from arc.gate.ticks import legs_grid, max_decimal_places_ok, order_grid
 from arc.gate.token import (
     BAND_TOKEN_VERSION,
     BandToken,
@@ -64,6 +78,7 @@ if TYPE_CHECKING:
 
     from arc.broker.base import BrokerAdapter
     from arc.config import ArcSettings
+    from arc.engine_store.models import Position
     from arc.gate.halt import HaltSwitch
     from arc.models import ApprovalRecord, GateDecision, Proposal
 
@@ -90,10 +105,14 @@ _BAND_PREFIX = f"{BAND_TOKEN_VERSION}."
 
 
 class OrderTag(NamedTuple):
-    """A broker ``client_order_id`` split into its arm code and the gate's id."""
+    """A broker ``client_order_id`` split into its arm code and the gate's id.
+
+    ``strategy`` (E34.7) is ``s1.v2`` for an engine order, ``None`` for any other.
+    """
 
     arm_code: str | None
     gate_id: str
+    strategy: str | None = None
 
 
 def parse_order_id(client_order_id: str | None) -> OrderTag:
@@ -107,7 +126,7 @@ def parse_order_id(client_order_id: str | None) -> OrderTag:
         code, sep, rest = coid[len(_BAND_PREFIX) :].partition(".")
         if sep and len(code) == 1 and code in ARM_CODES:
             return OrderTag(code, f"{_BAND_PREFIX}{rest}")
-    return OrderTag(None, coid)
+    return OrderTag(None, coid, strategy_of(coid))
 
 
 class RefusalCode(StrEnum):
@@ -128,6 +147,8 @@ class RefusalCode(StrEnum):
     OFF_GRID = "off_grid"
     CROSS_ARM_CONFLICT = "cross_arm_conflict"  # D69: opposite side of another arm
     CROSS_ARM_UNCHECKED = "cross_arm_unchecked"  # D69: the shared account could not be read
+    INTENT_INVALID = "intent_invalid"  # E34.7: not an order of this book, or said twice
+    NOT_REDUCING = "not_reducing"  # E34.7: a close that would not just shrink its position
 
 
 class SubmitRefused(Exception):
@@ -144,11 +165,13 @@ def _same(a: str, b: str) -> bool:
 
 
 def attempt_order_id(token: str, step: int, *, arm_code: str | None = None) -> str:
-    """Broker ``client_order_id`` for attempt ``step``: ``<arc2>.s<k>``, or the bare arc1 token.
+    """Broker ``client_order_id`` for attempt ``step``: ``<token>.s<k>``, or the bare arc1 token.
 
     *arm_code* (D69, a shared-account arm): ``arc2.<code>.<token rest>.s<k>``. Only an
-    ``arc2`` token can carry it; an arc1 token or a malformed code is refused.
+    ``arc2`` token can carry it; any other token or a malformed code is refused.
     """
+    if is_intent_token(token) and arm_code is None:
+        return intent_order_id(token, step)
     if isinstance(parse_any(token), BandToken):
         coid = client_order_id(token, step)
         if arm_code is None:
@@ -166,11 +189,29 @@ def attempt_order_id(token: str, step: int, *, arm_code: str | None = None) -> s
     return token
 
 
-def _payload_at(proposal: Proposal, limit_price: Decimal | None) -> OrderPayload:
+def _payload_at(proposal: Proposal | Intent, limit_price: Decimal | None) -> OrderPayload:
+    if isinstance(proposal, Intent):
+        return intent_order(proposal, limit_price)
     payload = order_payload(proposal)
     if limit_price is None:
         return payload
     return payload.model_copy(update={"limit_price": Decimal(limit_price)})
+
+
+def _signed_hash(proposal: Proposal | Intent) -> str:
+    """The hash the token and the approval must both be for."""
+    return proposal.payload_hash if isinstance(proposal, Intent) else proposal_hash(proposal)
+
+
+def _check_intent(intent: Intent, position: Position | None, config: ArcSettings) -> None:
+    """What only an intent can get wrong; the shared checks follow in :func:`_check`."""
+    if intent.kind != config.env.value or intent.outcome != "fired":
+        msg = f"a {intent.outcome} {intent.kind.value} intent is no order in {config.env.value}"
+        raise SubmitRefused(RefusalCode.INTENT_INVALID, msg)
+    if intent.action == "close":
+        why = "its position was not given" if position is None else position.close_problem(intent)
+        if why is not None:
+            raise SubmitRefused(RefusalCode.NOT_REDUCING, why)
 
 
 def _is_live_venue(broker: object, config: ArcSettings) -> bool:
@@ -188,7 +229,7 @@ def _is_live_venue(broker: object, config: ArcSettings) -> bool:
 
 
 def build_order(
-    proposal: Proposal,
+    proposal: Proposal | Intent,
     token: str,
     *,
     step: int = 0,
@@ -242,7 +283,7 @@ def _cross_arm_check(broker: object, order: MlegOrder, *, step: int) -> None:
 
 
 def _check(
-    proposal: Proposal,
+    proposal: Proposal | Intent,
     decision: GateDecision | None,
     approval: ApprovalRecord | None,
     config: ArcSettings,
@@ -254,6 +295,7 @@ def _check(
     supports_mleg: bool = True,
     closing: bool = False,
     structure_id: str | None = None,
+    position: Position | None = None,
     arm_code: str | None = None,
     live_venue: bool = False,
 ) -> MlegOrder:
@@ -261,20 +303,29 @@ def _check(
         raise SubmitRefused(RefusalCode.BAD_TIME, "`now` must be timezone-aware")
     if halt is None:
         raise SubmitRefused(RefusalCode.HALTED, "no halt switch given: failing closed")
+    intent = proposal if isinstance(proposal, Intent) else None
+    if intent is not None:
+        if closing or structure_id is not None:
+            msg = "an intent says itself whether it closes, and which position"
+            raise SubmitRefused(RefusalCode.INTENT_INVALID, msg)
+        closing, structure_id = intent.action == "close", intent.position_id
     try:
         require_trading_allowed(halt, closing=closing, structure_id=structure_id)
     except TradingHaltedError as exc:
         raise SubmitRefused(RefusalCode.HALTED, str(exc)) from exc
     if config.env is not ArcEnv.PAPER and not live_venue:
         raise SubmitRefused(RefusalCode.NOT_PAPER, f"ARC_ENV={config.env} (Phase 1 is paper only)")
+    if intent is not None:
+        _check_intent(intent, position, config)
+    legs = proposal.legs if isinstance(proposal, Intent) else proposal.structure.legs
     # E13.11 (D1/D56): a single-leg-only venue (Robinhood) never receives a spread.
-    if not supports_mleg and len(proposal.structure.legs) > 1:
+    if not supports_mleg and len(legs) > 1:
         raise SubmitRefused(
             RefusalCode.VENUE_SINGLE_LEG_ONLY,
-            f"broker venue is single-leg only; proposal has {len(proposal.structure.legs)} legs",
+            f"broker venue is single-leg only; proposal has {len(legs)} legs",
         )
 
-    ph = proposal_hash(proposal)
+    ph = _signed_hash(proposal)
     if decision is None:
         raise SubmitRefused(RefusalCode.NO_DECISION, "no gate decision")
     if not _same(decision.proposal_hash, ph):
@@ -290,19 +341,24 @@ def _check(
             proposal, token, step=step, limit_price=limit_price, arm_code=arm_code, closing=closing
         )
         # D69: the gate verifies its own id; an arm's code is stripped first.
-        verify_client_order_id(
-            parse_order_id(order.client_order_id).gate_id,
-            secret=gate_secret(config),
-            now=now,
-            proposal_hash=ph,
-            order=_payload_at(proposal, limit_price),
-        )
+        gate_id, secret = parse_order_id(order.client_order_id).gate_id, gate_secret(config)
+        if isinstance(proposal, Intent):
+            verify_intent_order_id(
+                gate_id, intent=proposal, limit_price=order.limit_price, secret=secret, now=now
+            )
+        else:
+            payload = _payload_at(proposal, limit_price)
+            verify_client_order_id(gate_id, secret=secret, now=now, proposal_hash=ph, order=payload)
     except TokenError as exc:
         raise SubmitRefused(RefusalCode.TOKEN_INVALID, str(exc)) from exc
 
     # D66 defence in depth: the gate and the ladder already keep every price on
-    # the order's exchange grid; an off-grid limit is never sent.
-    grid = legs_grid(proposal.structure.legs, config.ticks)
+    # the order's exchange grid; an off-grid limit is never sent. An intent's legs
+    # carry no Penny Program flag: unknown means the wider grid.
+    if isinstance(proposal, Intent):
+        grid = order_grid(proposal.legs, config.ticks, {})
+    else:
+        grid = legs_grid(proposal.structure.legs, config.ticks)
     if not max_decimal_places_ok(order.limit_price) or not grid.on_grid(order.limit_price):
         tick = grid.tick_at(order.limit_price)
         raise SubmitRefused(
@@ -319,14 +375,14 @@ def _check(
         raise SubmitRefused(RefusalCode.NOT_APPROVED, f"approval decision is {approval.decision}")
     if approval.at.tzinfo is None or approval.at.utcoffset() is None:
         raise SubmitRefused(RefusalCode.APPROVAL_TIME, "approval time is not timezone-aware")
-    if approval.at > now or approval.at >= proposal.expires_at:
+    if approval.at > now or proposal.expires_at is None or approval.at >= proposal.expires_at:
         raise SubmitRefused(RefusalCode.APPROVAL_TIME, "approval is in the future or after expiry")
 
     return order
 
 
 def submit(
-    proposal: Proposal,
+    proposal: Proposal | Intent,
     decision: GateDecision | None,
     approval: ApprovalRecord | None,
     *,
@@ -338,6 +394,7 @@ def submit(
     limit_price: Decimal | None = None,
     closing: bool = False,
     structure_id: str | None = None,
+    position: Position | None = None,
 ) -> str:
     """Submit attempt ``step`` of ``proposal`` as one limit order; return the broker order id.
 
@@ -348,6 +405,10 @@ def submit(
     position being closed, *structure_id*, is frozen, or
     unless the gate token and the approval both check out for this exact
     proposal, step and price.
+
+    E34.7: an engine intent takes *position*, the current row of the position it closes, in
+    place of *closing* and *structure_id*. Its rows give the other two arguments:
+    ``GateResult.decision()`` and ``Approval.record()``. The price starts at ``band.lo``.
     """
     try:
         order = _check(
@@ -362,6 +423,7 @@ def submit(
             supports_mleg=getattr(broker, "supports_mleg", True) is not False,
             closing=closing,
             structure_id=structure_id,
+            position=position,
             arm_code=broker_arm_code(broker),
             live_venue=_is_live_venue(broker, config),
         )
@@ -374,7 +436,8 @@ def submit(
         "execution.submitted",
         broker_order_id=broker_id,
         client_order_id=order.client_order_id,
-        proposal_hash=proposal_hash(proposal),
+        proposal_hash=_signed_hash(proposal),
+        strategy=proposal.strategy_code if isinstance(proposal, Intent) else None,
         step=step,
         legs=len(order.legs),
         qty=order.qty,

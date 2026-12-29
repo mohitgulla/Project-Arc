@@ -254,8 +254,31 @@ class IntentRepo(_Repo[Intent]):
     model = Intent
 
     def add(self, intent: Intent) -> None:
-        """A second open for the same window raises ``sqlite3.IntegrityError``."""
-        self._add(intent)
+        """A second open for the same window raises ``sqlite3.IntegrityError``.
+
+        Refused with ``ValueError``: a fired close that would do more than reduce its open
+        position, and a rule event of another strategy version or position.
+        """
+        with write_txn(self.conn):
+            if intent.action == "close" and intent.outcome == "fired":
+                pos = PositionRepo(self.conn).get(intent.position_id or "")
+                why = "no such position" if pos is None else pos.close_problem(intent)
+                if why is not None:
+                    msg = f"close refused: {why}"
+                    raise ValueError(msg)
+            for event_id in intent.rule_events:
+                if not self._own_rule_event(intent, event_id):
+                    msg = f"rule event {event_id} does not belong to this intent"
+                    raise ValueError(msg)
+            insert(self.conn, intent)
+
+    def _own_rule_event(self, intent: Intent, event_id: int) -> bool:
+        found = self.conn.execute(
+            "SELECT 1 FROM rule_events WHERE id = ? AND strategy_id = ? "
+            "AND strategy_version = ? AND position_id IS ?",
+            (event_id, intent.strategy_id, intent.strategy_version, intent.position_id),
+        )
+        return found.fetchone() is not None
 
     def get(self, intent_id: str) -> Intent | None:
         return self._one("id = ?", intent_id)
