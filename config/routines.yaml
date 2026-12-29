@@ -542,7 +542,7 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
     lane: background            # copies and checks about 1.6 GB
   index.spreads:                # E30.6 (D146): quoted cost of $5-wide index spreads by time of day; no orders
     label: Index spread log
-    about: "Logs Robinhood and Alpaca quotes for fixed $5-wide SPY, QQQ and IWM spreads every 5 minutes; never orders"
+    about: "Logs Robinhood and Alpaca quotes for fixed $5-wide SPY, QQQ, IWM and XSP spreads every 5 minutes; never orders"
     every: 10m                  # the tick's floor; each run samples at :00 and :05
     window: "09:30-15:50"       # last sample 15:55; an early close ends the day sooner
     days: trading
@@ -551,6 +551,7 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
     writes: []                  # data/index_spreads/<day>.jsonl; no context kind
     lane: background            # each run sleeps about 5 minutes between its two samples
     tickers: [SPY, QQQ, IWM]
+    paired_tickers: {XSP: SPY}  # E38.1: XSP on SPY's expiries, in data_dir/xsp; never in the SPY report
     dte_targets: [14, 30, 45]
     samples: 2
     sample_gap_s: 300

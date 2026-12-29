@@ -74,7 +74,7 @@ The old trading loop is off and must stay off. 28 jobs have been paused since E3
 | `vol_term` | 21:45, again 08:00 | VIX and VIX3M closes |
 | `monitor` | Every 10 min, 09:30-16:00 | Marks, daily loss |
 | `positions.evaluate` | Every 30 min, 09:50-15:50 | Position review |
-| `index.spreads` | Every 10 min, 09:30-15:50 | Logs SPY, QQQ, IWM spread quotes |
+| `index.spreads` | Every 10 min, 09:30-15:50 | Logs SPY, QQQ, IWM and XSP spread quotes |
 | `broker.reattach` | Every 10 min, 09:30-16:10 | Adopts orders left by a dead process |
 | `broker`, `reconcile.intraday` | On events | Orders; unconfirmed orders |
 | `iv.record` | 15:50, retries 16:00 and 16:10 | Records implied volatility |
@@ -188,12 +188,14 @@ Every position must be closed by the end of the session before expiry.
 - **VIX timing.** Cboe publishes VIX about 21:21 ET and VIX3M about 17:31, so `vol_term` runs at 21:45. If the close is still missing at 08:00, the job fails with an alert. A VIX close older than the last session counts as stale.
 - **Option history** needs the Theta Terminal on `127.0.0.1:25503`. If it is down, the job is skipped with one notice. The free tier gives closing quotes one year back and **no open interest**, so open interest ends on 2026-10-09.
 - **Option quotes on the free Alpaca feed** jitter by $0.10 to $0.30 between reads. Good enough to log, not to judge a fill.
+- **XSP spread log** (E38.1, [first look](RESEARCH/xsp-check.md)). Read right after each SPY sample, on the expiries SPY used, into `data/index_spreads/xsp/`. The SPY report never reads that folder and ignores other tickers. An XSP failure is a miss in its own file and does not change the job's result.
 - **Licence.** Never commit vendor rows or per-trade derived prices. Totals and averages only.
 - **Never delete** `data/arc.db`, `data/arc-live.db`, `data/options_eod/`, `data/backtest/ledger.jsonl`, `config/index_studies/` or a board export. E32.10 handles the archive.
 
 ```
 .venv/bin/arc history coverage --provider thetadata    # what is on disk
 .venv/bin/arc data spread-report                       # spread cost tables, after 10 sessions
+.venv/bin/arc data spread-report --tickers XSP --dir data/index_spreads/xsp
 ```
 
 ## 8. Rules and watcher

@@ -89,6 +89,8 @@ log = structlog.get_logger(__name__)
 
 #: ``get_option_quotes`` batch size: above 20 ids the closes block is omitted (E29.2).
 QUOTE_BATCH = 20
+#: Index option roots Arc reads; they have no equity quote.
+INDEX_ROOTS = frozenset({"XSP"})
 #: ``get_option_instruments`` pages followed per listing before giving up (fail closed).
 MAX_INSTRUMENT_PAGES = 200  # RH pages 100 rows: 20,000 contracts
 #: ``get_equity_historicals`` pages (``next_end_time``) followed per request.
@@ -656,6 +658,8 @@ class RobinhoodMarketData:
         return out
 
     def _spot(self, symbol: str) -> float | None:
+        if symbol in INDEX_ROOTS:  # E38.1: get_equity_quotes answers 404 for an index
+            return None
         q = self.underlying_quote(symbol)
         if q.bid > 0 and q.ask > 0:
             return q.mid

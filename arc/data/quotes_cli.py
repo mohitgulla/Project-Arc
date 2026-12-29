@@ -38,6 +38,9 @@ def add_data_parser(sub: argparse._SubParsersAction) -> None:  # type: ignore[ty
     q.add_argument("--json", action="store_true")
     r = dsub.add_parser("spread-report", help="E30.6: index spread cost tables from the log")
     r.add_argument("--dir", type=Path, default=Path("data/index_spreads"))
+    r.add_argument(
+        "--tickers", help="comma list (default: the E30.6 names); XSP needs its own --dir"
+    )
     r.add_argument("--since", type=dt.date.fromisoformat, help="first session, YYYY-MM-DD")
     r.add_argument("--min-sessions", type=int, default=10)
     r.add_argument("--out", type=Path, help="write the markdown here (default: stdout)")
@@ -202,9 +205,10 @@ def _spread_report(args: argparse.Namespace) -> int:
     if not records:
         sys.stderr.write(f"arc data spread-report: no records under {args.dir}\n")
         return 1
+    asked = [t.strip().upper() for t in (args.tickers or "").split(",") if t.strip()]
     text = render_report(
         records,
-        tickers=SpreadLogSettings(data_dir=args.dir).tickers,
+        tickers=asked or SpreadLogSettings(data_dir=args.dir).tickers,
         slippage_frac=load_cost_model().slippage_frac,
         min_sessions=args.min_sessions,
     )
