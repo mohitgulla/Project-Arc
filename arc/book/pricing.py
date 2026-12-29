@@ -5,7 +5,9 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from arc.book.quotes import LegQuote, curve_mid
+import structlog
+
+from arc.book.quotes import LegQuote, close_leg_quote, curve_mid
 from arc.data.base import DEFAULT_SPOT_MAX_SPREAD_PCT, market_spot
 from arc.data.oi import chain_without_oi
 from arc.gate.band import as_grid
@@ -24,8 +26,11 @@ if TYPE_CHECKING:
 __all__ = [
     "PricedStructure",
     "limit_price",
+    "price_close_legs",
     "price_structure",
 ]
+
+log = structlog.get_logger(__name__)
 
 
 class PricedStructure:
@@ -124,9 +129,9 @@ def price_structure(
     all-zero Greeks would slip past the gate's Greek caps (PLAN §6.8: data quality
     fails the proposal closed).
 
-    ``require_iv=False`` is for exits only: a close needs mids, not Greeks (the
-    gate skips Greek caps on closing proposals), and a missing IV must never stop
-    a position from being closed. Greeks are then left at zero when any IV is missing.
+    ``require_iv=False`` needs mids only, not Greeks (the between-step price check of a
+    working order); Greeks are then left at zero when any IV is missing. A close is priced
+    by :func:`price_close_legs`.
     """
     occs = [parse_occ(sym) for sym, _, _ in legs]
     root = occs[0].root
@@ -183,6 +188,71 @@ def price_structure(
         spot_as_of=uq.timestamp,
         curve={k: curve_mid(chain_list, k) for k in used},
         tape_lags=lags,
+    )
+
+
+def price_close_legs(
+    market: MarketDataProvider,
+    legs: Sequence[tuple[str, LegIntent, int]],
+    *,
+    as_of: _dt.date,
+) -> PricedStructure:
+    """D218: the closing *legs* priced from their own quotes and nothing else.
+
+    A sold leg with no bid counts as zero (:func:`arc.book.quotes.close_leg_quote`).
+    Raises ``LookupError`` only when the chain cannot be read, a leg is missing from it, or
+    a leg to buy back has no ask. Spot, ATM IV and the strike curve are extras for the exit
+    model and the quote warnings: when one cannot be read it is left out, and the close is
+    still priced. Greeks are zero (the gate skips the Greek caps on a close).
+    """
+    occs = [parse_occ(sym) for sym, _, _ in legs]
+    root, exps = occs[0].root, [o.expiration for o in occs]
+    try:
+        chain_list = chain_without_oi(market, root, min(exps), max(exps))
+    except Exception as exc:  # one failed read must not stop the other positions' exits
+        msg = f"cannot read the {root} chain: {type(exc).__name__}: {str(exc)[:200]}"
+        raise LookupError(msg) from exc
+    chain = {parse_occ(c.symbol).format(): c for c in chain_list}
+    out_legs: list[Leg] = []
+    used: dict[str, OptionContract] = {}
+    for occ, (_, side, ratio) in zip(occs, legs, strict=True):
+        key = occ.format()
+        c = close_leg_quote(chain.get(key), side)
+        if c is None:
+            msg = f"no usable quote for {key}"
+            raise LookupError(msg)
+        used[key] = c
+        out_legs.append(
+            Leg(
+                occ_symbol=key,
+                side=side,
+                ratio=ratio,
+                premium=Decimal(str(round(c.mid or 0.0, 4))),
+                penny_program=c.penny_program,
+            )
+        )
+    spot: float | None = None
+    iv: float | None = None
+    spot_as_of: _dt.datetime | None = None
+    curve: dict[str, float | None] = {}
+    try:
+        uq = market.underlying_quote(root)
+        spot = market_spot(market, root, as_of, quote=uq).price
+        spot_as_of = uq.timestamp
+        iv = atm_iv(chain_list, spot) if spot is not None else None
+        curve = {k: curve_mid(chain_list, k) for k in used}
+    except Exception as exc:  # noqa: BLE001 - extras only: they never stop a close
+        log.warning("close.extras_unavailable", root=root, error=str(exc)[:200])
+    from arc.experiments.tape import tape_lag  # noqa: PLC0415 - E10.2d, paired arms only
+
+    return PricedStructure(
+        analyze(out_legs, as_of=as_of),
+        used,
+        spot=spot,
+        atm_iv=iv,
+        spot_as_of=spot_as_of,
+        curve=curve,
+        tape_lags={k: lag for k in used if (lag := tape_lag(market, k)) is not None},
     )
 
 

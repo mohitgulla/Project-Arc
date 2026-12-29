@@ -280,6 +280,10 @@ class GateDecision(BaseModel):
     proposal_hash: str
     passed: bool
     violations: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(
+        default_factory=list,
+        description="D218: what a close passed with (wide quote, old account read); opens: empty",
+    )
     token: str | None = Field(None, description="HMAC gate token if passed")
     account_snapshot: dict[str, Any] = Field(default_factory=dict)
     ref_time: QuoteClock = Field(

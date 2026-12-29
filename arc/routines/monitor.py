@@ -255,7 +255,7 @@ def _record_heartbeat(
 
 def monitor(ctx: JobContext, env: PipelineEnv) -> JobResult:
     from arc.book.account import account_baseline, account_snapshot
-    from arc.book.open_book import PortfolioError, build_portfolio
+    from arc.book.open_book import PortfolioError, build_portfolio, held_portfolio
     from arc.gate.halt import HaltSwitch, daily_loss_breach, session_rollover_notice
     from arc.reconcile.baseline import day_pnl
     from arc.store.repos import HaltRepo
@@ -356,7 +356,13 @@ def monitor(ctx: JobContext, env: PipelineEnv) -> JobResult:
             + (f"; Δ {g.delta:+.1f} Γ {g.gamma:+.3f} ν {g.vega:+.1f} Θ {g.theta:+.1f}" if n else "")
         )
 
-    if portfolio is not None and ctx.options.get("exits", True):
+    held = None
+    if ctx.options.get("exits", True):
+        try:  # D218: a close needs only the held legs, not a valued book
+            held = held_portfolio(ctx.conn, positions, now=now)
+        except PortfolioError as exc:
+            notices.append(f"exits not checked: {exc}")
+    if held is not None:
         from arc.execution.exits import propose_exits
 
         eod_from = _dt.time.fromisoformat(str(ctx.options.get("eod_marks_from", "15:30")))
@@ -365,7 +371,7 @@ def monitor(ctx: JobContext, env: PipelineEnv) -> JobResult:
             market=env.market,
             settings=settings,
             account=switch.apply(account_snapshot(info, now, baseline=baseline)),
-            portfolio=portfolio,
+            portfolio=held,
             switch=switch,
             now=now,
             run_id=ctx.run_id,
