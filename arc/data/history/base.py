@@ -1,6 +1,6 @@
 """Historical options data contracts and the ``HistoricalDataProvider`` protocol.
 
-See PLAN.md §4 (E7.1) and D7: Alpaca options history (Feb 2024 →) and the
+See docs/archive/2026-12/PLAN.md §4 (E7.1) and D7: Alpaca options history (Feb 2024 →) and the
 ThetaData free EOD tier (last ~1y) feed the backtester (E7.2).
 
 Every provider returns normalised :class:`OptionEodRow` records — one row per

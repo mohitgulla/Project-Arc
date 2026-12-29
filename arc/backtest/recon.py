@@ -1370,7 +1370,7 @@ def exit_summary(rows: Sequence[ExitRow]) -> dict[str, Any]:
 
 
 def reconciliation_doc(rep: ReconReport) -> dict[str, Any]:
-    """The E7.14 Analyst slot (``docs/RESEARCH/studies/reconciliation.json``), aggregates
+    """The E7.14 Analyst slot (``data/reports/reconciliation.json``), aggregates
     only: kind x regime rows (``drift_lines``) plus a ``summary`` list of E7.22 lines."""
     groups: dict[tuple[str, str], list[ExitRow]] = {}
     for r in rep.exits:
@@ -1409,7 +1409,7 @@ def reconciliation_doc(rep: ReconReport) -> dict[str, Any]:
     sa = stance_agreement(rep.stance)
     ex = exit_summary(rep.exits)
     summary = [
-        "E7.22 live<->sim recon (docs/RESEARCH/live-sim-recon.md); paper fills are a lower "
+        "E7.22 live<->sim recon (data/reports/live-sim-recon.md); paper fills are a lower "
         "bound on live slippage",
         "x_eod per kind (fill vs EOD close book; sim assumes "
         f"{rep.sim_slippage_x}): " + ", ".join(f"{k} {_x_cell(e)}" for k, e in xs.items()),
@@ -1430,7 +1430,7 @@ def reconciliation_doc(rep: ReconReport) -> dict[str, Any]:
 
 
 def render_markdown(rep: ReconReport) -> str:
-    """The weekly report (``docs/RESEARCH/live-sim-recon.md``): aggregates and our own
+    """The weekly report (``data/reports/live-sim-recon.md``): aggregates and our own
     fills only, no vendor (ThetaData) rows (D84)."""
     parts = [
         "# Live <-> sim reconciliation (E7.22, D125)\n",
@@ -1655,7 +1655,7 @@ def live_llm_series(rep: ReconReport) -> dict[str, Any]:
 def write_outputs(
     rep: ReconReport, *, report_md: Path, reconciliation_json: Path, out_dir: Path
 ) -> dict[str, Path]:
-    """Committed aggregates (markdown + the Analyst slot) and gitignored per-row detail."""
+    """Aggregates (markdown + JSON) and gitignored per-row detail."""
     report_md.parent.mkdir(parents=True, exist_ok=True)
     report_md.write_text(render_markdown(rep), encoding="utf-8")
     reconciliation_json.parent.mkdir(parents=True, exist_ok=True)

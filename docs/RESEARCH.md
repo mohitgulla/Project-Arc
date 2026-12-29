@@ -1,0 +1,86 @@
+# Research
+
+One paragraph per study. Keep it under 10 KB. Full reports are in `docs/RESEARCH/`.
+
+**Versions of the index strategy tested so far: 350.** A new study sets `prior_cells` to this number and then updates it here. E33.2 replaces it with a trial log. Stock-era studies below are not in this count.
+
+**How to read the numbers.** Unless it says otherwise, a return is the average per trade as a % of max loss, after costs, with the market's move removed. "Corrected" ranges allow for every version tested. A pass needs a corrected range above 0, a positive result at double the cost, at least 3 of 4 years positive, and drawdown within 20%.
+
+**Holdout.** 2024 onward is reserved for one read (E30.7). Older studies marked † read that period, so do not use their numbers to choose anything.
+
+## Where we stand
+
+One version passed on 2020-2023: the SPY put spread with four entry rules. It is a hypothesis, not a proven edge. Next is one test on 2010-2019 (E33.7).
+
+## Index studies (2020-2023, SPY decides)
+
+| Study | Versions counted after it |
+|---|---|
+| Pilot and harness checks | 156 |
+| Baseline (E30.3) | 252 |
+| Entry rules (E30.4) | 272 |
+| Exit rules (E30.5) | 293 |
+| Both directions (E30.9) | 328 |
+| Chart indicators (rebuild plan) | 350 |
+
+**Strategy review and pilot** ([report](RESEARCH/strategy-review-2026-12.md)). Compared SPY, QQQ and IWM with 18 large stocks on the same option structures. Index spreads did better after costs and not before, so the advantage is lower trading cost. **Verdict:** work on the index first. No edge shown on either.
+
+**Baseline, no rules** ([report](RESEARCH/index-baseline.md)). 72 combinations of structure, expiry and exit. **None passed.** Most profit came from the market rising. The best candidate, a 16-delta SPY put spread at 30 days held to expiry, made +1.2 with a corrected range of -4.5 to +6.2 and a 38% drawdown.
+
+**Entry rules** ([report](RESEARCH/index-entry-rules.md)). Four rules set in advance: uptrend, VIX3M above VIX, implied above realised volatility, no Fed or CPI event close by. No single rule passed. **All four together passed on SPY:** +6.1, corrected +1.2 to +11.4, 9% drawdown, 71 trades and no full loss. It did not pass on QQQ or IWM, and it did not pass when the rules were read one session earlier. Break-even is a full loss in 8.7% of trades, and 71 overlapping trades cannot rule that out.
+
+**Exit rules** ([report](RESEARCH/index-exit-rules.md)). Profit target, 21-day exit, both together, and a stop at twice the credit, against holding. **None passed.** Holding made +1.2, and the others between -1.0 and +0.2. The stop fired 69 times, and 54 of those trades would have ended in profit. The 21-day exit cut drawdown from 38% to 14% at the cost of return.
+
+**Both directions** ([report](RESEARCH/index-two-way.md)). Added bearish spreads in downtrends and a buy-the-pullback rule. **None passed.** Bear calls added $127 to a $5,000 account over four years and raised drawdown from 6% to 28%. The losses came in rebounds.
+
+**Chart indicators** (2026-12-27, no separate report). Asked whether more indicators with looser thresholds find more winning trades. Tested ADX below 25, MFI above 50, EMA 8 over 21 and a volume shelf, alone and in scores such as "any 3 of 4" and "any 6 of 8". **No version beat the four rules.** Loosening the thresholds added 46 winners and 4 full losses, which nearly cancel out. The comparison favours the four rules, because they were chosen on the same years. **Verdict:** track the indicators, block nothing, and check them once on 2010-2019 (E33.8).
+
+**Outside evidence.** Papers and Cboe's index data show no reliable extra return from selling S&P options since about 2012. Three of our four rules added nothing measurable to Cboe's put-selling indices from October 2009 to December 2026. Those trades are similar to ours, not the same. This check counts as a look at 2010-2019.
+
+## Costs, account and data
+
+**Loss attribution** ([report](RESEARCH/loss-attribution.md)). Why the stock backtest lost most of a $25,000 account on 2020-2023. The margin book had no edge before costs (+$1.7K), and costs turned that into -$17.4K. Two simulator faults were found and fixed, and they did not change the answer.
+
+**Loss anatomy** ([report](RESEARCH/loss-anatomy.md)). Where the losses fell. The worst entries sold puts while SPY was far below its 200-day average. Large option volume meant smaller losses.
+
+**Simulator alignment** ([report](RESEARCH/sim-alignment.md)). Made the backtest trade like the live system and rebuilt the baseline books. Positions in the same group added risk. Verdicts from before 2026-10-17 used the older simulator.
+
+**Live against simulator** ([report](RESEARCH/live-sim-recon.md)). Paper fills paid about 13% to 23% of the spread, against 25% assumed. Paper is kinder than real trading, so read this as a lower bound. Only one fill was an ETF.
+
+**$5,000 account fit** ([report](RESEARCH/d142-5k-fit.md)). Which spreads fit a small account. It led to the $500 limit per trade.
+
+**$25,000 account fit** ([report](RESEARCH/d80-25k-fit.md)). 13 of 22 past stock trades would have fit.
+
+**Robinhood** ([report](RESEARCH/robinhood-spike.md)). Multi-leg reviews were accepted, each option leg maps to one stable id, and buying power equals cash. The multi-day login and quote checks were still running when it was written.
+
+**ThetaData coverage** ([report](RESEARCH/theta-history-coverage.md)). 500 names from 2020-01 to 2026-10, complete. Closing quotes and open interest. The paid plan has ended.
+
+## Stock era (closed)
+
+These tested ideas the rebuild drops. They stay here so nobody runs them again without a reason.
+
+**First baseline** † ([report](RESEARCH/backtest-baseline.md), [tables](RESEARCH/backtest-baseline-run.md)). Structures that gain when SPY rises made money and the others lost it. That is the market, not an edge.
+
+**Ranking** † ([first](RESEARCH/ranking-backtest.md), [tables](RESEARCH/ranking-backtest-run.md), [variants](RESEARCH/ranking-backtest-experiments.md), [one measure for all](RESEARCH/ranking-unified-measure.md)). Several ways to pick the best trade from a menu. No challenger met the switch rule in any of them.
+
+**Exit policy v2** † ([report](RESEARCH/exit-policy-v2.md)). Lost less than v1. Both lost money.
+
+**Regime model v2** † ([report](RESEARCH/regime-v2.md)). The rule said go back to v1, on weak evidence. The re-run below was inconclusive.
+
+**Do not chase stretched moves** † ([report](RESEARCH/anti-chase-backtest.md)). Smaller drawdown, but it removed more winners than losers. Not recommended.
+
+**Break-even distance filter** † ([report](RESEARCH/be-atr-backtest.md)). At the planned thresholds it removed nothing.
+
+**Re-run on real quotes, BT-2 to BT-8** † ([report](RESEARCH/backtest-real-quotes.md), [each study](RESEARCH/studies)). Repeated the studies above with real closing quotes. Almost every answer was "keep what we have", mostly because every version lost so much that differences were noise.
+
+**Margin rules** ([report](RESEARCH/d131-margin-rules.md)). The settings and baseline for testing wing width, the trend filter and the 40% open-risk cap. A brief, not a result.
+
+**Candidate ledger** ([report](RESEARCH/candidate-ledger.md)). The outcome of every trade the simulator could have picked, 55.6 million rows. The average margin trade lost money after costs, and almost nothing before.
+
+**ML: price move and volatility** ([report](RESEARCH/ml-m1.md)). Volatility could be forecast better than our standard method, but the ranges were badly calibrated. Direction could not be forecast. The volatility forecast is the one idea worth returning to.
+
+**ML: trade outcomes** ([report](RESEARCH/ml-m2.md), [in the backtest](RESEARCH/ml-backtest-arms.md)). Failed its promotion rule. Ranking, filtering or sizing with it passed nothing.
+
+**Deep learning** ([report](RESEARCH/ml-dl-challengers.md)). Five models, two trade families, no pass.
+
+**A/B test harness** ([report](RESEARCH/experiments/XP-1-aa.md)). Identical copies traded side by side. XP-1 was stopped, XP-2 was invalid, and XP-3 found no difference after 10 sessions, as it should. No real A/B test was ever run.

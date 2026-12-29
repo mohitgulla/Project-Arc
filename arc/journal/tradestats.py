@@ -4,7 +4,7 @@ Pure and deterministic (no I/O, no LLM). The weekly scorecard (E7.3) decides wha
 closed position and its realised P&L are; this module only aggregates them, so the
 tower's Performance page and any report that calls it agree with the scorecard.
 
-Definitions (shown in the tower's captions and in OPS.md §5.6):
+Definitions (shown in the tower's captions and in docs/archive/2026-12/OPS.md §5.6):
 
 - **win** = realised P&L > 0; everything else (including a scratch at 0) is a loss,
   as in :class:`~arc.journal.scorecard.PnlSummary`.

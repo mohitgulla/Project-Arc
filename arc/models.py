@@ -1,6 +1,6 @@
 """Data contracts for Arc (pydantic v2 model stubs).
 
-See PLAN.md section 2.3 for the full specification of each model.
+See docs/archive/2026-12/PLAN.md section 2.3 for the full specification of each model.
 """
 
 from __future__ import annotations

@@ -1,6 +1,6 @@
 """MarketDataProvider protocol — venue-agnostic market data interface.
 
-See PLAN.md §2.2 (arc/data/) and §4 (E1.4).
+See docs/archive/2026-12/PLAN.md §2.2 (arc/data/) and §4 (E1.4).
 """
 
 from __future__ import annotations

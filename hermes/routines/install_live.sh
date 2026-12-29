@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# OWNER SESSION ONLY (D142, docs/OPS.md): install the live store's scheduler.
+# OWNER SESSION ONLY (D142, docs/RUNBOOK.md §11): install the live store's scheduler.
 #
 #   hermes/routines/install_live.sh [REPO_DIR]
 #

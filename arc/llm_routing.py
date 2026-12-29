@@ -5,7 +5,7 @@ to a ``<provider>/<model>`` id. It is the single place a persona's or a
 tier's model is changed; call sites ask :func:`resolve` (or
 :meth:`LLMRouting.route`) and never name a model themselves.
 
-No fallback provider is configured (D8); see docs/OPS.md §1.2.
+No fallback provider is configured (D8); see docs/archive/2026-12/OPS.md §1.2.
 """
 
 from __future__ import annotations

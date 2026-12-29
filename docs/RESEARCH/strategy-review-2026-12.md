@@ -1,6 +1,6 @@
 # Arc strategy review (2026-12-26, D146)
 
-Status: accepted by the owner 2026-12-26 (D146). Tasks live in docs/PLAN.md §4 (E30, E31) and on the board.
+Status: accepted by the owner 2026-12-26 (D146). Tasks live in docs/archive/2026-12/PLAN.md §4 (E30, E31) and on the board.
 
 ## 1. Recommendation
 Perfect the index track first (SPY, then QQQ/IWM). Pause new stock-selection trades and keep that track as research.
@@ -69,7 +69,7 @@ Median 2023 max loss, 45-DTE bull put 30/15: SPY $1,354, QQQ $1,312, IWM $686. T
 So live needs roughly $5-wide spreads, whose cost share is likely higher. The study must test the tradeable width, not the pilot's delta width.
 
 ## 6. Tasks
-See docs/PLAN.md §4, E30 (index strategy) and E31 (trigger engine). Parked: stock-selection track (needs a cost cap and a signal that beats random picks) and intraday / 0DTE (needs paid 1-minute quotes).
+See docs/archive/2026-12/PLAN.md §4, E30 (index strategy) and E31 (trigger engine). Parked: stock-selection track (needs a cost cap and a signal that beats random picks) and intraday / 0DTE (needs paid 1-minute quotes).
 
 ## 7. Pass / stop rule (fixed before E30.3)
 Pass needs all of:

@@ -43,7 +43,7 @@ export const BREAKDOWN_TABS: ReadonlyArray<{
 
 /**
  * One-line sub-text per card or metric (`sub`, ≤ ~60 chars at 520 px) and the longer
- * explanation that moves into an InfoTip (`tip`; the long form is in docs/OPS.md §5.6).
+ * explanation that moves into an InfoTip (`tip`; the long form is in docs/archive/2026-12/OPS.md §5.6).
  * TOWER_DESIGN §10.
  */
 export const EXPLAIN = {
