@@ -180,7 +180,11 @@ def _sources(records: Sequence[Record]) -> list[str]:
 def render_report(
     records: Sequence[Record], *, tickers: Sequence[str], slippage_frac: float, min_sessions: int
 ) -> str:
-    """Markdown tables. Below *min_sessions* full sessions it says the data is incomplete."""
+    """Markdown tables. Below *min_sessions* full sessions it says the data is incomplete.
+
+    Rows of any other ticker are ignored (E38.1: XSP must not reach the SPY tables).
+    """
+    records = [r for r in records if r.underlying in tickers]
     days = full_sessions(records, tickers)
     used = [r for r in records if r.slot.astimezone(ET).date() in set(days)]
     lines = [

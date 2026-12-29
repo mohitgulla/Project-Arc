@@ -4019,10 +4019,14 @@ at 16 and 30 delta, and a call debit long at 50 delta. It never sends an order.
 - **Stale quotes:** a leg older than the shared 900 s limit (`arc/data/quality.py`) drops
   that source's prices; the row stays with status `stale` so it is counted.
 - **Outage:** a run with no usable Robinhood quote is skipped, with one notice per day.
+- **XSP (E38.1):** read right after each sample, on the expiries SPY used, into
+  `data/index_spreads/xsp/`. The SPY report never reads that folder and ignores other
+  tickers. An XSP failure is a miss in its own file and does not change the job's result.
 - **Report:** needs 10 full sessions (each ticker quoted in 90% of the 5-minute slots).
 
       .venv/bin/arc data spread-report                # tables on stdout
       .venv/bin/arc data spread-report --out docs/RESEARCH/index-spread-cost.md
+      .venv/bin/arc data spread-report --tickers XSP --dir data/index_spreads/xsp
 
 
 ## E29.11 Earnings-date cross-check: Robinhood next to Finnhub (D143)

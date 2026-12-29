@@ -1250,11 +1250,21 @@ def index_spreads_source(
     One 10-minute slot takes ``samples`` samples ``sample_gap_s`` apart, each only while
     the market is open. A run that reads no spread at all is a skip with one notice per
     day (an expired Robinhood login would otherwise alert every 10 minutes).
+
+    E38.1: after each sample is on disk, ``paired_tickers`` (XSP) are read on the same
+    expiries into their own folder. Their result never changes this job's outcome.
     """
     import datetime as _dt
     import time as _time
 
-    from arc.data.spread_log import Record, SpreadLogSettings, append_records, sample
+    from arc.data.spread_log import (
+        Record,
+        SpreadLogSettings,
+        append_records,
+        paired_dir,
+        sample,
+        sample_paired,
+    )
     from arc.routines.runs import RoutineStateRepo
     from arc.utils.calendar import is_open
 
@@ -1282,6 +1292,7 @@ def index_spreads_source(
 
         robinhood = robinhood_market(ctx.settings, conn=ctx.conn, now=ctx.clock)
     records: list[Record] = []
+    paired: list[Record] = []
     taken = 0
     for i in range(cfg.samples):
         slot = ctx.scheduled_for + _dt.timedelta(seconds=i * cfg.sample_gap_s)
@@ -1302,6 +1313,24 @@ def index_spreads_source(
         append_records(data_dir, got)
         records += got
         taken += 1
+        for ticker, partner in cfg.paired_tickers.items():
+            try:
+                extra = sample_paired(
+                    alpaca,
+                    robinhood,
+                    ticker=ticker,
+                    partner=partner,
+                    partner_records=got,
+                    dte_targets=cfg.dte_targets,
+                    slot=slot,
+                    deadline=slot + _dt.timedelta(seconds=cfg.sample_gap_s / 2),
+                    clock=ctx.clock,
+                )
+                append_records(paired_dir(data_dir, ticker), extra)
+            except Exception as exc:  # noqa: BLE001 - must not cost SPY its next sample
+                log.warning("index_spreads.paired_failed", ticker=ticker, error=str(exc)[:200])
+            else:
+                paired += extra
     rh = [r.robinhood.status if r.robinhood else "missed" for r in records]
     al = [r.alpaca.status if r.alpaca else "missed" for r in records]
     metrics = {
@@ -1312,6 +1341,8 @@ def index_spreads_source(
         "alpaca_ok": al.count("ok"),
         "alpaca_stale": al.count("stale"),
         "missed": rh.count("missed"),
+        "paired_spreads": len(paired),
+        "paired_ok": sum(r.robinhood is not None and r.robinhood.status == "ok" for r in paired),
     }
     if not metrics["robinhood_ok"]:
         why = next((r.miss for r in records if r.miss), "no usable Robinhood quote")

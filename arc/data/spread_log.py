@@ -13,6 +13,10 @@ bids, asks and quote ages are stored; every ratio is computed in
 drops that source's quote (status ``stale``, prices removed) and is counted.
 
 One JSON line per spread per sample in ``<data_dir>/<YYYY-MM-DD>.jsonl`` (gitignored).
+
+XSP (E38.1) is logged next to SPY by :func:`sample_paired`: same slots, structures and
+expiries, in its own folder (:func:`paired_dir`), which :func:`read_records` never reads
+from *data_dir*. So it cannot change the E30.6 tables.
 """
 
 from __future__ import annotations
@@ -23,7 +27,7 @@ from pathlib import Path  # noqa: TC003 - pydantic field type
 from typing import TYPE_CHECKING, Annotated, Literal, Protocol
 
 import structlog
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from arc.data.quality import STALE_SECONDS
 from arc.utils.calendar import ET
@@ -40,10 +44,12 @@ __all__ = [
     "SourceQuote",
     "SpreadLogSettings",
     "append_records",
+    "paired_dir",
     "pick_expiration",
     "pick_spread",
     "read_records",
     "sample",
+    "sample_paired",
     "source_quote",
 ]
 
@@ -75,6 +81,17 @@ class SpreadLogSettings(BaseModel):
     samples: Annotated[int, Field(ge=1, le=5)] = 2
     sample_gap_s: Annotated[int, Field(ge=30, le=600)] = 300
     data_dir: Path
+    paired_tickers: dict[str, str] = Field(
+        default={}, description="E38.1: index root -> the logged ticker whose expiries it uses"
+    )
+
+    @model_validator(mode="after")
+    def _pairs(self) -> SpreadLogSettings:
+        for root, partner in self.paired_tickers.items():
+            if partner not in self.tickers or root in self.tickers:
+                msg = f"paired_tickers {root}: {partner} must be in tickers and {root} must not"
+                raise ValueError(msg)
+        return self
 
 
 class SourceQuote(BaseModel):
@@ -308,6 +325,95 @@ def sample(
                     )
                 )
     return out
+
+
+def sample_paired(
+    alpaca: ChainSource,
+    robinhood: ChainSource,
+    *,
+    ticker: str,
+    partner: str,
+    partner_records: Iterable[Record],
+    dte_targets: Sequence[int],
+    slot: dt.datetime,
+    deadline: dt.datetime,
+    clock: Callable[[], dt.datetime],
+) -> list[Record]:
+    """E38.1: the same spreads on index root *ticker*, right after *partner* was sampled.
+
+    It uses the expiries *partner* used in this slot. XSP also lists Monday to Thursday
+    expiries a month out, which nobody trades and which quote several times wider, so its
+    own nearest expiry would measure the wrong thing. Alpaca sends no deltas for index
+    options, so Robinhood's chain picks the strikes and Alpaca is the comparison quote.
+    Nothing starts after *deadline*, which keeps the next sample on time.
+    """
+    out: list[Record] = []
+    expiries = {
+        r.dte_target: r.expiration
+        for r in partner_records
+        if r.underlying == partner and r.expiration is not None
+    }
+    for target in dte_targets:
+        exp = expiries.get(target)
+        miss: str | None = None
+        chain: list[OptionContract] = []
+        other: dict[str, OptionContract] | None = None
+        if exp is None:
+            miss = "no_partner_expiration"
+        elif clock() >= deadline:
+            miss = "late"
+        else:
+            try:
+                chain = robinhood.option_chain(ticker, exp, exp)
+            except Exception as exc:  # noqa: BLE001 - recorded as a miss; other expiries go on
+                log.warning("spread_log.paired_chain_failed", ticker=ticker, error=str(exc)[:200])
+                miss = f"robinhood_chain:{type(exc).__name__}"
+            else:
+                miss = None if chain else "no_expiration"
+        at = clock()
+        if miss is None and exp is not None:
+            try:
+                other = {c.symbol: c for c in alpaca.option_chain(ticker, exp, exp)}
+            except Exception as exc:  # noqa: BLE001 - Robinhood's side is still recorded
+                log.warning("spread_log.paired_alpaca_failed", ticker=ticker, error=str(exc)[:200])
+        other_at = clock()
+        for s, (_, _, _, anchor_short) in STRUCTURES.items():
+            got = miss or pick_spread(chain, s)
+            common = {
+                "slot": slot.astimezone(ET),
+                "at": at.astimezone(ET),
+                "underlying": ticker,
+                "dte_target": target,
+                "structure": s,
+            }
+            if isinstance(got, str) or exp is None:
+                out.append(Record(**common, miss=str(got)))
+                continue
+            short, long = got
+            out.append(
+                Record(
+                    **common,
+                    expiration=exp,
+                    dte=(exp - at.astimezone(ET).date()).days,
+                    short_occ=short.symbol,
+                    long_occ=long.symbol,
+                    robinhood=source_quote(short, long, read_at=at, anchor_short=anchor_short),
+                    alpaca=SourceQuote(status="error")
+                    if other is None
+                    else source_quote(
+                        other.get(short.symbol),
+                        other.get(long.symbol),
+                        read_at=other_at,
+                        anchor_short=anchor_short,
+                    ),
+                )
+            )
+    return out
+
+
+def paired_dir(data_dir: Path, ticker: str) -> Path:
+    """Where *ticker*'s paired rows go: a subfolder, so SPY's reader never sees them."""
+    return data_dir / ticker.lower()
 
 
 def append_records(data_dir: Path, records: Sequence[Record]) -> None:
