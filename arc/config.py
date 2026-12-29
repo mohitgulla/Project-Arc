@@ -1,6 +1,6 @@
 """Configuration via pydantic-settings: ARC_ENV, limits, universe.
 
-See PLAN.md §5 for risk defaults and §9.2 (D9) for the default universe.
+See docs/archive/2026-12/PLAN.md §5 for risk defaults and §9.2 (D9) for the default universe.
 """
 
 from __future__ import annotations

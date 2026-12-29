@@ -602,11 +602,11 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
     ttl: 2h
     reference: true             # offline research report; never a gate input
     feed: scout                 # slow feed (weekly)
-    writes: []                  # docs/RESEARCH/live-sim-recon.md + studies/reconciliation.json + data/backtest/recon/
+    writes: []                  # data/reports/live-sim-recon.md + reconciliation.json + data/backtest/recon/
     lane: background            # menu builds per live proposal (a few minutes)
     arm: all                    # D69: include the experiment arms' fills, tagged by arm
-    report: docs/RESEARCH/live-sim-recon.md
-    reconciliation: docs/RESEARCH/studies/reconciliation.json   # the Analyst's E7.14/E7.15 drift slot
+    report: data/reports/live-sim-recon.md
+    reconciliation: data/reports/reconciliation.json   # the Analyst's E7.14/E7.15 drift slot
     out_dir: data/backtest/recon
   betas:                        # E3.6 (D62): 1y daily beta vs SPY -> betas table (beta-weighted delta cap); E28.4 (D131): + 60-session pair correlations -> correlations table (cluster cap)
     enabled: false  # PAUSED (E32.2): stock caps only; a missing beta counts as 1.0
@@ -922,9 +922,9 @@ personas:
     llm: false                  # deterministic: local orders + broker status; never submits
     notify: quiet               # one notice per adopted execution posts at once
     writes: []
-  scorecard:                    # E7.3 weekly paper scorecard -> #arc-investor + data/scorecards/
+  scorecard:                    # E7.3 weekly paper scorecard -> #arc-investor + data/reports/scorecards/
     label: Weekly scorecard
-    about: "Weekly paper scorecard to #arc-investor and data/scorecards"
+    about: "Weekly paper scorecard to #arc-investor and data/reports/scorecards"
     group: post_market
     persona: ops                  # D56
     schedule: ["16:45"]
@@ -933,7 +933,7 @@ personas:
     halt_exempt: true
     ttl: 6h
     notify: card                # [Ops] Scorecard card
-    report_dir: data/scorecards # <monday>.md, relative to the repo root; not in git (E32.2)
+    report_dir: data/reports/scorecards # <monday>.md, relative to the repo root; not in git (E32.2)
     writes: []                  # reads the audit store; writes the Markdown report, no context
   experiments.evaluate:         # E10.3 (D44): mSPRT CI, Sortino non-inferiority, auto-stop
     enabled: false  # PAUSED (E32.2): no experiment runs

@@ -1591,8 +1591,8 @@ def backtest_recon_source(
 
     Reads the audit store (and with ``arm: all`` the D69 arm stores) read-only, replays
     them through the sim on the EOD history and writes the report
-    (``docs/RESEARCH/live-sim-recon.md``), the Analyst's drift slot
-    (``docs/RESEARCH/studies/reconciliation.json``) and the per-row detail
+    (``data/reports/live-sim-recon.md``), the Analyst's drift slot
+    (``data/reports/reconciliation.json``) and the per-row detail
     (``data/backtest/recon/``, gitignored). Never touches a config default.
     """
     from arc.backtest.cli import _git_sha
@@ -1621,8 +1621,8 @@ def backtest_recon_source(
     )
     write_outputs(
         rep,
-        report_md=_p("report", "docs/RESEARCH/live-sim-recon.md"),
-        reconciliation_json=_p("reconciliation", "docs/RESEARCH/studies/reconciliation.json"),
+        report_md=_p("report", "data/reports/live-sim-recon.md"),
+        reconciliation_json=_p("reconciliation", "data/reports/reconciliation.json"),
         out_dir=_p("out_dir", "data/backtest/recon"),
     )
     metrics = {

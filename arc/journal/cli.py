@@ -112,7 +112,7 @@ def add_journal_parser(sub: argparse._SubParsersAction) -> None:  # type: ignore
         "--write",
         default=None,
         metavar="DIR",
-        help="Also write <DIR>/<monday>.md (e.g. docs/RESEARCH/weekly)",
+        help="Also write <DIR>/<monday>.md (e.g. data/reports/scorecards)",
     )
     sc.add_argument("--json", action="store_true", help="Print the Scorecard model as JSON")
     sc.add_argument(

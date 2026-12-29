@@ -144,7 +144,7 @@ class Result:
             lines.append(
                 "fix: leave the locked values alone until the experiment has a verdict, or "
                 "make this PR the promotion (`Experiment: XP-<n>` + a `win` verdict file + "
-                "the winning arm's values); docs/OPS.md 5.20"
+                "the winning arm's values); docs/archive/2026-12/OPS.md 5.20"
             )
         return "\n".join(lines)
 
@@ -372,7 +372,7 @@ def evaluate(
     if files and not parsed.advisory:
         warnings.append(
             "no `XP-advisory: none | <reason>` line in the PR body (advisory only; "
-            "docs/OPS.md 5.20)"
+            "docs/archive/2026-12/OPS.md 5.20)"
         )
     if errors:
         status = "locked"

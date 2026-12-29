@@ -1,5 +1,5 @@
 /**
- * Number and time formatting: docs/TOWER_DESIGN.md §3. Pure functions, unit-tested in
+ * Number and time formatting: docs/archive/2026-12/TOWER_DESIGN.md §3. Pure functions, unit-tested in
  * format.test.ts; every rule in §3 has a test. Components never format numbers inline.
  */
 

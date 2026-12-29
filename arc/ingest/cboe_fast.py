@@ -25,7 +25,7 @@ Parts, each a typed context kind (never raw docs, never a gate input):
 Not called: the BZX book (``/json/bzx/book/<T>``) and ``futures/VX.json`` answer 403;
 depth is the per-contract top of book from the delayed chain. Cboe's delayed data is
 for personal, non-redistributed use; Arc stores it for its own decisions and shows it
-on internal surfaces only (docs/OPS.md 5.29).
+on internal surfaces only (docs/archive/2026-12/OPS.md 5.29).
 
 Seeded from the archived E4.13 WIP (``options_tape.py``: ``parse_cboe_quote``,
 ``fetch_vix_complex``, ``detect_flips``, ``vix_line``).

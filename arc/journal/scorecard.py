@@ -4,7 +4,7 @@ Everything here is read-only and deterministic (no LLM, no network, no broker).
 One :func:`build_scorecard` call reads the SQLite audit store for a window
 (default: the ET trading week that contains ``as_of``) and returns a typed
 :class:`Scorecard`; :func:`render_markdown` turns it into the report committed
-under ``docs/RESEARCH/weekly/`` and :func:`arc.slack.scorecard.scorecard_card`
+under ``data/reports/scorecards/`` and :func:`arc.slack.scorecard.scorecard_card`
 into the Friday post in #arc-investor. The tower's Performance page (E8.7c)
 calls the same functions.
 
@@ -1332,7 +1332,7 @@ def calibration_points(
 
 
 # ---------------------------------------------------------------------------
-# Markdown (docs/RESEARCH/weekly/<monday>.md)
+# Markdown (data/reports/scorecards/<monday>.md)
 # ---------------------------------------------------------------------------
 
 

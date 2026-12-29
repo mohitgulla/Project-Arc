@@ -4,7 +4,7 @@
 #
 # D86: dev changes ship on, to every experiment arm (control and treatments run the
 # same binary and config). The check has ONE hard rule and is advisory otherwise
-# (docs/OPS.md 5.20):
+# (docs/archive/2026-12/OPS.md 5.20):
 #
 #   Locked leaves (fails)  An open experiment = a spec in experiments_dir with no
 #                          verdict file in verdicts_dir on the base branch. Every leaf

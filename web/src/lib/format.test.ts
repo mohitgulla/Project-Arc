@@ -1,4 +1,4 @@
-// One test block per rule in docs/TOWER_DESIGN.md §3.
+// One test block per rule in docs/archive/2026-12/TOWER_DESIGN.md §3.
 import { describe, expect, it } from "vitest";
 
 import {
