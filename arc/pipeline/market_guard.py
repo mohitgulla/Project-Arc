@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Literal, NamedTuple
 import structlog
 
 from arc.positions.portfolio import MarketGuard, VixReading
+from arc.utils.calendar import ET, previous_session
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -54,9 +55,18 @@ def read_vix(
     *,
     now: _dt.datetime,
 ) -> VixReading | None:
-    """VIX from the ``vol_term`` context (fresh), else *vix_quote*, else ``None``."""
+    """VIX from the ``vol_term`` context (fresh), else *vix_quote*, else ``None``.
+
+    E32.4: fresh also means no older than the previous session's close, since the job
+    stores a late backup value under its own date.
+    """
     entry = snapshot.latest("vol_term", "market")
-    if entry is not None and now - entry.valid_from <= VOL_TERM_MAX_AGE:
+    oldest = previous_session(now.astimezone(ET).date()).isoformat()
+    if (
+        entry is not None
+        and now - entry.valid_from <= VOL_TERM_MAX_AGE
+        and str(entry.payload.get("as_of") or oldest) >= oldest
+    ):
         p = entry.payload
         try:
             return VixReading(

@@ -1,11 +1,24 @@
 {
   "additionalProperties": false,
-  "description": "VIX term structure (Cboe daily closes): feeds the regime read (E4.3).",
+  "description": "VIX term structure (daily closes, all of day ``as_of``): feeds the regime read (E4.3).\n\nv2 (E32.4): FRED backs up Cboe for VIX and VIX3M; ``sources`` and ``fetched_at`` added.",
   "properties": {
     "as_of": {
       "description": "Trading date of the closes (YYYY-MM-DD)",
       "title": "As Of",
       "type": "string"
+    },
+    "fetched_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "ISO time (ET) of the fetch; None on v1 rows",
+      "title": "Fetched At"
     },
     "ratio_3m_1m": {
       "anyOf": [
@@ -37,6 +50,14 @@
       "default": "cboe",
       "title": "Source",
       "type": "string"
+    },
+    "sources": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Index (vix, vix3m, ...) -> source of its close",
+      "title": "Sources",
+      "type": "object"
     },
     "structure": {
       "enum": [

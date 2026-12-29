@@ -215,7 +215,7 @@ def test_reference_iv30_uses_the_same_contracts() -> None:
 
 
 def test_crosscheck() -> None:
-    assert crosscheck_names(["NVDA", "SPY", "AAPL", "TSLA"], 2) == ["SPY", "QQQ", "NVDA", "AAPL"]
+    assert crosscheck_names(["NVDA", "SPY", "AAPL", "TSLA"], 2) == ["SPY", "NVDA", "AAPL"]
     cc = CrossCheck("SPY", 0.1315, 0.1255, 3.0)
     assert cc.diff_pts == 0.6 and not cc.breach
     assert CrossCheck("X", 0.20, 0.16, 3.0).breach
@@ -233,7 +233,7 @@ def test_record_day_writes_rows_and_flags_breach(conn: Any) -> None:
         return {c.symbol: iv for c in contracts}
 
     res = record_day(
-        conn, m, ["NVDA", "AAPL", "BAD", "nvda"], DAY, now=NOW, max_spread_pct=0.05,
+        conn, m, ["NVDA", "AAPL", "BAD", "nvda", "SPY", "QQQ"], DAY, now=NOW, max_spread_pct=0.05,
         reference=ref, crosscheck_max_pts=3.0, crosscheck_max_names=1,
     )  # fmt: skip
     assert sorted(r.ticker for r in res.rows) == ["AAPL", "NVDA", "QQQ", "SPY"]
