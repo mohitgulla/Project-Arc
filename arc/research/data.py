@@ -8,7 +8,8 @@ rules of a 2020 entry read them.
 **Two input sets, one layout** (E33.4). SPY closes, dividends and T-bill rates come from the data
 dir itself for ``dev`` and ``holdout``, and from ``<data-dir>/inputs_2009_2023/`` for
 ``validation``, so adding 2010-2019 changed no input of a published study. VIX and VIX3M are one
-file each for all years. Option quotes of 2010-2019 have no default source: the caller names one.
+file each for all years. Option quotes of 2010-2019 have no default source: the caller names one,
+and may widen its bid-ask spreads around the same mid (``spread_times``, D217).
 
 **Corrected closes** (E33.9, D219). Many stored ETF closes of 2018-2022 are a late trade and not
 the official close. ``closes_from="official"`` reads ``<data-dir>/closes_official/`` instead. The
@@ -127,6 +128,7 @@ class IndexData:
     *quotes_from* is the option history to read (a provider under ``options_eod/``), and with it
     the source of implied volatility. *inputs_dir* replaces the default folder of closes,
     dividends and rates; it must lie inside *data_dir*. *closes_from* replaces the closes alone.
+    *spread_times* multiplies every bid-ask spread, at entry and exit alike; mid prices stay.
     """
 
     def __init__(
@@ -137,11 +139,13 @@ class IndexData:
         quotes_from: str | None = None,
         inputs_dir: Path | None = None,
         closes_from: ClosesFrom = "stored",
+        spread_times: float = 1.0,
     ) -> None:
         if closes_from == "official" and years != "dev":
             msg = f"the official closes are for 2020-2023 entries, not for {years}: leave them out"
             raise StudyRefusedError(msg)
         self.data_dir = Path(data_dir)
+        self.spread_times = spread_times
         self.quotes_from = quotes_from or (None if years == "validation" else PROVIDER)
         default = self.data_dir / VALIDATION_INPUTS if years == "validation" else self.data_dir
         self.inputs_dir = inputs_dir or default
@@ -206,7 +210,8 @@ class IndexData:
         if day not in marks:
             return {}
         m = marks[day]
-        pairs = zip(m["mid"].astype(float), m["spread"].astype(float), strict=True)
+        spread = m["spread"].astype(float) * self.spread_times
+        pairs = zip(m["mid"].astype(float), spread, strict=True)
         return dict(zip(m["symbol"], pairs, strict=True))
 
     def closes(self, ticker: str) -> pd.Series:
