@@ -72,6 +72,7 @@ def _check(data_dir: Path) -> int:
     alone = hc.QuoteSource(data_dir, spy_file.FILE_PROVIDER, theirs["close"], rates)
     years = hc.coverage(alone, range(2008, 2024))
     result = hc.verdict(limits, compared, years)
+    own = hc.coverage(ours, range(2020, 2024))
 
     failed = result[~result["ok"]]
     say = sys.stdout.write
@@ -79,7 +80,8 @@ def _check(data_dir: Path) -> int:
     say(f"**{'Rejected' if len(failed) else 'Accepted'}**: ")
     say(f"{len(result) - len(failed)} of {len(result)} limits hold\n\n")
     say(_table([{"figure": k, "value": v} for k, v in compared.items()]) + "\n")
-    say(_table(years.to_dict("records")) + "\n")
+    say("The file, year by year\n\n" + _table(years.to_dict("records")) + "\n")
+    say("Our own quotes, for scale (not judged)\n\n" + _table(own.to_dict("records")) + "\n")
     say(_table(result[result["where"].str.contains("-")].to_dict("records")) + "\n")
     if len(failed):
         say("Failed:\n\n" + _table(failed.to_dict("records")))

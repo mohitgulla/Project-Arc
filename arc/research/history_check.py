@@ -230,11 +230,16 @@ class WeekTrade(BaseModel):
         return None if self.short is None or self.long is None else self.short - self.long
 
 
-def week_trade(ed: _EntryDay | None, day: dt.date, share: float) -> WeekTrade:
-    """The put spread *share* of SPY's price wide (module docstring), from one session's quotes."""
+def week_trade(
+    ed: _EntryDay | None, day: dt.date, share: float, expiration: dt.date | None = None
+) -> WeekTrade:
+    """The put spread *share* of SPY's price wide (module docstring), from one session's quotes.
+
+    It uses *expiration*, or by default the listed expiry nearest 30 days, as the studies do.
+    """
     if ed is None:
         return WeekTrade(day=day, status="no_option_data")
-    exp = pick_expiry(ed.expiries, day, DTE, DTE_TOL)
+    exp = expiration or pick_expiry(ed.expiries, day, DTE, DTE_TOL)
     if exp is None:
         return WeekTrade(day=day, status="no_expiry")
     got = ed.chain(exp)
@@ -426,6 +431,7 @@ def _session_quality(ed: _EntryDay, before: pd.DataFrame | None, n: Counter[str]
     spot = ed.spot
     assert spot is not None  # noqa: S101 - QuoteSource.day() drops days without a close
     exp = pick_expiry(ed.expiries, ed.day, DTE, 14)
+    n["no_parity_expiry"] += exp is None
     if exp is not None:
         t = (exp - ed.day).days / 365.0
         fwd = implied_forward(ed.raw[ed.raw["expiration"] == exp], spot, ed.rate, t)
@@ -447,6 +453,15 @@ def _session_quality(ed: _EntryDay, before: pd.DataFrame | None, n: Counter[str]
         same = (m["bid"] == m["bid_before"]) & (m["ask"] == m["ask_before"])
         n["repeated"] += len(m) >= 10 and bool(same.mean() >= 0.9)
     return now
+
+
+def _any_expiry(ed: _EntryDay | None, day: dt.date) -> bool:
+    """Whether any expiry within the 30-day window gives a usable trade, not only the nearest."""
+    return ed is not None and any(
+        week_trade(ed, day, WIDTH_SHARE, e).status == "ok"
+        for e in ed.expiries
+        if abs((e - day).days - DTE) <= DTE_TOL
+    )
 
 
 #: Reasons a week fails after its width was built, and after its short strike was found.
@@ -472,6 +487,7 @@ def _year(source: QuoteSource, year: int) -> dict[str, Any]:
     reasons: Counter[str] = Counter()
     from_30: list[float] = []
     steps: list[float] = []
+    ratios: list[float] = []
     for day in days:
         ed = source.day(day)
         if ed is None:
@@ -482,6 +498,9 @@ def _year(source: QuoteSource, year: int) -> dict[str, Any]:
         if day not in weeks:
             continue
         w = week_trade(ed, day, WIDTH_SHARE)
+        n["any_expiry"] += w.status == "ok" or _any_expiry(ed, day)
+        if w.width is not None and w.target:
+            ratios.append(w.width / w.target)
         if ed is not None and w.expiration is not None:
             from_30.append(abs((w.expiration - day).days - DTE))
             step = _strike_step(ed, w)
@@ -503,6 +522,7 @@ def _year(source: QuoteSource, year: int) -> dict[str, Any]:
         "two_sided": _share(n["two_sided"], n["zone"]),
         "price_order_errors": _share(n["order_errors"], n["pairs"]),
         "parity_sessions": _share(n["parity"], n["sessions"]),
+        "no_expiry_16_44_days": n["no_parity_expiry"],
         "repeated_sessions": _share(n["repeated"], n["sessions"]),
         "weeks": len(weeks),
         "weeks_with_expiry": len(from_30),
@@ -513,6 +533,8 @@ def _year(source: QuoteSource, year: int) -> dict[str, Any]:
         "width_built": len(built) + sum(reasons[r] for r in _AFTER_WIDTH),
         "usable": len(built),
         "usable_weeks": _share(len(built), len(weeks)),
+        "usable_any_expiry": n["any_expiry"],
+        "nearest_strike_width": _median(ratios),  # as a share of the target, any size
         "target_width": _median([w.target or 0.0 for w in built]),
         "real_width": _median([w.width or 0.0 for w in built]),
         "narrow": n["narrow"],

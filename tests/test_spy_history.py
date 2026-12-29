@@ -208,6 +208,11 @@ def _edit(source: hc.QuoteSource, day: dt.date, change: object) -> None:
     pq.write_table(pa_table, path)
 
 
+def df_in(symbol: str):  # noqa: ANN202
+    """1.0 on the row of *symbol*, 0.0 elsewhere."""
+    return lambda df: (df["symbol"] == symbol).astype(float)
+
+
 MONDAY = dt.date(2023, 3, 6)
 
 
@@ -322,16 +327,40 @@ def test_year_counts_faults_and_unusable_weeks(tmp_path: Path) -> None:
     # The last three trades close after the synthetic quotes end.
     assert (clean["exits_found"], clean["exits"]) == (5, 8)
     assert "no_option_data" in clean["reasons"]
+    assert clean["usable_any_expiry"] == 8
+    assert clean["no_expiry_16_44_days"] == 0
 
     a, b, c, d = days[3:7]
+    zone = hc._zone(src.day(d), hc._near(src.day(d))[0])["symbol"].tolist()  # type: ignore[arg-type]
     _edit(src, b, lambda _: src.raw_day("SPY", a).assign(date=b))  # yesterday's quotes again
     _edit(src, c, lambda df: df.assign(bid=df["bid"].mask(df["right"] == "put", 0.0)))
-    _edit(src, d, lambda df: df.assign(ask=df["ask"] + 5.0 * (df["strike"] % 2)))
+    dear, dead = df_in(zone[1]), df_in(zone[3])
+    _edit(src, d, lambda df: df.assign(bid=df["bid"] + dear(df), ask=df["ask"] + dear(df)))
+    _edit(src, d, lambda df: df.assign(bid=df["bid"].mask(dead(df) > 0, 0.0)))
     bad = hc._year(src, 2023)
     assert bad["repeated_sessions"] == pytest.approx(1 / len(days))
-    assert bad["parity_sessions"] < 1.0
-    assert bad["price_order_errors"] >= 0.0
-    assert bad["two_sided"] <= 1.0
+    assert bad["parity_sessions"] == pytest.approx(1 - 1 / len(days))
+    assert 0 < bad["price_order_errors"] < 0.02
+    assert 0.98 < bad["two_sided"] < 1.0
+
+
+def test_another_expiry_can_rescue_a_week(tmp_path: Path) -> None:
+    src = _source(tmp_path)
+    first = hc.week_trade(src.day(MONDAY), MONDAY, 0.012)
+    later, short = MONDAY + dt.timedelta(days=36), first.short or 0.0
+
+    def add(df: pd.DataFrame) -> pd.DataFrame:
+        near = df["expiration"] == first.expiration
+        moved = df[near].assign(expiration=later)
+        moved["symbol"] = moved["symbol"].str.replace("230331", f"{later:%y%m%d}")
+        gap = df["strike"].between(short - 4, short - 1)
+        return pd.concat([df[~near | ~gap], moved])
+
+    _edit(src, MONDAY, add)
+    assert hc.week_trade(src.day(MONDAY), MONDAY, 0.012).status == "width_not_listed"
+    assert hc.week_trade(src.day(MONDAY), MONDAY, 0.012, later).status == "ok"
+    assert hc._any_expiry(src.day(MONDAY), MONDAY)
+    assert not hc._any_expiry(None, MONDAY)
 
 
 # --- the verdict -----------------------------------------------------------
