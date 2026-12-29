@@ -164,8 +164,8 @@ def _dispatcher(
     dry: bool = False,
     background: bool = False,
 ) -> Dispatcher:
+    from arc.jobs import RunEnv
     from arc.routines.dispatcher import Dispatcher as _Dispatcher
-    from arc.routines.handlers import RunEnv
     from arc.routines.heartbeat import LogNotifier, Notifier, SlackDayThreadNotifier
     from arc.routines.locks import LockManager, NullLocks, env_lock_dir
     from arc.store.identity import is_live_store
@@ -366,7 +366,7 @@ def _spawn_arms(args: argparse.Namespace, conn: sqlite3.Connection) -> None:
 
     if args.dry_run or is_live_store(conn):  # experiments run on paper only (D142)
         return
-    from arc.routines.handlers import RunEnv
+    from arc.jobs import RunEnv
 
     try:
         from arc.experiments.cli_arms import spawn_arms_tick
@@ -495,7 +495,7 @@ def _simulate(args: argparse.Namespace, now: _dt.datetime, since: _dt.datetime |
     Pure planning over an in-memory DB (nothing runs, nothing is written);
     each simulated tick's window is the previous simulated tick.
     """
-    from arc.context.ttl import parse_duration
+    from arc.utils.timestamps import parse_duration
 
     if not args.dry_run:
         _write("error: --step is only valid with --dry-run")

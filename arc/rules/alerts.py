@@ -6,24 +6,28 @@ One journal row and one ops alert per rule and structure when the problem starts
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
-from arc.journal.reasons import Choice, JournalPersona, ReasonCode, Stage
-from arc.journal.store import JournalStore
 from arc.monitoring.store import AlertRepo
+from arc.store.decisions import insert_decision
 
 if TYPE_CHECKING:
     import sqlite3
 
-    from arc.monitoring.alerts import OpsNotifier
     from arc.rules.evaluate import Decision
 
-__all__ = ["ALERT_KIND", "report_exit_inputs"]
+__all__ = ["ALERT_KIND", "Notifier", "report_exit_inputs"]
 
 ALERT_KIND = "exit_rule_input"
 
 
-def report_exit_inputs(conn: sqlite3.Connection, d: Decision, notifier: OpsNotifier) -> None:
+class Notifier(Protocol):
+    """Where the alert goes (:class:`arc.monitoring.alerts.OpsNotifier` satisfies it)."""
+
+    def post(self, text: str, thread_ts: str | None = None) -> str | None: ...
+
+
+def report_exit_inputs(conn: sqlite3.Connection, d: Decision, notifier: Notifier) -> None:
     """Record a change in whether exit decision *d* could read all its inputs."""
     if d.side != "exit":
         return
@@ -41,12 +45,13 @@ def report_exit_inputs(conn: sqlite3.Connection, d: Decision, notifier: OpsNotif
     bad = ", ".join(f"{i.name} {i.status}" for i in d.unusable)
     message = f"{where}: {bad}; result {d.outcome}"
     # AlertRepo.open commits, so the journal row and the alert land together.
-    JournalStore(conn).record(
-        persona=JournalPersona.SYSTEM,
-        stage=Stage.EXIT,
+    insert_decision(
+        conn,
+        persona="system",
+        stage="exit",
         subject=d.subject,
-        choice=Choice.NOTED,
-        reason_code=ReasonCode.EXIT_RULE_INPUT,
+        choice="noted",
+        reason_code="exit:rule_input",
         reason_text=message,
         at=d.at,
         payload=d.model_dump(mode="json"),

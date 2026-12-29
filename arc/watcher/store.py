@@ -9,9 +9,9 @@ from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from arc.context.ttl import from_db, to_db
 from arc.rules.evaluate import Decision, HeldBy, Outcome  # noqa: TC001 - as below
 from arc.rules.models import Side  # noqa: TC001 - pydantic reads it at runtime
+from arc.utils.timestamps import from_db, to_db
 
 if TYPE_CHECKING:
     import sqlite3

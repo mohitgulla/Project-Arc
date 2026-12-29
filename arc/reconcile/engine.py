@@ -61,7 +61,6 @@ import structlog
 from pydantic import BaseModel, ConfigDict, Field
 
 from arc.broker.base import TEST_CLIENT_ORDER_PREFIX
-from arc.context.ttl import to_db
 from arc.journal.outcomes import record_close_outcome
 from arc.journal.reasons import Choice, JournalPersona, ReasonCode, Stage
 from arc.journal.store import JournalStore
@@ -73,6 +72,7 @@ from arc.store.execution import OpenStructureRepo
 from arc.store.repos import PnlSnapshotRepo, PositionsSnapshotRepo, TaxLotRepo
 from arc.structures import parse_occ
 from arc.utils.calendar import ET
+from arc.utils.timestamps import to_db
 
 if TYPE_CHECKING:
     import sqlite3

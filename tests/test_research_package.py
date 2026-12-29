@@ -20,9 +20,11 @@ if TYPE_CHECKING:
 
 def test_research_loads_no_old_backtest_module() -> None:
     # A package's __init__ can pull modules in without import-linter seeing it.
+    old = ["backtest", "ml", "experiments", "personas", "pipeline", "universe", "slack"]
+    old += ["broker", "execution"]
     code = (
         "import sys, arc.research.cli\n"
-        "print([m for m in sys.modules if m.startswith(('arc.backtest', 'arc.experiments'))])"
+        f"print([m for m in sys.modules if m.startswith('arc.') and m.split('.')[1] in {old}])"
     )
     out = subprocess.run(  # noqa: S603 - fixed argv
         [sys.executable, "-c", code], capture_output=True, text=True, check=True

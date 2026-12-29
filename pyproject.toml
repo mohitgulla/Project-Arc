@@ -150,12 +150,19 @@ forbidden_modules = [
     "arc.gate",
     "arc.slack",
 ]
+# E34.1: the old schema module re-exports the Broker's report models (pydantic only).
+ignore_imports = ["arc.personas.schemas -> arc.broker.reports"]  # remove in E37
 
 # E31.1 / D146: one rule evaluator for backtest and live; it decides from its arguments only.
 [[tool.importlinter.contracts]]
 name = "arc.rules evaluator is pure: no LLM, network, store, broker or execution"
 type = "forbidden"
-source_modules = ["arc.rules.inputs", "arc.rules.models", "arc.rules.evaluate"]
+source_modules = [
+    "arc.rules.conditions",
+    "arc.rules.inputs",
+    "arc.rules.models",
+    "arc.rules.evaluate",
+]
 forbidden_modules = [
     "anthropic",
     "openai",
@@ -172,6 +179,25 @@ forbidden_modules = [
     "arc.approvals",
     "arc.personas",
     "arc.slack",
+]
+
+# E34.1 / D200: the rule engine outlives the persona system, so it may not lean on it.
+# tests/test_rules.py checks what an import really loads (package __init__ files included).
+[[tool.importlinter.contracts]]
+name = "arc.rules stands alone: no persona, routine, context, universe, ML, journal or Slack code"
+type = "forbidden"
+source_modules = ["arc.rules"]
+forbidden_modules = [
+    "arc.context",
+    "arc.experiments",
+    "arc.ingest",
+    "arc.journal",
+    "arc.ml",
+    "arc.personas",
+    "arc.pipeline",
+    "arc.routines",
+    "arc.slack",
+    "arc.universe",
 ]
 
 # E33.1 / D200: research runs without the old backtester, so E37 can delete that.

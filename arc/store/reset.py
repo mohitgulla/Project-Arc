@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import structlog
 from pydantic import BaseModel, ConfigDict, Field
 
-from arc.context.ttl import to_db
+from arc.utils.timestamps import to_db
 from arc.utils.yamlload import safe_load
 
 if TYPE_CHECKING:

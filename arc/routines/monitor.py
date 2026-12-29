@@ -40,7 +40,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import structlog
 
-from arc.routines.handlers import JobResult
+from arc.jobs import JobResult
 from arc.routines.runs import RoutineStateRepo
 from arc.utils.calendar import ET, dte_calendar
 
@@ -49,8 +49,8 @@ if TYPE_CHECKING:
 
     from arc.broker.base import AccountInfo, BrokerPosition
     from arc.gate.halt import DailyLossTicks
+    from arc.jobs import JobContext
     from arc.pipeline.env import PipelineEnv
-    from arc.routines.handlers import JobContext
 
 log = structlog.get_logger(__name__)
 

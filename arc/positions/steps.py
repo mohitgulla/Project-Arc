@@ -37,12 +37,12 @@ from typing import TYPE_CHECKING, Any, cast
 import structlog
 
 from arc.exits.position import OpenPosition, PositionMarks
+from arc.jobs import JobResult
 from arc.journal.reasons import Choice, JournalPersona, ReasonCode, Stage
 from arc.live_inputs import missing_betas
 from arc.models import LegIntent, Structure
 from arc.positions.evaluate import ExitSignal, PositionReview, SignalKind, review_position
 from arc.positions.reallocate import CapacityCandidate
-from arc.routines.handlers import JobResult
 from arc.utils.calendar import ET
 
 if TYPE_CHECKING:
@@ -51,9 +51,9 @@ if TYPE_CHECKING:
     from arc.exits import ExitConfig
     from arc.gate.halt import HaltSwitch
     from arc.gate.inputs import AccountSnapshot, Portfolio
+    from arc.jobs import Handler, JobContext
     from arc.pipeline.env import PipelineEnv
     from arc.pipeline.market import PricedStructure
-    from arc.routines.handlers import Handler, JobContext
 
 __all__ = [
     "SIGNAL_CODES",
@@ -434,7 +434,7 @@ def capacity_candidates(
 
     out: list[CapacityCandidate] = []
     sources: dict[str, dict[str, Any]] = {}
-    from arc.context.ttl import to_db
+    from arc.utils.timestamps import to_db
 
     start = _dt.datetime.combine(_dt.date.fromisoformat(day), _dt.time(0), tzinfo=ET)
     lo, hi = to_db(start), to_db(start + _dt.timedelta(days=1))

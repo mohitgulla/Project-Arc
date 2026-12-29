@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
-from arc.context.ttl import parse_duration
+from arc.utils.timestamps import parse_duration
 
 __all__ = [
     "EXIT_KINDS",

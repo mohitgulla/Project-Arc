@@ -154,7 +154,7 @@ def run_iv(args: argparse.Namespace) -> int:
 def _backfill(
     args: argparse.Namespace, conn: sqlite3.Connection, settings: ArcSettings, now: _dt.datetime
 ) -> int:  # pragma: no cover - live network (pasted on the card)
-    from arc.ingest.finnhub import DbRateLimiter
+    from arc.data.ratelimit import DbRateLimiter
     from arc.iv.alpaca_history import RATE_STATE_KEY, AlpacaOptionHistory
     from arc.iv.backfill import backfill, format_report
     from arc.utils.calendar import previous_session, sessions_between
@@ -198,7 +198,7 @@ def _import_os(
     if args.file:
         text = Path(args.file).read_text(encoding="utf-8", errors="replace")
     else:  # pragma: no cover - network
-        from arc.ingest.options_data import http_get
+        from arc.data.fetch import http_get
 
         text = osf.fetch(lambda u: http_get(u, "Mozilla/5.0 (Project Arc; internal research)"))
     rows = osf.parse(text)

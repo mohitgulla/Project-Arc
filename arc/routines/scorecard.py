@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 
 import structlog
 
-from arc.routines.handlers import JobResult
+from arc.jobs import JobResult
 
 if TYPE_CHECKING:
     import datetime as _dt
@@ -30,8 +30,8 @@ if TYPE_CHECKING:
     from decimal import Decimal
 
     from arc.config import ArcSettings
+    from arc.jobs import JobContext
     from arc.journal.scorecard import OrderBudgetLimits
-    from arc.routines.handlers import JobContext
 
 __all__ = ["REPO_ROOT", "budget_limits", "report_path", "scorecard", "scorecard_step"]
 

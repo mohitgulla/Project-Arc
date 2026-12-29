@@ -24,7 +24,6 @@ import csv
 import datetime as _dt
 import io
 import re
-import time
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -38,6 +37,7 @@ from arc.context.kinds import (
     MacroEvent,
     VolTermPayload,
 )
+from arc.data.fetch import http_get  # remove in E37
 from arc.ingest.macro_dates import DATES_FILE, load_macro_dates, reconcile
 from arc.utils.calendar import ET
 
@@ -83,42 +83,6 @@ VOL_INDICES = ("VIX9D", "VIX", "VIX3M", "VVIX")
 FRED_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={series}"
 FRED_SERIES = {"VIX": "VIXCLS", "VIX3M": "VXVCLS"}
 FRED_LOOKBACK = _dt.timedelta(days=30)
-
-
-def http_get(
-    url: str,
-    user_agent: str,
-    *,
-    timeout: float = 20.0,
-    retries: int = 0,
-    backoff_s: float = 2.0,
-    sleep: Callable[[float], None] = time.sleep,
-    max_bytes: int | None = None,
-) -> bytes:
-    """GET *url* with *user_agent*; raises on HTTP errors.
-
-    ``retries`` (default 0) re-tries connection errors, timeouts and 5xx responses
-    with a linear backoff (``backoff_s`` × attempt). A 4xx is never retried.
-    ``max_bytes`` (E13.6): a body larger than this raises ``ValueError`` (size guard).
-    """
-    attempt = 0
-    while True:
-        try:
-            resp = requests.get(url, headers={"User-Agent": user_agent}, timeout=timeout)
-            resp.raise_for_status()
-            if max_bytes is not None and len(resp.content) > max_bytes:
-                msg = f"{url}: body {len(resp.content)} bytes > max_bytes {max_bytes}"
-                raise ValueError(msg)
-            return resp.content
-        except requests.HTTPError as exc:
-            status = exc.response.status_code if exc.response is not None else 0
-            if status < 500 or attempt >= retries:
-                raise
-        except (requests.ConnectionError, requests.Timeout):
-            if attempt >= retries:
-                raise
-        attempt += 1
-        sleep(backoff_s * attempt)
 
 
 # ---------------------------------------------------------------------------

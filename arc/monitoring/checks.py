@@ -55,12 +55,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from arc.context.ttl import from_db, to_db
 from arc.journal.legacy import cutovers as legacy_cutovers
 from arc.journal.legacy import legacy_names
 from arc.monitoring.store import HeartbeatRepo
 from arc.routines.schedule import catchup_deadline, slots_between
 from arc.utils.calendar import ET, is_session, previous_session, session_close, session_open
+from arc.utils.timestamps import from_db, to_db
 
 if TYPE_CHECKING:
     from collections.abc import Callable

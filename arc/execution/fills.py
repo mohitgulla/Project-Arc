@@ -20,12 +20,12 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
-from arc.context.ttl import to_db
 from arc.journal.outcomes import record_close_outcome
 from arc.journal.reasons import Choice, JournalPersona, ReasonCode, Stage
 from arc.journal.store import JournalStore
 from arc.store.execution import OpenStructureRepo
 from arc.store.repos import FillRepo, TaxLotRepo
+from arc.utils.timestamps import to_db
 
 if TYPE_CHECKING:
     from arc.broker.base import BrokerOrderStatus

@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
-from arc.routines.handlers import JobResult, JobSkippedError
+from arc.jobs import JobResult, JobSkippedError
 from arc.routines.spawn import arc_command, spawn_detached
 
 if TYPE_CHECKING:
@@ -49,8 +49,8 @@ if TYPE_CHECKING:
     from arc.config import TickRules
     from arc.data.base import MarketDataProvider
     from arc.execution.ladder import ExecutionOutcome
+    from arc.jobs import JobContext, RunEnv
     from arc.models import GateDecision, Proposal
-    from arc.routines.handlers import JobContext, RunEnv
     from arc.slack.blocks import CardView
 
 __all__ = [
@@ -211,10 +211,10 @@ def broker_card(
     card reads "Filled on attempt k+1 of max_steps+1" (D28: attempts, not steps).
     The planned ladder is drawn on the order's exchange grid (D66, *ticks*).
     """
+    from arc.broker.reports import BrokerPlan, ImprovementStep
     from arc.config import TickRules as _TickRules
     from arc.execution.ladder import reprice_note
     from arc.gate.ticks import legs_grid
-    from arc.personas.schemas import BrokerPlan, ImprovementStep
     from arc.slack.digests import ExecutionResult
     from arc.slack.digests import broker_card as render_card
 
