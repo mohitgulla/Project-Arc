@@ -1,31 +1,10 @@
-# Strategy-lane CI check (PLAN D86, revising D44 / E10.7; card E21.1).
-# Read by scripts/strategy_lane_check.py, which runs as the `strategy-lane` job in
-# .github/workflows/ci.yml on every pull request. Deterministic: no network, no LLM.
-#
-# D86: dev changes ship on, to every experiment arm (control and treatments run the
-# same binary and config). The check has ONE hard rule and is advisory otherwise
-# (docs/archive/2026-12/OPS.md 5.20):
-#
-#   Locked leaves (fails)  An open experiment = a spec in experiments_dir with no
-#                          verdict file in verdicts_dir on the base branch. Every leaf
-#                          its treatment overlays set (v1 `treatment`, v2 `treatments`)
-#                          is locked: a PR may not add, change or remove it in
-#                          config/<stem>.yaml, unless it is that experiment's promotion
-#                          (`Experiment: XP-<n>` in the body + a `verdict: win` file with
-#                          `winner: t<k>` (none = t1) + exactly arm t<k>'s values).
-#   Advisory (never fails) A PR touching a path below gets a job summary and a PR
-#                          annotation listing the strategy files and config leaves it
-#                          changes, and should carry `XP-advisory: none | <reason>` in
-#                          its body (missing = warning). Old `Flag:` / `Lane: fast` /
-#                          `Experiment:` lines are accepted and ignored.
-#
-# Specs are added only by `arc experiment adopt` (E21.4) after the owner approves an
-# Analyst proposal; cards and PRs never draft them (D86).
-#
-# Globs use fnmatch (`*` also crosses `/`); paths are repo-relative POSIX paths.
-# Gate and safety code (arc/gate/, arc/budget/, arc/pipeline/market_guard.py,
-# halts, reconcile, execution) is deliberately NOT strategy lane.
+# Strategy-lane CI check (E34.6, D86). Read by scripts/strategy_lane_check.py, the
+# `strategy-lane` job on every pull request. It fails, never warns: a change to the files below
+# needs `Study: <name>` (a committed study with a matching hash) or `Fix: <reason>` in the PR
+# body. The script's docstring says which change needs what; docs/RUNBOOK.md section 9 says how.
 
+# The old system's strategy files. The check does not use this list. arc-sentinel's audit and
+# `arc/experiments/shipped.py` read it, so keep the key and its plain `- path` lines.
 strategy_paths:
   - arc/exits/*                       # exit policy + managed-exit model
   - arc/rules/*                       # entry/exit rule evaluator (E31.1)
@@ -47,9 +26,22 @@ strategy_paths:
   - config/strategy.yaml              # E20.3 (D85): persona switches + their knobs, funnel
   - config/strategy_lane.yaml
 
-exclude_paths:
-  - "*/__pycache__/*"
+# One frozen file per strategy version (fnmatch), and the owner's stage per version.
+strategy_files: config/strategies/*.yaml
+stages_file: config/strategy_stages.yaml
 
-# Where experiment specs and their committed verdicts live.
-experiments_dir: config/experiments/live
-verdicts_dir: config/experiments/live/verdicts
+# Costs and rule evaluation, as exact paths. Every study result records the hash of each one
+# (arc/strategies/assumptions.py), so a change can name the study that ran with it.
+study_paths:
+  - config/costs.yaml
+  - arc/costs.py
+  - arc/rules/conditions.py
+  - arc/rules/evaluate.py
+  - arc/rules/inputs.py
+  - arc/rules/models.py
+
+# Exit rules of the old system (fnmatch). No study in arc/research runs them.
+fix_only_paths:
+  - arc/exits/*.py
+  - config/exits.yaml
+  - config/rules.yaml

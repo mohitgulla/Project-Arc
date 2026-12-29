@@ -1,0 +1,43 @@
+# S1: the main candidate (docs/PLAN.md section 1).
+# Frozen: any change to a value is a new file, s1.v2.yaml (docs/RUNBOOK.md section 9).
+id: s1
+version: 1
+description: SPY put spread, four rules, closed the session before expiry
+underlying: SPY
+structure:
+  kind: put_credit_spread
+  short_delta: 0.16
+  width_usd: 5
+  dte: 30                   # calendar days
+  delta_tol: 0.05           # how far the short strike's delta may be off
+  dte_tol: 7                # how many days the expiry may be off
+  max_leg_spread_pct: 0.35  # quoted spread / mid, per leg
+  max_loss_usd: 500         # per contract; a dearer trade is skipped
+entry:
+  window: {days: first_session_of_week, at: "15:45"}
+  rules:                    # every rule must fire
+    freshness: {daily_close_sessions: 0, minute_1: 185s, quote: 1m}
+    rules:
+      uptrend:
+        side: entry
+        description: SPY is above its 200-day average
+        when: spy_vs_sma200_pct > 0
+        validated_on: daily_close
+      contango:
+        side: entry
+        description: VIX3M is above VIX
+        when: vix_term_slope_pct > 0
+        validated_on: daily_close
+      iv_over_rv:
+        side: entry
+        description: Implied volatility is above realised volatility
+        when: iv_minus_rv_pts > 0
+        validated_on: daily_close
+      no_event:
+        side: entry
+        description: No Fed decision or CPI release today or in the next 2 sessions
+        when: {all: [sessions_to_fomc > 2, sessions_to_cpi > 2]}
+        validated_on: daily_close
+exit: {close_by: session_before_expiry}
+costs: {fill: 0.25, stress: 0.5}  # share of the quoted spread, per leg
+weight: 1

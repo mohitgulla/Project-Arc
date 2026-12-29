@@ -7,6 +7,11 @@
 transaction. Again on an existing file it only adds halts that are missing. ``status`` opens
 both files read-only and says whether the engine may start (exit 0) or why not (exit 1).
 Neither ever clears a halt.
+
+    arc engine strategies
+
+lists every strategy file with its hash and stage, and why one may not run (exit 1). It reads
+the files only.
 """
 
 from __future__ import annotations
@@ -35,13 +40,40 @@ def add_engine_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
         c = esub.add_parser(name, help=text)
         c.add_argument("--db", type=Path, help="Engine database (default: data/engine-<env>.db)")
         c.add_argument("--audit-db", type=Path, help="Audit store (default: ARC_DB_PATH or env's)")
+    esub.add_parser("strategies", help="List the strategy files, their hashes and stages (E34.6)")
 
 
 def _write(text: str) -> None:
     sys.stdout.write(text + "\n")
 
 
+def _show_strategies() -> int:
+    from arc.strategies.files import STRATEGIES_DIR, is_strategy, load_strategy
+    from arc.strategies.stages import load_registry
+    from arc.utils.yamlload import safe_load
+
+    registry = load_registry()
+    for label, (strategy, line) in registry.ready.items():
+        _write(f"{label}  {strategy.hash}  {line.stage.value}")
+    for path in sorted(STRATEGIES_DIR.glob("*.yaml")):
+        if path.stem in registry.ready or not is_strategy(safe_load(path.read_bytes())):
+            continue
+        why = registry.refused.get(path.stem, "no line in config/strategy_stages.yaml")
+        try:
+            found = load_strategy(path).hash
+        except ValueError:
+            found = "unreadable"
+        _write(f"{path.stem}  {found}  WILL NOT RUN: {why}")
+    for label in registry.refused:
+        if not (STRATEGIES_DIR / f"{label}.yaml").is_file():
+            _write(f"{label}  no file  WILL NOT RUN: {registry.refused[label]}")
+    return 1 if registry.refused else 0
+
+
 def run_engine(args: argparse.Namespace) -> int:
+    if args.engine_command == "strategies":
+        return _show_strategies()
+
     from arc.engine_store.files import (
         EngineStoreError,
         engine_db_path,

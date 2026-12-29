@@ -457,33 +457,22 @@ def test_no_autostart_routine_or_knobs() -> None:
 # -- the PR bodies pass the strategy-lane check (E21.1) -------------------------------------
 
 
-def _lane(files: dict[str, str], body: str, base_main: dict[str, str] | None = None) -> Any:
-    """Run the lane check on a PR that adds *files* (no config deltas)."""
-    experiments: dict[str, Any] = {}
-    return lane.evaluate(list(files), body, {}, experiments, LANE_CFG)
-
-
-def test_adopt_pr_body_passes_the_lane_check(conn: sqlite3.Connection, tmp_path: Path) -> None:
+def test_adopt_pr_is_outside_the_strategy_lane(conn: sqlite3.Connection, tmp_path: Path) -> None:
     pub = FakePublisher()
     _adopt(conn, tmp_path, publisher=pub)
-    call = pub.calls[0]
-    r = _lane(call["files"], call["body"])
-    assert r.ok, r.errors
-    body = lane.parse_body(call["body"])
-    assert body.advisory is not None
+    assert not any(LANE_CFG.covers(p) for p in pub.calls[0]["files"])
 
 
-def test_verdict_pr_body_passes_the_lane_check(conn: sqlite3.Connection, tmp_path: Path) -> None:
+def test_verdict_pr_is_outside_the_strategy_lane(conn: sqlite3.Connection, tmp_path: Path) -> None:
     _adopt(conn, tmp_path)
     store = _store(conn)
     store.stop("XP-1", StopReason.HARM, actor="arc.experiments")
     st = store.require("XP-1")
     doc = verdict_doc(st, None)
     files = {verdict_path("XP-1"): verdict_file_text(st, None)}
-    r = _lane(files, verdict_pr_body(st, doc))
-    assert r.ok, r.errors
-    xid, v = lane.parse_verdict(yaml.safe_load(files[verdict_path("XP-1")]), "verdict")
-    assert xid == "XP-1" and v.verdict == "loss"
+    assert verdict_pr_body(st, doc) and not any(LANE_CFG.covers(p) for p in files)
+    got = yaml.safe_load(files[verdict_path("XP-1")])
+    assert (got["experiment_id"], got["verdict"]) == ("XP-1", "loss")
 
 
 # -- verdict files -------------------------------------------------------------------------

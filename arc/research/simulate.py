@@ -3,7 +3,8 @@
 Runs on real closing quotes (:func:`arc.research.quotes.quoted_marks`) and the shared
 :class:`~arc.costs.CostModel`. It simulates and measures; it gives no verdict.
 
-* **Entries**: the first exchange session of each ISO week, at the closing NBBO.
+* **Entries**: the first exchange session of each ISO week, at the closing NBBO, or every
+  session with ``entry_days: every_session``. ``weight`` scales the account figures only.
 * **Expiry**: the listed expiry nearest the DTE target (within ``dte_tol``; tie: earlier).
 * **Width**: exact dollars. The anchor is the quoted strike nearest the target |delta|
   whose wing sits *exactly* ``width`` away; no other width is substituted.
@@ -82,7 +83,8 @@ from arc.rules.backtest import BacktestRules
 from arc.rules.evaluate import Outcome
 from arc.rules.inputs import RawInputs, StructureState, close_point
 from arc.rules.models import RuleBook  # noqa: TC001 - pydantic resolves it at runtime
-from arc.utils.calendar import sessions_between
+from arc.strategies.files import EntryDays  # noqa: TC001 - pydantic resolves it at runtime
+from arc.utils.calendar import sessions_between, weekly_entries
 from arc.utils.hashing import document_hash
 from arc.utils.yamlload import safe_load
 
@@ -112,7 +114,7 @@ __all__ = [
 _FORBID = ConfigDict(extra="forbid", frozen=True)
 
 MAX_FORWARD_GAP = 0.05
-Underlying = Literal["SPY", "QQQ", "IWM"]
+Underlying = Literal["SPY", "QQQ", "IWM", "XSP"]
 #: A width given as a share of price: the least it can be, and how far a strike may be off it.
 MIN_WIDTH, WIDTH_ROOM = 1.0, 0.5
 #: Marks an entry rule read at the previous close, as in the trial log's cell names.
@@ -252,6 +254,8 @@ class IndexSpec(BaseModel):
     exit_rules: RuleBook | None = Field(
         None, description="Each rule is one more exit, next to ``exits`` (E30.5)"
     )
+    entry_days: EntryDays = "first_session_of_week"
+    weight: float = Field(1.0, gt=0.0, le=1.0, description="Contracts per entry (E34.6)")
     dte_tol: int = Field(7, ge=0)
     delta_tol: float = Field(0.05, gt=0.0)
     fills: list[float] = Field(default_factory=lambda: [0.25, 0.5], min_length=1)
@@ -383,6 +387,10 @@ def spec_doc(spec: IndexSpec) -> dict[str, Any]:
     for key in ("width_shares", "previous_close"):
         if not doc[key]:
             del doc[key]
+    if spec.entry_days == "first_session_of_week":
+        del doc["entry_days"]
+    if spec.weight == 1.0:
+        del doc["weight"]
     for policy in doc["exits"]:
         if not policy["before_expiry"]:
             del policy["before_expiry"]
@@ -396,15 +404,6 @@ def spec_hash(spec: IndexSpec) -> str:
 # ---------------------------------------------------------------------------
 # Selection
 # ---------------------------------------------------------------------------
-
-
-def weekly_entries(start: dt.date, end: dt.date) -> list[dt.date]:
-    """The first exchange session of each ISO week, kept when it falls in [start, end]."""
-    first: dict[tuple[int, int], dt.date] = {}
-    for d in sessions_between(start - dt.timedelta(days=7), end):
-        iso = d.isocalendar()
-        first.setdefault((iso.year, iso.week), d)
-    return [d for d in first.values() if d >= start]
 
 
 def pick_expiry(expiries: Iterable[dt.date], day: dt.date, target: int, tol: int) -> dt.date | None:

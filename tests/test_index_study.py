@@ -591,7 +591,12 @@ def test_cli_runs_and_reports_a_refusal(
     path = write_spec(log.root, _spec(dev_start=DAY, dev_end=DAY))
     commit(log.root)
     args = argparse.Namespace(
-        spec=path, data_dir=root, out=tmp_path / "o", holdout=False, validation=False
+        spec=path,
+        data_dir=root,
+        out=tmp_path / "o",
+        holdout=False,
+        validation=False,
+        register_only=False,
     )
     assert run_index_cli(args) == 0
     assert "report.md" in capsys.readouterr().out

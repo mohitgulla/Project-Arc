@@ -33,7 +33,7 @@ when the Analyst proposed it and adopt registers under it, D121). It commits
 `xp<n>_<slug>.yaml` through an auto-merged PR on branch `xp/<n>`, and every concluded
 experiment gets its `verdicts/XP-<n>.yaml` the same way (branch `xp/<n>-verdict`; docs/archive/2026-12/OPS.md
 §5.18). Cards and PRs never
-draft XP specs here; a strategy PR's only XP touchpoint is its `XP-advisory:` line.
+draft XP specs here.
 `create` and `register` refuse without `--owner-approval <XP-<n> | slack:<ts> | owner:<note>>`.
 
 Registry reset (owner, 2026-10-13, PLAN D111): every earlier spec, verdict and history

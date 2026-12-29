@@ -1,0 +1,6 @@
+# S0: the benchmark on every results page (docs/PLAN.md section 1). Held, never traded: no stage.
+id: s0
+version: 1
+kind: benchmark
+description: Hold SPY; hold T-bills
+hold: [SPY, TBILL]
