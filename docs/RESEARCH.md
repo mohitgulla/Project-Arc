@@ -67,6 +67,8 @@ One version passed on 2020-2023: the SPY put spread with four entry rules. Close
 
 **Robinhood** ([report](RESEARCH/robinhood-spike.md)). Multi-leg reviews were accepted, each option leg maps to one stable id, and buying power equals cash. The multi-day login and quote checks were still running when it was written.
 
+**Robinhood data tools** ([report](RESEARCH/robinhood-data-eval.md)). Three sessions against our current sources. They replace no provider or job for SPY. Daily closes for SPY, QQQ and IWM match and stay the backup. The scanner's implied volatility is stale for SPY and QQQ, so do not use it; the option quotes are fine. VIX3M is not offered.
+
 **Inputs for 2010-2019** ([report](RESEARCH/index-inputs-2009-2019.md)). SPY closes, dividends, T-bill rates, VIX, VIX3M and Fed and CPI dates are complete. All four rules pass in 248 of 522 weeks, with volatility from the option file chosen in D217. No trade was priced. Our stored SPY closes differ from three other sources on many days in 2018-2022, by up to $7.13 on 2020-03-12.
 
 **Spec of the 2010-2019 test** ([report](RESEARCH/spy-2010-2019-spec.md)). The trade, the pass rule with its formulas, and the chance of each verdict from simulated prices. No result was read. Break-even there is a full loss in 6.9% of trades, not 8.7%. At a true rate of 2% the test passes about 60% of the time, at 4% about 20%, and at break-even 1% to 2%.
