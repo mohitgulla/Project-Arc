@@ -27,6 +27,7 @@ from hypothesis import given
 from hypothesis import settings as hsettings
 from hypothesis import strategies as st
 
+from arc.book.pricing import price_structure
 from arc.config import ArcSettings
 from arc.context.store import ContextStore
 from arc.context.ttl import Ttl, to_db
@@ -47,17 +48,17 @@ from arc.pipeline.dedupe import (
     sessions_back,
     strike_bucket,
 )
-from arc.pipeline.market import price_structure
 from arc.pipeline.market_guard import market_guard
 from arc.pipeline.portfolio_context import (
     build_portfolio_context,
     load_sectors,
     render_portfolio_context,
 )
-from arc.pipeline.runner import open_db, run_propose
+from arc.pipeline.runner import run_propose
 from arc.routines.config import load_routines
 from arc.routines.heartbeat import RecordingNotifier
 from arc.store.execution import OpenStructureRepo
+from arc.store.identity import open_db
 from arc.store.repos import CandidateRepo, ProposalRepo
 from arc.utils.calendar import ET
 from tests.test_routines_e53 import _env

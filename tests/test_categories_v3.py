@@ -257,8 +257,8 @@ def test_scalp_never_reads_reference_docs(shipped: RoutinesConfig) -> None:
 
 
 def test_next_earnings_still_reads_reference_rows(conn) -> None:
+    from arc.book.gate_inputs import next_earnings
     from arc.ingest.store import RawDocRepo
-    from arc.pipeline.market import next_earnings
 
     RawDocRepo(conn).insert(
         source="earnings",

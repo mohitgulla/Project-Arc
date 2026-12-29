@@ -689,7 +689,7 @@ def earnings_coverage(
     ``earnings_unknown`` and the gate's earnings blackout has no dates. Only judged
     while the ``earnings`` source job is enabled.
     """
-    from arc.pipeline.market import ETF_UNDERLYINGS
+    from arc.book.gate_inputs import ETF_UNDERLYINGS
 
     if EARNINGS_JOB not in routines.jobs():
         return CheckResult("earnings_coverage", "ok", "not judged: earnings job disabled")

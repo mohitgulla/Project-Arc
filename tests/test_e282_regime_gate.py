@@ -1,6 +1,6 @@
 """E28.2 / D131: short-premium regime gate wiring outside the pure gate.
 
-The SPY trend reader (``arc.pipeline.market.market_trend``), the pre-gate menu filter and
+The SPY trend reader (``arc.book.gate_inputs.market_trend``), the pre-gate menu filter and
 its journal row, the backtest walk's point-in-time SMA, the registry entries and the
 regime schema bump. The gate rule itself is tested in ``tests/test_gate_regime.py``.
 """
@@ -15,14 +15,15 @@ from typing import TYPE_CHECKING, Any
 import pandas as pd
 import pytest
 
+from arc.book.gate_inputs import market_snapshot, market_trend
 from arc.config import ArcSettings
 from arc.context import ContextStore
-from arc.context.kinds import KINDS, RegimePayload
+from arc.context.kinds import KINDS
 from arc.control.registry import REGISTRY, lookup
+from arc.features.payloads import RegimePayload
 from arc.features.technicals import compute_technicals
 from arc.gate import MarketTrend
 from arc.journal.reasons import REASON_LABELS, ReasonCode
-from arc.pipeline.market import market_snapshot, market_trend
 from arc.store.db import connect
 from arc.store.migrate import migrate
 from arc.utils.calendar import ET

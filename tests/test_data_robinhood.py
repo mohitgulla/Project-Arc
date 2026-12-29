@@ -162,8 +162,8 @@ def test_missing_quote_is_a_per_contract_no_quote_not_an_error() -> None:
 
 def test_missing_quote_fails_pricing_closed() -> None:
     """A leg with no Robinhood quote can't be priced: ``price_structure`` refuses it."""
+    from arc.book.pricing import price_structure
     from arc.models import LegIntent
-    from arc.pipeline.market import price_structure
 
     c = _all(SPY, "SPY")[3]
     md, _ = _provider(RecordedRobinhood(SPY, drop_quotes={c.symbol}))

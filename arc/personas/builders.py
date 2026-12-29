@@ -1655,7 +1655,7 @@ def quant_input_from_context(
     """
     payload = _latest_payload(snapshot, "shortlist")
     if payload.get("budget") is not None:
-        from arc.context.kinds import ShortlistPayload
+        from arc.personas.payloads import ShortlistPayload
         from arc.personas.schemas import ResearchOutput
 
         sl = ShortlistPayload.model_validate(payload)

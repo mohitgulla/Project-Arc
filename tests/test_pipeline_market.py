@@ -14,23 +14,17 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
+from arc.book.account import account_snapshot
+from arc.book.gate_inputs import market_snapshot, next_earnings
+from arc.book.open_book import PortfolioError, build_portfolio
+from arc.book.pricing import PricedStructure, limit_price, price_structure
 from arc.broker.base import AccountInfo, BrokerPosition
 from arc.config import ArcSettings
 from arc.data.base import OptionContract, UnderlyingQuote
 from arc.models import LegIntent
 from arc.pipeline import FIXTURE_NOW, PipelineEnv
-from arc.pipeline.market import (
-    PortfolioError,
-    PricedStructure,
-    account_snapshot,
-    build_portfolio,
-    limit_price,
-    market_snapshot,
-    next_earnings,
-    price_structure,
-)
-from arc.pipeline.runner import open_db
 from arc.routines.config import load_routines
+from arc.store.identity import open_db
 from arc.structures import format_occ
 from arc.utils.calendar import ET
 
@@ -399,7 +393,7 @@ def test_build_portfolio_carries_entry_dte() -> None:
     assert [p.entry_dte for p in pf.positions] == [22]
     # an unreadable stored structure: its legs fall back to unknown (fail closed)
     conn.execute("UPDATE open_structures SET structure_json = '{bad'")
-    from arc.pipeline.market import _entry_dtes
+    from arc.book.open_book import _entry_dtes
 
     assert _entry_dtes(conn) == {}
     assert _entry_dtes(None) == {}

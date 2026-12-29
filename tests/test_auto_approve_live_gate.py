@@ -332,8 +332,8 @@ def test_propose_clamps_to_live_cap() -> None:
 
 
 def test_live_size_cap_and_gate_status(conn: sqlite3.Connection) -> None:
+    from arc.book.account import live_gate_status, live_size_cap
     from arc.gate.inputs import AccountSnapshot
-    from arc.pipeline.market import live_gate_status, live_size_cap
 
     a = AccountSnapshot(equity=Decimal(1), last_equity=Decimal(1), as_of=NOW)
     assert live_size_cap(paper(), a) is None
@@ -352,7 +352,7 @@ def test_live_size_cap_and_gate_status(conn: sqlite3.Connection) -> None:
 
 
 def test_live_gate_status_fails_closed(conn: sqlite3.Connection) -> None:
-    from arc.pipeline.market import live_gate_status
+    from arc.book.account import live_gate_status
 
     with mock.patch("arc.journal.scorecard.env_readiness", side_effect=RuntimeError("boom")):
         assert live_gate_status(conn, live(), now=NOW) is False

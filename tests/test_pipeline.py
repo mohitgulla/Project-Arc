@@ -12,20 +12,18 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from arc.book.account import account_snapshot
+from arc.book.gate_inputs import ETF_UNDERLYINGS, next_earnings
+from arc.book.pricing import limit_price
 from arc.config import ArcSettings
 from arc.ingest.llm import FixtureScalpLLM, LLMResult, ScalpLLMError
 from arc.pipeline import FIXTURE_NOW, PipelineEnv
 from arc.pipeline.env import FIXTURES_DIR
-from arc.pipeline.market import (
-    ETF_UNDERLYINGS,
-    account_snapshot,
-    limit_price,
-    next_earnings,
-)
-from arc.pipeline.runner import fixture_run, open_db
+from arc.pipeline.runner import fixture_run
 from arc.pipeline.store import PersonaCallRepo, proposals_for_day
 from arc.routines.config import load_routines
 from arc.sizing import size_contracts
+from arc.store.identity import open_db
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -1031,8 +1029,8 @@ class TestAccountProfilePipeline:
         assert _structure_type(_C("bull_call_debit")) == "vertical_spread"  # type: ignore[arg-type]
 
     def test_account_snapshot_settled_cash(self) -> None:
+        from arc.book.account import settled_cash
         from arc.broker.base import AccountInfo
-        from arc.pipeline.market import settled_cash
 
         base = {"account_id": "x", "equity": Decimal(100), "buying_power": Decimal(500)}
         info = AccountInfo(

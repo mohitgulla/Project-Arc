@@ -59,34 +59,51 @@ import structlog
 from pydantic import BaseModel, ValidationError
 
 from arc.account_profiles import BuyingPower
+from arc.book.account import (
+    account_baseline,
+    account_snapshot,
+    live_gate_status,
+    live_loss_cap,
+    live_opens_today,
+    live_size_cap,
+)
+from arc.book.exit_ev import proposal_exit_model, regime_realized_vol, restrictive_check
+from arc.book.gate_inputs import (
+    cluster_correlations,
+    cluster_matrix,
+    gate_earnings,
+    market_snapshot,
+    market_trend,
+    next_earnings,
+    proposal_betas,
+)
+from arc.book.open_book import (
+    PortfolioError,
+    book_underlyings,
+    build_portfolio,
+    deployed_book_max_loss,
+    portfolio_names,
+)
+from arc.book.order_budget import BudgetView, budget_notice, read_budget
+from arc.book.pricing import limit_price, price_structure
+from arc.book.run import GateSecretMissingError, account_inputs, input_source
 from arc.context.kinds import (
     NOTE_SECTION_MAX,
-    CandidatePayload,
     Evidence,
-    ExitCasePayload,
-    ExitWatchlistPayload,
     NotePayload,
     NoteSection,
     NoteTopic,
-    ProposalPayload,
-    PullbackWatchPayload,
-    RegimePayload,
-    RiskExitReviewPayload,
-    RiskReviewPayload,
-    ShortlistPayload,
-    StructuresPayload,
 )
 from arc.context.store import ContextStore
 from arc.control.effective import cost_model as cost_config
 from arc.control.effective import exit_config, ranking_config, scanner_filters
 from arc.data.oi import record_oi_health
-from arc.exits import ExitSummary, model_exits, realized_vol_forecast
+from arc.exits import ExitSummary
+from arc.features.payloads import RegimePayload
 from arc.gate.caps import (
     AllocTier,
     OpenRisk,
     alloc_tier,
-    deployed_max_loss,
-    open_risk,
     tier_open_risk,
 )
 from arc.gate.cluster import ClusterCheck, cluster_check
@@ -126,6 +143,16 @@ from arc.personas.builders import (
     ticker_facts_digest,
 )
 from arc.personas.entry_window import entry_terms, mentions_dte
+from arc.personas.payloads import (
+    CandidatePayload,
+    ExitWatchlistPayload,
+    ProposalPayload,
+    PullbackWatchPayload,
+    RiskExitReviewPayload,
+    RiskReviewPayload,
+    ShortlistPayload,
+    StructuresPayload,
+)
 from arc.personas.schemas import (
     ExitWatchItem,
     QuantExitOutput,
@@ -148,7 +175,6 @@ from arc.personas.schemas import (
     RiskOutput,
 )
 from arc.pipeline.analytics import build_analytics
-from arc.pipeline.budget import BudgetView, budget_notice, read_budget
 from arc.pipeline.dedupe import (
     DedupeConfig,
     IdeaFingerprint,
@@ -158,29 +184,8 @@ from arc.pipeline.dedupe import (
     next_admissible,
     recent_ideas,
 )
+from arc.pipeline.env import LazyEnv
 from arc.pipeline.free_slots import FreeSlots, free_slots
-from arc.pipeline.market import (
-    PortfolioError,
-    account_baseline,
-    account_snapshot,
-    book_underlyings,
-    build_portfolio,
-    cluster_correlations,
-    cluster_matrix,
-    deployed_book_max_loss,
-    gate_earnings,
-    limit_price,
-    live_gate_status,
-    live_loss_cap,
-    live_opens_today,
-    live_size_cap,
-    market_snapshot,
-    market_trend,
-    next_earnings,
-    portfolio_names,
-    price_structure,
-    proposal_betas,
-)
 from arc.pipeline.market_guard import MarketGuard, market_guard
 from arc.pipeline.portfolio_context import (
     PortfolioContext,
@@ -198,13 +203,27 @@ from arc.pipeline.research_pool import (
 )
 from arc.pipeline.stale_pick import StaleSuppression, already_journaled, load_loops, stale_state
 from arc.pipeline.store import PersonaCallRepo
+from arc.positions.payloads import ExitCasePayload
 from arc.routines.handlers import JobResult
 from arc.routines.loop import LoopInputs, LoopState, pnl_bucket
 from arc.routines.runs import RoutineRunRepo
 from arc.scanner.menu import CONTROL as MENU_CONTROL
 from arc.scanner.menu import MenuRankKey, candidate_model, rank_menu
 from arc.scanner.rank import live_net_ev_check
-from arc.sizing import apply_live_cap, cash_after, size_contracts
+from arc.sizing import (
+    apply_live_cap,
+    band_for,
+    cash_after,
+    cash_fit_enabled,
+    existing_max_loss,
+    fit_available,
+    fit_basis,
+    fit_per_contract,
+    portfolio_alloc_tier,
+    portfolio_open_risk,
+    size_contracts,
+    worst_loss_per_contract,
+)
 from arc.slack.blocks import esc
 from arc.slack.digests import quant_card, research_card, risk_card
 from arc.structures import parse_occ
@@ -216,16 +235,15 @@ if TYPE_CHECKING:
     import pandas as pd
 
     from arc.account_profiles import DteSleeve, SleeveSlots
-    from arc.broker.base import AccountInfo, BrokerPosition
+    from arc.book.pricing import PricedStructure
     from arc.config import ArcSettings
     from arc.context.store import ContextEntry, ContextSnapshot
     from arc.costs import CostModel
     from arc.exits import ExitConfig, ExitModelResult
     from arc.gate.band import PriceBand
-    from arc.gate.inputs import AccountSnapshot, MarketTrend, Portfolio
+    from arc.gate.inputs import MarketTrend, Portfolio
     from arc.personas.schemas import PoolItem
     from arc.pipeline.env import PipelineEnv
-    from arc.pipeline.market import PricedStructure
     from arc.pipeline.ml_shadow import ShadowResult
     from arc.positions.evaluate import PositionReview
     from arc.positions.exit_case import ExitCase
@@ -585,20 +603,6 @@ def _legs_key(legs: list[QuantLeg] | list[tuple[str, str]]) -> frozenset[tuple[s
     return frozenset((parse_occ(sym).format(), side.lower()) for sym, side in pairs)
 
 
-def _source(env: PipelineEnv) -> str:
-    """Where a step's market/broker data came from (D27 run manifest)."""
-    return "fixture" if env.offline else "alpaca"
-
-
-def _account_inputs(ctx: JobContext, env: PipelineEnv) -> tuple[AccountInfo, list[BrokerPosition]]:
-    """Fetch the account and positions, recording both on the run manifest."""
-    info = env.account()
-    positions = env.positions()
-    ctx.record_input("account", _source(env), info, as_of=ctx.now)
-    ctx.record_input("positions", _source(env), positions, as_of=ctx.now, count=len(positions))
-    return info, positions
-
-
 def book_alloc_tier(
     conn: sqlite3.Connection,
     positions: Sequence[Any],
@@ -621,18 +625,6 @@ def book_alloc_tier(
     return alloc_tier(deployed, equity, settings)
 
 
-def portfolio_alloc_tier(portfolio: Portfolio, equity: Decimal, settings: ArcSettings) -> AllocTier:
-    """D116: the active per-underlying tier for a valued gate ``Portfolio`` (the gate's
-    own computation, so sizing and ``per_underlying_limit`` always agree)."""
-    return alloc_tier(deployed_max_loss(portfolio), equity, settings)
-
-
-def portfolio_open_risk(portfolio: Portfolio, equity: Decimal, settings: ArcSettings) -> OpenRisk:
-    """D131 (E28.3): the book's open risk vs ``max_open_risk_pct`` (the gate's own
-    computation, so sizing and ``open_risk_cap`` always agree)."""
-    return open_risk(deployed_max_loss(portfolio), equity, settings.max_open_risk_pct)
-
-
 def _cap_text(tier: AllocTier, settings: ArcSettings, equity: Decimal) -> str:
     """The per-underlying tier phrase + (D131) ``, open risk X% / 40%`` (same deployed)."""
     risk = tier_open_risk(tier, equity, settings.max_open_risk_pct)
@@ -651,7 +643,7 @@ def _wing_cap_dollars(ctx: JobContext, env: PipelineEnv) -> float | None:
     if settings.scanner_wing_mode != "pct_spot":
         return None
     try:
-        info, positions = _account_inputs(ctx, env)
+        info, positions = account_inputs(ctx, env)
     except Exception as exc:  # noqa: BLE001 - a broker hiccup must not sink the menus
         log.warning("pipeline.wing_cap_unavailable", error=str(exc))
         return None
@@ -674,7 +666,7 @@ def _cluster_blocked(
     if not settings.cluster_cap_enabled:
         return None
     try:
-        _, positions = _account_inputs(ctx, env)
+        _, positions = account_inputs(ctx, env)
         names = book_underlyings(ctx.conn, positions, now=ctx.now)
     except Exception as exc:  # noqa: BLE001 - a broker hiccup must not sink the prompt
         log.warning("pipeline.cluster_cap_unavailable", error=str(exc))
@@ -711,7 +703,7 @@ def _cluster_line(blocked: Sequence[ClusterCheck] | None, settings: ArcSettings)
 def _portfolio_summary(
     ctx: JobContext, env: PipelineEnv, settings: ArcSettings
 ) -> tuple[str, Decimal]:
-    info, positions = _account_inputs(ctx, env)
+    info, positions = account_inputs(ctx, env)
     opts = [p for p in positions if p.asset_class == "us_option"]
     roots = sorted({parse_occ(p.symbol).root for p in opts})
     tier = book_alloc_tier(ctx.conn, positions, info.equity, settings, now=ctx.now)
@@ -918,7 +910,7 @@ class _TechRefs:
                 feed=self._ctx.settings.alpaca_history_feed,
             )
             self._ctx.record_input(
-                f"bars:{ticker}", _source(env), bars, as_of=self._ctx.now, count=len(bars)
+                f"bars:{ticker}", input_source(env), bars, as_of=self._ctx.now, count=len(bars)
             )
             self._bars[ticker] = bars
         return self._bars[ticker]
@@ -1211,11 +1203,11 @@ def _portfolio_context(
     ``position_review`` (subject = structure id) so ``quant.exit`` reads the marks
     Research saw.
     """
+    from arc.book.open_book import PortfolioError, build_portfolio
     from arc.gate.halt import HaltSwitch
-    from arc.pipeline.market import PortfolioError, build_portfolio
     from arc.store.repos import HaltRepo
 
-    info, positions = _account_inputs(ctx, env)
+    info, positions = account_inputs(ctx, env)
     portfolio = None
     try:
         portfolio = build_portfolio(
@@ -1514,7 +1506,9 @@ def _session_vwap_stretch(
         if take is not None:
             take()
         bars = env.market.history_bars(ticker, today, today, "5Min", feed=feed)
-        ctx.record_input(f"bars5m:{ticker}", _source(env), bars, as_of=ctx.now, count=len(bars))
+        ctx.record_input(
+            f"bars5m:{ticker}", input_source(env), bars, as_of=ctx.now, count=len(bars)
+        )
     except Exception as exc:  # noqa: BLE001 - a missing intraday read only skips VWAP
         return None, f"5-min bars failed: {exc}"[:200], feed
     open_at = _dt.time(9, 30)
@@ -1944,7 +1938,7 @@ def _pullback_review(
         except Exception as exc:  # noqa: BLE001 - no spot = waiting (fail closed)
             log.warning("pipeline.pullback_spot_failed", ticker=w.ticker, error=str(exc)[:200])
             spot = None
-        ctx.record_input(f"pullback_spot:{w.ticker}", _source(env), spot, as_of=ctx.now)
+        ctx.record_input(f"pullback_spot:{w.ticker}", input_source(env), spot, as_of=ctx.now)
         atr = (tech.atr14 if tech is not None else None) or w.atr14
         vwap_stretch: float | None = None
         if vwap_on:
@@ -2405,10 +2399,11 @@ def _free_slots(ctx: JobContext, env: PipelineEnv) -> FreeSlots | None:
     ``None`` when the broker legs cannot be grouped (logged); Research then gets no
     free-slots line and the loop keeps its plain ``max_idle``.
     """
-    from arc.pipeline.market import open_entry_dtes, settled_cash
+    from arc.book.account import settled_cash
+    from arc.book.open_book import open_entry_dtes
 
     settings = ctx.settings
-    info, positions = _account_inputs(ctx, env)
+    info, positions = account_inputs(ctx, env)
     try:
         dtes = open_entry_dtes(ctx.conn, positions)
     except PortfolioError as exc:
@@ -3265,15 +3260,6 @@ def _cost_bps(c: ScanCandidate) -> float:
     return round(2 * c.cost / max_loss * 10_000, 1) if max_loss > 0 else 0.0
 
 
-def _realized_vol(snapshot: ContextSnapshot, ticker: str) -> float | None:
-    """Realised-vol forecast (mean HV20/HV60) from the ticker's ``regime`` entry, if any."""
-    entry = snapshot.latest("regime", ticker)
-    vol = entry.payload.get("vol") if entry is not None else None
-    if not isinstance(vol, dict):
-        return None
-    return realized_vol_forecast(vol.get("hv20"), vol.get("hv60"))
-
-
 def _exit_model(
     c: ScanCandidate,
     spot: float,
@@ -3585,10 +3571,10 @@ def _sleeve_slots(ctx: JobContext, env: PipelineEnv) -> list[SleeveSlots]:
     re-checks each proposal against the live book anyway.
     """
     from arc.account_profiles import sleeve_slots
-    from arc.pipeline.market import open_entry_dtes
+    from arc.book.open_book import open_entry_dtes
 
     positions = env.positions()
-    ctx.record_input("positions", _source(env), positions, as_of=ctx.now, count=len(positions))
+    ctx.record_input("positions", input_source(env), positions, as_of=ctx.now, count=len(positions))
     try:
         dtes = open_entry_dtes(ctx.conn, positions)
     except PortfolioError as exc:
@@ -3782,7 +3768,7 @@ def _quant_menus(
             )
             ctx.record_input(
                 f"chain:{item.ticker}",
-                _source(env),
+                input_source(env),
                 res,
                 as_of=ctx.now,
                 count=len(res.candidates),
@@ -3810,7 +3796,7 @@ def _quant_menus(
                 )
             continue
         spots[item.ticker] = res.spot
-        rv = _realized_vol(ctx.snapshot, item.ticker)
+        rv = regime_realized_vol(ctx.snapshot, item.ticker)
         sleeve_of_c: dict[int, str] = {}
         if open_sleeves is None:
             cands = cut(item.ticker, item.stance, list(res.candidates), res.spot, rv)
@@ -4545,7 +4531,7 @@ def risk_open(ctx: JobContext, env: PipelineEnv) -> JobResult:
         return JobResult(summary="no structures to review", metrics={"assessments": 0})
 
     today = _today(ctx)
-    info, positions = _account_inputs(ctx, env)
+    info, positions = account_inputs(ctx, env)
     try:
         portfolio = build_portfolio(
             ctx.conn,
@@ -4784,88 +4770,6 @@ def _chain_key(ctx: JobContext, day: str) -> str:
     return ctx.chain_run_id or f"manual-{day}-{ctx.run_id}"
 
 
-def band_for(st: Any, limit: Decimal, market: Any, settings: ArcSettings) -> PriceBand:
-    """D24 band for a structure at *limit* (see :func:`arc.gate.rules.price_band`)."""
-    from arc.gate.rules import price_band
-
-    return price_band(st.legs, limit, market, settings)
-
-
-def existing_max_loss(portfolio: Portfolio, underlying: str) -> Decimal:
-    """Max loss already open on *underlying* (Sentinel S-7: sizing uses what is left)."""
-    return sum((p.max_loss for p in portfolio.positions if p.underlying == underlying), Decimal(0))
-
-
-def worst_loss_per_contract(st: Any, band: PriceBand) -> Decimal | None:
-    """Max loss per contract if filled at the band's worst price (``None`` = unbounded)."""
-    if st.max_loss is None:
-        return None
-    return max(st.max_loss + (band.hi - st.net_debit_credit) * 100, Decimal(0))
-
-
-def cash_per_contract(st: Any, band: PriceBand, settings: ArcSettings) -> Decimal:
-    """E22.3 (D25/D97): settled cash one structure unit needs, as the gate counts it.
-
-    The gate's ``account_profile_settled_cash`` need for one contract: the band's
-    worst price × 100 plus ``gate_fee_per_leg_contract`` × legs (ratio-weighted).
-    """
-    return max(band.hi, Decimal(0)) * 100 + _fees_per_contract(st, settings)
-
-
-def _fees_per_contract(st: Any, settings: ArcSettings) -> Decimal:
-    """``gate_fee_per_leg_contract`` × ratio-weighted legs, as the gate counts fees."""
-    legs = sum(leg.ratio for leg in st.legs)
-    return Decimal(str(settings.gate_fee_per_leg_contract)) * Decimal(legs)
-
-
-def buying_power_per_contract(st: Any, band: PriceBand, settings: ArcSettings) -> Decimal | None:
-    """D129: options buying power one structure unit needs, as the gate counts it.
-
-    The gate's ``account_profile_buying_power`` need for one contract: the band-worst
-    max loss (:func:`worst_loss_per_contract`) plus fees. ``None`` when the max loss
-    is unbounded (sizing already rejects that; no fit is applied).
-    """
-    worst = worst_loss_per_contract(st, band)
-    if worst is None:
-        return None
-    return worst + _fees_per_contract(st, settings)
-
-
-def fit_per_contract(st: Any, band: PriceBand, settings: ArcSettings) -> Decimal | None:
-    """The per-contract need of the active profile's buying-power rule (D25 / D129)."""
-    if settings.profile.buying_power is BuyingPower.CASH_SETTLED:
-        return cash_per_contract(st, band, settings)
-    return buying_power_per_contract(st, band, settings)
-
-
-def fit_basis(settings: ArcSettings) -> str:
-    """Journal label of the figure sizing fits contracts to (D129)."""
-    if settings.profile.buying_power is BuyingPower.CASH_SETTLED:
-        return "settled_cash"
-    return "options_buying_power"
-
-
-def fit_available(account: AccountSnapshot, settings: ArcSettings) -> Decimal | None:
-    """The account figure sizing fits to: settled cash (cash profiles) or options
-    buying power (margin, D129). ``None`` = unknown (the gate then fails closed)."""
-    if settings.profile.buying_power is BuyingPower.CASH_SETTLED:
-        return account.settled_cash
-    return account.options_buying_power
-
-
-def cash_fit_enabled(settings: ArcSettings) -> bool:
-    """E22.3 / D129: sizing fits contracts to the profile's buying-power figure.
-
-    ``cash_settled`` profiles fit to settled cash; ``margin`` profiles (D129) fit to
-    options buying power. Every known profile fits, so this is ``True`` for both.
-    """
-    return settings.profile.buying_power in (BuyingPower.CASH_SETTLED, BuyingPower.MARGIN)
-
-
-class GateSecretMissingError(RuntimeError):
-    """A token-minting (live) propose run has no usable ``ARC_GATE_SECRET``."""
-
-
 def _mint(
     decision: Any,
     proposal: Proposal,
@@ -4936,38 +4840,6 @@ def _with_position(
     )
 
 
-def _proposal_exit_model(
-    priced: Any,
-    exits: ExitConfig,
-    r: float,
-    realized_vol: float | None,
-    cost: CostModel | None = None,
-    exit_block: str | None = None,
-) -> ExitModelResult | None:
-    """E2.4 model for the re-priced proposal structure (None without spot/IV).
-
-    *exit_block* (E22.1): the structure's sleeve exit block; ``None`` = kind policy.
-    """
-    st = priced.structure
-    if priced.spot is None or priced.atm_iv is None or st.dte < 1:
-        return None
-    try:
-        return model_exits(
-            st,
-            exits.policy_for(st.kind, exit_block),
-            spot=priced.spot,
-            iv=priced.atm_iv,
-            r=r,
-            cfg=exits.model,
-            spreads=priced.leg_spreads(),
-            realized_vol=realized_vol,
-            cost=cost,
-        )
-    except ValueError as exc:  # e.g. a stop basis that does not fit this structure
-        log.warning("pipeline.exit_model_failed", error=str(exc))
-        return None
-
-
 def _realloc_source(
     priced: Any,
     exits: ExitConfig,
@@ -4987,7 +4859,7 @@ def _realloc_source(
     EV and PoP come from the E2.4 model at the re-priced mids, after all costs.
     """
     st = priced.structure
-    model = _proposal_exit_model(
+    model = proposal_exit_model(
         priced,
         exits,
         settings.scanner_risk_free_rate,
@@ -5008,47 +4880,6 @@ def _realloc_source(
         "pop": None if model is None else model.managed.pop,
         "buying_power": None if bp is None else float(bp),
     }
-
-
-def _restrictive_check(
-    priced: Any,
-    exits: ExitConfig,
-    settings: ArcSettings,
-    cost: CostModel | None,
-    realized_vol: float | None,
-) -> tuple[bool, str]:
-    """D32 restrictive tier: does the re-priced structure clear the stricter floors?
-
-    Net EV floor = ``min_net_ev_multiplier × round-trip costs`` (entry costs twice);
-    PoP floor = breakeven PoP (``max_loss / (max_loss + max_gain)``) +
-    ``min_pop_delta_pp``. Both on the managed (exit-policy) numbers after costs; a
-    structure without a managed model fails closed.
-    """
-    from arc.budget.orders import RestrictiveConfig, restrictive_floors
-
-    st = priced.structure
-    model = _proposal_exit_model(
-        priced,
-        exits,
-        settings.scanner_risk_free_rate,
-        realized_vol,
-        cost,
-        settings.exit_block_for_dte(st.dte),
-    )
-    floors = restrictive_floors(
-        RestrictiveConfig(
-            min_net_ev_multiplier=settings.order_budget_restrictive_min_net_ev_multiplier,
-            min_pop_delta_pp=settings.order_budget_restrictive_min_pop_delta_pp,
-        ),
-        base_net_ev_floor=0.0,
-        base_pop_floor=0.0,
-        round_trip_cost=0.0 if model is None else 2 * model.entry_costs,
-        max_loss=None if st.max_loss is None else float(st.max_loss),
-        max_gain=None if st.max_gain is None else float(st.max_gain),
-    )
-    if model is None:
-        return floors.passes(None, None)
-    return floors.passes(model.managed.net_ev, model.managed.pop)
 
 
 _SIZING_REASONS = {
@@ -5187,7 +5018,7 @@ def _propose_opens(ctx: JobContext, env: PipelineEnv) -> JobResult:
     revised = set() if structures.revision_of is None else {s.ticker for s in structures.structures}
     revised -= set(structures.kept)
 
-    info, positions = _account_inputs(ctx, env)
+    info, positions = account_inputs(ctx, env)
     fetched_at = ctx.clock()  # as_of = broker fetch time
     # D32: today's order count stamps the gate snapshot; the tier caps the ladder.
     budget = read_budget(ctx, env, settings, now=fetched_at)
@@ -5317,7 +5148,7 @@ def _propose_opens(ctx: JobContext, env: PipelineEnv) -> JobResult:
             continue
         ctx.record_input(
             f"quotes:{t}",
-            _source(env),
+            input_source(env),
             {"contracts": priced.contracts, "spot": priced.spot, "atm_iv": priced.atm_iv},
             as_of=priced.spot_as_of or now,
             count=len(priced.contracts),
@@ -5364,11 +5195,11 @@ def _propose_opens(ctx: JobContext, env: PipelineEnv) -> JobResult:
                         else {}
                     ),
                 )
-        exit_model = _proposal_exit_model(
+        exit_model = proposal_exit_model(
             priced,
             exits,
             settings.scanner_risk_free_rate,
-            _realized_vol(ctx.snapshot, t),
+            regime_realized_vol(ctx.snapshot, t),
             cost_model,
             settings.exit_block_for_dte(st.dte),
         )
@@ -5391,8 +5222,8 @@ def _propose_opens(ctx: JobContext, env: PipelineEnv) -> JobResult:
             continue
         if budget.tier.restricted:
             # D32 restrictive tier: stricter managed Net EV / PoP floors, deterministic.
-            ok, why = _restrictive_check(
-                priced, exits, settings, cost_model, _realized_vol(ctx.snapshot, t)
+            ok, why = restrictive_check(
+                priced, exits, settings, cost_model, regime_realized_vol(ctx.snapshot, t)
             )
             if not ok:
                 skip(
@@ -5473,7 +5304,7 @@ def _propose_opens(ctx: JobContext, env: PipelineEnv) -> JobResult:
                     exits,
                     settings,
                     cost_model,
-                    realized_vol=_realized_vol(ctx.snapshot, t),
+                    realized_vol=regime_realized_vol(ctx.snapshot, t),
                     candidate_id=str(cand_ids[t]),
                     thesis=item.thesis,
                     quant=QuantMetrics(
@@ -6486,25 +6317,8 @@ _STEPS: dict[str, Callable[[JobContext, PipelineEnv], JobResult]] = {
 }
 
 
-class _LazyEnv:
-    """Builds the live env on first use, so empty-context runs never touch Alpaca/Hermes."""
-
-    def __init__(self, ctx: JobContext) -> None:
-        self._ctx = ctx
-        self._env: PipelineEnv | None = None
-
-    def __getattr__(self, name: str) -> Any:
-        if self._env is None:
-            from arc.pipeline.env import PipelineEnv
-
-            self._env = PipelineEnv.live(
-                self._ctx.settings, conn=self._ctx.conn, chain_run_id=self._ctx.chain_run_id
-            )
-        return getattr(self._env, name)
-
-
 def _live_env(ctx: JobContext) -> PipelineEnv:
-    return cast("PipelineEnv", _LazyEnv(ctx))
+    return cast("PipelineEnv", LazyEnv(ctx))
 
 
 def research_step(ctx: JobContext) -> JobResult:

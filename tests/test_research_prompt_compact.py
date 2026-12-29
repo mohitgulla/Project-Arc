@@ -378,7 +378,7 @@ def test_replay_rebuilds_the_compact_prompt_from_recorded_inputs() -> None:
 
 def _compact_run() -> Any:
     from arc.ingest.scalp import load_fixture_docs
-    from arc.pipeline.runner import open_db
+    from arc.store.identity import open_db
 
     conn = open_db(":memory:", copy=False)
     load_fixture_docs(conn)

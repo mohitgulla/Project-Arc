@@ -28,7 +28,6 @@ from arc.personas.builders import RELAXED_DIVERSIFICATION_FIT
 from arc.personas.schemas import ResearchRankedItem
 from arc.pipeline import FIXTURE_NOW, PipelineEnv
 from arc.pipeline.portfolio_context import build_portfolio_context, load_industries
-from arc.pipeline.runner import open_db
 from arc.pipeline.steps import (
     DROP_CONCENTRATION,
     DROP_DEDUPE,
@@ -44,6 +43,7 @@ from arc.routines.config import (
 )
 from arc.routines.strategy import DEFAULT_STRATEGY_PATH
 from arc.store.db import connect
+from arc.store.identity import open_db
 from arc.store.migrate import migrate
 from arc.utils.calendar import ET
 from tests import diversification_golden as dg

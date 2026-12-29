@@ -18,7 +18,7 @@ from unittest import mock
 import pytest
 
 from arc.config import DEFAULT_UNIVERSE, ArcSettings
-from arc.context.kinds import KINDS, CandidatePayload, ScoutReadPayload
+from arc.context.kinds import KINDS
 from arc.context.store import ContextStore
 from arc.control.registry import REGISTRY, TunableError, lookup
 from arc.ingest.llm import LLMResult, ScalpLLMError
@@ -26,6 +26,7 @@ from arc.journal.reasons import REASON_LABELS, ReasonCode
 from arc.llm_routing import Persona
 from arc.monitoring import checks
 from arc.monitoring.alerts import SCOUT_COVERAGE, _slot_coverage
+from arc.personas.payloads import CandidatePayload, ScoutReadPayload
 from arc.personas.schemas import ScoutOutput
 from arc.personas.scout import (
     build_scout_prompt,

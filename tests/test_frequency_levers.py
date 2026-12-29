@@ -126,7 +126,7 @@ class TestCashFitSizing:
 def test_cash_per_contract_matches_the_gate_rule() -> None:
     """Sizing's per-contract cash equals the gate's need for one contract (D25)."""
     from arc.gate.band import PriceBand
-    from arc.pipeline.steps import cash_fit_enabled, cash_per_contract, fit_basis
+    from arc.sizing import cash_fit_enabled, cash_per_contract, fit_basis
 
     class _Leg:
         ratio = 1
@@ -150,7 +150,7 @@ def test_cash_per_contract_matches_the_gate_rule() -> None:
 def test_buying_power_per_contract_matches_the_gate_rule() -> None:
     """D129: sizing's per-contract need on margin equals the gate's need for one contract."""
     from arc.gate.band import PriceBand
-    from arc.pipeline.steps import buying_power_per_contract, fit_per_contract
+    from arc.sizing import buying_power_per_contract, fit_per_contract
 
     class _Leg:
         ratio = 1
@@ -403,9 +403,10 @@ def test_propose_cash_capped_and_cash_zero(monkeypatch: pytest.MonkeyPatch) -> N
     from arc.ingest.scalp import load_fixture_docs
     from arc.pipeline import FIXTURE_NOW, PipelineEnv
     from arc.pipeline.env import FIXTURE_SETS
-    from arc.pipeline.runner import open_db, run_propose
+    from arc.pipeline.runner import run_propose
     from arc.routines.config import load_routines
     from arc.routines.heartbeat import LogNotifier
+    from arc.store.identity import open_db
 
     monkeypatch.delenv("ARC_GATE_SECRET", raising=False)
 

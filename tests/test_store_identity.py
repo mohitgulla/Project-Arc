@@ -163,7 +163,7 @@ def test_journal_read_only_refuses_other_env(tmp_path: Path) -> None:
 
 
 def test_pipeline_open_db_copy_binds(tmp_path: Path) -> None:
-    from arc.pipeline.runner import open_db
+    from arc.store.identity import open_db
 
     db = tmp_path / "arc.db"
     open_store(db, settings=paper(), now=NOW).close()

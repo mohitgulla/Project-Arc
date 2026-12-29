@@ -434,7 +434,7 @@ def build_portfolio_context(
 ) -> PortfolioContext:
     """Assemble Research's portfolio view from the audit DB and the market.
 
-    *portfolio* is the gate ``Portfolio`` (:func:`arc.pipeline.market.build_portfolio`)
+    *portfolio* is the gate ``Portfolio`` (:func:`arc.book.open_book.build_portfolio`)
     when the caller could value the book; its net Greeks are used. Otherwise Greeks
     are the sum of each structure's as-opened Greeks (``greeks_source=as_opened``).
 
@@ -447,7 +447,7 @@ def build_portfolio_context(
     *reviews_out* (when given) collects the ``computed`` reviews (no fresh stored
     one), keyed by structure id, for the caller to store as ``position_review``.
     """
-    from arc.pipeline.market import account_baseline
+    from arc.book.account import account_baseline
     from arc.reconcile.baseline import day_pnl
     from arc.store.execution import OpenStructureRepo
 
@@ -507,7 +507,7 @@ def build_portfolio_context(
     open_pnl = 0.0
     earnings: Mapping[str, _dt.date | None] = {}
     if facts:
-        from arc.pipeline.market import next_earnings
+        from arc.book.gate_inputs import next_earnings
 
         earnings = next_earnings(conn, sorted({str(r["ticker"]) for r in rows}), today)
     fsnap = facts_snapshot if facts_snapshot is not None else snapshot

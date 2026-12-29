@@ -23,7 +23,7 @@ import json
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from arc.broker.base import AccountInfo, BrokerPosition
 from arc.ingest.llm import FixtureScalpLLM, HermesScalpLLM
@@ -37,12 +37,14 @@ if TYPE_CHECKING:
     from arc.config import ArcSettings
     from arc.data.base import MarketDataProvider
     from arc.ingest.llm import PersonaLLM
+    from arc.jobs import JobContext
     from arc.universe.guard import UniverseGuard
 
 __all__ = [
     "FIXTURES_DIR",
     "FIXTURE_NOW",
     "FIXTURE_SETS",
+    "LazyEnv",
     "LIVE_ONLY_PERSONAS",
     "PERSONAS",
     "PipelineEnv",
@@ -181,6 +183,21 @@ class PipelineEnv:
             universe_guard=lambda s, now: fixture_universe_guard(s, now, market),
             vix_quote=fixture_vix,
         )
+
+
+class LazyEnv:
+    """Builds the live env on first use, so empty-context runs never touch Alpaca/Hermes."""
+
+    def __init__(self, ctx: JobContext) -> None:
+        self._ctx = ctx
+        self._env: PipelineEnv | None = None
+
+    def __getattr__(self, name: str) -> Any:
+        if self._env is None:
+            self._env = PipelineEnv.live(
+                self._ctx.settings, conn=self._ctx.conn, chain_run_id=self._ctx.chain_run_id
+            )
+        return getattr(self._env, name)
 
 
 def fixture_vix() -> tuple[float, str]:

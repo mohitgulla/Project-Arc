@@ -87,7 +87,7 @@ if TYPE_CHECKING:
     from arc.llm_routing import LLMRouting
     from arc.routines.config import JobSpec, RoutinesConfig, StepSpec
 
-    # D39: (argv, env) -> pid of a detached child (arc.routines.spawn.spawn_detached).
+    # D39: (argv, env) -> pid of a detached child (arc.utils.spawn.spawn_detached).
     Spawner = Callable[[Sequence[str], Mapping[str, str] | None], int]
 
 log = structlog.get_logger(__name__)
@@ -617,7 +617,7 @@ class Dispatcher:
         )
         if claimed is None:
             return Outcome(d.job, d.slot, "duplicate", "already ran for this slot")
-        from arc.routines.spawn import arc_command
+        from arc.utils.spawn import arc_command
 
         argv = arc_command(self.run_env, ["routines", "run-claimed", claimed.run_id])
         assert self._spawner is not None  # _background() checked it

@@ -2,7 +2,6 @@
 
 * :mod:`arc.pipeline.steps`: Research/Quant/Risk/propose routine handlers (D16).
 * :mod:`arc.pipeline.runner`: ``arc propose`` (Scalp plus Research chain, run now).
-* :mod:`arc.pipeline.market`: deterministic gate inputs (account, portfolio, quotes).
 * :mod:`arc.pipeline.env`: injected market data, account and persona LLMs (live or fixtures).
 
 Sizing is :mod:`arc.sizing` (D18). The gate is :mod:`arc.gate`. Nothing here

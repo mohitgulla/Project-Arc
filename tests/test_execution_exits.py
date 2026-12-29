@@ -401,8 +401,8 @@ def test_investor_handler_registered() -> None:
 
 
 def test_build_portfolio_two_expirations_same_root(conn: sqlite3.Connection) -> None:
+    from arc.book.open_book import build_portfolio
     from arc.broker.base import BrokerPosition
-    from arc.pipeline.market import build_portfolio
 
     def pos(sym: str, qty: int, px: str) -> BrokerPosition:
         return BrokerPosition(
@@ -425,8 +425,8 @@ def test_build_portfolio_two_expirations_same_root(conn: sqlite3.Connection) -> 
 
 def test_build_portfolio_unvaluable_position_raises(conn: sqlite3.Connection) -> None:
     """A naked short call has unbounded risk: the portfolio refuses to value it (S-5)."""
+    from arc.book.open_book import PortfolioError, build_portfolio
     from arc.broker.base import BrokerPosition
-    from arc.pipeline.market import PortfolioError, build_portfolio
 
     naked = [
         BrokerPosition(symbol="SPY261030C00711000", qty=D(-1), side="short", avg_entry_price=D("5"))

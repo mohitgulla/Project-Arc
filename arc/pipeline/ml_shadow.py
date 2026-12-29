@@ -159,11 +159,11 @@ def _score(
     filter_reasons: dict[str, str],
     clock: Callable[[], float],
 ) -> MlScoresPayload:
+    from arc.book.gate_inputs import ETF_UNDERLYINGS, gate_earnings
     from arc.control.effective import ranking_config
     from arc.ml.live_menu import from_scan
     from arc.ml.shadow import score_menu
     from arc.pipeline.analytics import regime_atr14
-    from arc.pipeline.market import ETF_UNDERLYINGS, gate_earnings
 
     settings = ctx.settings
     today = ctx.now.astimezone(ET).date()

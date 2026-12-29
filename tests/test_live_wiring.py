@@ -391,7 +391,7 @@ def _exec(conn: sqlite3.Connection, phash: str, at: dt.datetime) -> None:
 
 
 def test_live_opens_today_counts_this_et_day_only() -> None:
-    from arc.pipeline.market import live_opens_today
+    from arc.book.account import live_opens_today
 
     conn = _mem()
     paper = ArcSettings(_env_file=None)  # type: ignore[call-arg]
@@ -412,8 +412,8 @@ def test_live_opens_today_counts_this_et_day_only() -> None:
 def test_first_live_day_baseline_lets_the_gate_evaluate(
     fake: FakeRobinhood, tmp_path: Path
 ) -> None:
+    from arc.book.account import account_baseline, account_snapshot
     from arc.gate.rules import RuleCode
-    from arc.pipeline.market import account_baseline, account_snapshot
     from tests.test_gate import codes, run
     from tests.test_gate_live_limits import one
 

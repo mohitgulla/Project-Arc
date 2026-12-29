@@ -18,16 +18,12 @@ import pandas as pd
 import pytest
 
 from arc.betas.corr_store import CorrRow, replace_day
+from arc.book.gate_inputs import cluster_correlations, cluster_matrix
+from arc.book.open_book import book_underlyings, portfolio_names
 from arc.config import ArcSettings
 from arc.control.registry import lookup
 from arc.gate import Portfolio, Position
 from arc.journal.reasons import REASON_LABELS, ReasonCode, gate_reason
-from arc.pipeline.market import (
-    book_underlyings,
-    cluster_correlations,
-    cluster_matrix,
-    portfolio_names,
-)
 from arc.store.db import connect
 from arc.store.migrate import migrate
 
@@ -97,7 +93,7 @@ class TestMarketHelpers:
     def test_book_underlyings_adds_in_flight_opens(
         self, conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        import arc.pipeline.market as market
+        import arc.book.open_book as market
 
         monkeypatch.setattr(market, "_group_legs", lambda *_a: [("QQQ", None, [])])
         monkeypatch.setattr(
@@ -106,7 +102,7 @@ class TestMarketHelpers:
         assert book_underlyings(conn, [], now=NOW) == ["QQQ", "IWM"]
 
     def test_build_portfolio_carries_reserved_underlyings(self, conn: sqlite3.Connection) -> None:
-        from arc.pipeline.market import build_portfolio
+        from arc.book.open_book import build_portfolio
         from tests.test_reserved_max_loss import _proposal
 
         _proposal(conn, "a", request="pending")

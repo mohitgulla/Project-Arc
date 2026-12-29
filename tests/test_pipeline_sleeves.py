@@ -254,8 +254,9 @@ def _d97_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sleeves: dict[str,
     from arc.ingest.scalp import load_fixture_docs
     from arc.pipeline import PipelineEnv
     from arc.pipeline.env import FIXTURE_NOW
-    from arc.pipeline.runner import open_db, run_propose
+    from arc.pipeline.runner import run_propose
     from arc.routines.heartbeat import LogNotifier
+    from arc.store.identity import open_db
 
     monkeypatch.delenv("ARC_GATE_SECRET", raising=False)
     s = ArcSettings(  # type: ignore[call-arg]

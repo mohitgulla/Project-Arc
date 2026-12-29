@@ -20,14 +20,14 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
-from arc.context.kinds import (
-    ExitCasePayload,
+from arc.context.kinds import NotePayload
+from arc.personas.payloads import (
     ExitWatchlistPayload,
-    NotePayload,
     RiskExitReviewPayload,
     ScoutReadPayload,
     ShortlistPayload,
 )
+from arc.positions.payloads import ExitCasePayload
 from arc.slack import blocks as B
 from arc.slack.digests import quant_exit_card, research_card, risk_exit_card, scout_card
 
