@@ -179,9 +179,9 @@ def _quote(q: LegQuote, side: LegIntent, *, closing: bool) -> Quote | None:
     """*q* as the price rules read it, ``None`` when it cannot be traded on.
 
     An open needs both sides. For a close (D218) no bid counts as zero, and a leg that is sold
-    needs no ask.
+    needs no ask. Providers report a missing side as ``None`` or 0.
     """
-    bid, ask = q.bid, q.ask
+    bid, ask = q.bid or None, q.ask or None
     if closing:
         bid = _ZERO if bid is None else bid
         if ask is None and side is LegIntent.SHORT:
@@ -216,7 +216,9 @@ def _check_venue(kind: TradeKind, config: ArcSettings) -> list[Violation]:
 
 def _check_ttl(intent: Intent, config: ArcSettings, now: dt.datetime) -> list[Violation]:
     if intent.expires_at is not None:
-        return ttl_check(intent.expires_at, config, now)
+        # A close is not refused for a late expiry, only once it has passed.
+        far = intent.action == "close" and intent.expires_at.timestamp() > now.timestamp()
+        return [] if far else ttl_check(intent.expires_at, config, now)
     if intent.kind is TradeKind.SHADOW:
         return []
     return _v(RuleCode.APPROVAL_TTL, "the order has no expiry")
@@ -343,6 +345,8 @@ class _Open:
                 RuleCode.STRATEGY_STAGE,
                 f"{self.strategy.label} is at stage {self.line.stage.value}, not {self.kind.value}",
             )
+        if self.kind is not TradeKind.SHADOW and self.weight != 1:
+            out += _v(RuleCode.STRATEGY_STAGE, f"weight {self.weight} may only trade in shadow")
         return out
 
     def structure(self) -> list[Violation]:
@@ -358,6 +362,8 @@ class _Open:
                 RuleCode.STRUCTURE_NOT_ALLOWED,
                 f"{occ.root} is not {self.strategy.underlying}, which the strategy trades",
             )
+        if any(leg.ratio != 1 for leg in legs):  # else a ratio of 2 is a second contract
+            out += _v(RuleCode.MAX_CONTRACTS, "a leg's ratio is not 1")
         if not is_defined_risk(legs):
             out += _v(RuleCode.ACCOUNT_SHORT_LEG, "a short leg is not covered")
         return out
@@ -423,6 +429,8 @@ class _Open:
         total = self._new_loss() * self.weight
         cap = _d(min(self.line.limits.max_loss_per_trade_usd, MAX_LOSS_USD))
         out: list[Violation] = []
+        if unit <= 0:
+            out += _v(RuleCode.MAX_TRADE_LOSS, "no possible loss: the price cannot be right")
         if unit > per_unit:
             out += _v(RuleCode.MAX_TRADE_LOSS, f"max loss ${unit} a contract > ${per_unit}")
         if total > cap:
@@ -435,7 +443,8 @@ class _Open:
         if held is None:
             return _v(RuleCode.MAX_POSITIONS, "open trades are unknown")
         out: list[Violation] = []
-        size, cap = sum((_d(h.weight) for h in held), self.weight), MAX_OPEN[self.kind]
+        size = sum((_d(h.weight) * h.qty for h in held), self.weight * self.qty)
+        cap = MAX_OPEN[self.kind]
         if self.live_limits is not None:
             cap = min(cap, self.live_limits.max_open_positions)
         if size > cap:
@@ -474,11 +483,15 @@ class _Open:
         return []
 
     def greeks(self) -> list[Violation]:
-        """Net dollar delta and vega after the trade. All-zero Greeks mean no volatility."""
+        """Net dollar delta and vega after the trade.
+
+        A field left out reads 0.0, and an option without a volatility has all-zero Greeks. So a
+        new trade needs both numbers. A held one may have one of them at zero near its expiry.
+        """
         g, spot = self.inputs.greeks, self.inputs.spot
         held, basis = self._held(), self._basis()
         out: list[Violation] = []
-        if g is None or g.delta == g.gamma == g.vega == g.theta == 0:
+        if g is None or g.delta == 0 or g.vega == 0:
             out += _v(RuleCode.MISSING_GREEKS, "the new trade has no Greeks")
         if spot is None:
             out += _v(RuleCode.MISSING_SPOT, f"no price for {self.strategy.underlying}")
@@ -489,7 +502,7 @@ class _Open:
         size = self.weight * self.qty
         delta, vega = _d(g.delta) * spot * size, _d(g.vega) * size
         for h in held:
-            if h.greeks is None or h.spot is None:
+            if h.greeks is None or h.spot is None or h.greeks.delta == h.greeks.vega == 0:
                 return _v(RuleCode.MISSING_GREEKS, f"open trade {h.intent_id} has no Greeks")
             size = _d(h.weight) * h.qty
             delta += _d(h.greeks.delta) * h.spot * size

@@ -1217,6 +1217,8 @@ def check_approval_ttl(
 
 
 def ttl_check(expires_at: dt.datetime, config: ArcSettings, now: dt.datetime) -> list[Violation]:
+    if expires_at.utcoffset() is None:
+        return _v(RuleCode.APPROVAL_TTL, f"expiry {expires_at.isoformat()} has no time zone")
     remaining = expires_at.timestamp() - now.timestamp()
     if remaining <= 0:
         return _v(RuleCode.APPROVAL_TTL, f"proposal expired at {expires_at.isoformat()}")

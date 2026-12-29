@@ -155,6 +155,7 @@ FLAT_XSP = S3.model_copy(update={"exit": S1.exit})
 HELD_SPY = S1.model_copy(update={"exit": S3.exit})
 CLOSED_DAY = dt.date(2027, 2, 6)  # a Saturday
 SMALL_DELTA, NO_IV = Greeks(delta=0.1, vega=-1.0), Greeks()
+WIDE = spread(650, 644)  # $555 at risk
 BIG_VEGA = Greeks(delta=1.0, vega=-5000.0)
 
 #: rule, an accepted case, a refused case, the codes of the refusal
@@ -182,13 +183,15 @@ RULES: list[tuple[str, dict[str, Any], dict[str, Any], set[C]]] = [
     ("open spreads", {"held": (held(1),)}, {"held": (held(1), held(2))}, {C.MAX_POSITIONS}),
     ("open spreads, stage line", {"at": line(max_open=1)},
      {"at": line(max_open=1), "held": (held(1),)}, {C.MAX_POSITIONS}),
-    ("open risk", {"held": (held(1, qty=3, greeks=SMALL_DELTA),)},
-     {"held": (held(1, qty=4, greeks=SMALL_DELTA),)}, {C.OPEN_RISK_CAP}),
+    ("open risk", {"kind": "shadow", "held": tuple(held(i, greeks=SMALL_DELTA) for i in range(3))},
+     {"kind": "shadow", "held": tuple(held(i, legs=WIDE, greeks=SMALL_DELTA) for i in range(3))},
+     {C.OPEN_RISK_CAP}),
     ("daily loss", {"acct": {"day_pnl": D("-499.99")}}, {"acct": {"day_pnl": D(-500)}},
      {C.DAILY_LOSS}),
-    ("delta", {"held": (held(1, greeks=Greeks(delta=10.4)),)},
-     {"held": (held(1, greeks=Greeks(delta=10.6)),)}, {C.DELTA_CAP}),
-    ("vega", {"greeks": Greeks(delta=1.0, vega=-5000.0)}, {"greeks": Greeks(vega=-5001.0)},
+    ("delta", {"held": (held(1, greeks=Greeks(delta=10.4, vega=-1.0)),)},
+     {"held": (held(1, greeks=Greeks(delta=10.6, vega=-1.0)),)}, {C.DELTA_CAP}),
+    ("vega", {"greeks": Greeks(delta=1.0, vega=-5000.0)},
+     {"greeks": Greeks(delta=1.0, vega=-5001.0)},
      {C.VEGA_CAP}),
     ("Greeks", {}, {"greeks": NO_IV}, {C.MISSING_GREEKS}),
     ("buying power", {"acct": {"buying_power": D("457.10")}},
@@ -614,3 +617,132 @@ def test_a_pass_never_exceeds_the_risk_limits(book: list[tuple[int, float]], kin
     # The stage line also counts trades, whatever their weight, against the same number.
     fits = risk <= 2000 and size <= MAX_OPEN[Stage(kind)] and len(book) < MAX_OPEN[Stage(kind)]
     assert d.passed is fits, (d.violations, risk, size)
+
+
+# --- found in review ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", ["paper", "live"])
+def test_a_leg_ratio_is_not_a_way_to_a_second_contract(kind: str) -> None:
+    legs = tuple(x.model_copy(update={"ratio": 2}) for x in spread(655, 653))
+    d = judge(kind=kind, intent={**legs_of(legs), "band": band("-0.45", "-0.43")})
+    assert "max_contracts" in codes(d)
+
+
+def test_held_contracts_count_as_spreads() -> None:
+    assert codes(judge(held=(held(1, qty=2),))) == {"max_open_positions"}
+
+
+@pytest.mark.parametrize("g", [Greeks(), Greeks(vega=-900.0), Greeks(delta=4.0)])
+def test_greeks_left_out_are_missing_not_zero(g: Greeks) -> None:
+    assert codes(judge(greeks=g)) == {"missing_greeks"}
+
+
+def test_a_held_trade_without_greeks_is_not_riskless() -> None:
+    assert codes(judge(held=(held(1, greeks=Greeks()),))) == {"missing_greeks"}
+
+
+def test_a_quote_of_zero_is_a_missing_side() -> None:
+    assert "stale_data" in codes(judge(intent={"quotes": quotes(spread(), long=("0", "0.05"))}))
+    legs = flip(spread())
+    no_ask = quotes(legs, long=("0.03", "0"), short=("0.10", "0.14"))
+    assert shut(quotes=no_ask, band=band("0.09", "0.11")).passed
+    assert "stale_data" in codes(shut(quotes=quotes(legs, short=("2.00", "0"))))
+
+
+def test_a_credit_above_the_width_is_a_bad_price() -> None:
+    qs = quotes(spread(), short=("8.60", "8.70"))
+    d = judge(intent={"quotes": qs, "band": band("-7.05", "-7.05", 0)})
+    assert codes(d) == {"max_loss_per_trade"}
+
+
+def test_a_part_size_strategy_never_leaves_shadow() -> None:
+    assert "strategy_stage" in codes(judge(s=S5, at=line(S5, "paper")))
+
+
+def test_the_stage_line_must_name_the_same_file() -> None:
+    other = line().model_copy(update={"hash": "other"})
+    assert codes(judge(at=other)) == {"strategy_stage"}
+
+
+def test_a_late_expiry_refuses_an_open_and_not_a_close() -> None:
+    late = NOW + 21 * MIN
+    assert codes(judge(intent={"expires_at": late})) == {"approval_ttl"}
+    assert shut(expires_at=late).passed
+
+
+@pytest.mark.parametrize(("days", "ok"), [(22, False), (23, True), (37, True), (38, False)])
+def test_days_to_expiry_has_two_ends(days: int, ok: bool) -> None:
+    exp = NOW.date() + days * DAY
+    got = codes(judge(intent=legs_of(spread(exp=exp))))
+    assert ("dte_window" not in got) is ok
+
+
+def test_days_are_counted_in_new_york() -> None:
+    """20:00 in New York is already the next day in UTC."""
+    late = dt.datetime(2027, 1, 4, 20, tzinfo=ET)
+    kw = {"created_at": late - MIN, "expires_at": late + MIN}
+
+    def at(s: StrategyFile, exp: dt.date) -> set[str]:
+        legs = spread(exp=exp)
+        intent = {**kw, "legs": legs, "quotes": quotes(legs, at=late)}
+        return codes(judge(s=s, now=late, acct={"as_of": late}, intent=intent))
+
+    assert at(S1, NOW.date() + 38 * DAY) >= {"dte_window"}
+    soon = S1.model_copy(
+        update={"structure": S1.structure.model_copy(update={"dte": 2, "dte_tol": 1})}
+    )
+    assert at(soon, NOW.date() + 2 * DAY) == set()
+
+
+@pytest.mark.parametrize(("kind", "times"), [("shadow", 5), ("paper", 2), ("live", 2)])
+@pytest.mark.parametrize("sign", [1, -1])
+def test_the_delta_cap_of_each_kind_in_both_directions(kind: str, times: int, sign: int) -> None:
+    cap = times * 5000 / 690
+    for part, ok in ((0.99, True), (1.01, False)):
+        d = judge(kind=kind, greeks=Greeks(delta=sign * part * cap, vega=-1.0))
+        assert codes(d) == (set() if ok else {"portfolio_delta_cap"})
+
+
+def test_the_vega_cap_in_both_directions() -> None:
+    assert codes(judge(greeks=Greeks(delta=1.0, vega=5001.0))) == {"portfolio_vega_cap"}
+
+
+def test_greeks_scale_with_contracts_and_weight() -> None:
+    six = Greeks(delta=6.0, vega=-1.0)
+    assert "portfolio_delta_cap" in codes(judge(held=(held(1, qty=2, greeks=six),)))
+    fifth = held(1, strategy_id="s5", weight=0.2, greeks=Greeks(delta=100.0, vega=-1.0))
+    big = Greeks(delta=100.0, vega=-1.0)  # $69,000 whole, $13,800 at a fifth
+    assert judge(**FIFTH, greeks=big).passed
+    assert codes(judge(**FIFTH, greeks=big, held=(fifth,))) == {"portfolio_delta_cap"}
+
+
+def test_small_live_equity_lowers_every_percentage() -> None:
+    small = {"equity": D(2000)}
+    d = judge(kind="live", acct=small, greeks=Greeks(delta=6.0, vega=-2500.0))
+    assert codes(d) == {"portfolio_delta_cap", "portfolio_vega_cap"}
+    d = judge(kind="live", acct=small, held=(held(1),))
+    assert codes(d) == {"max_open_positions", "open_risk_cap", "portfolio_delta_cap"}
+
+
+def test_the_live_caps_see_the_size_and_the_loss() -> None:
+    two = judge(kind="live", intent={"qty": 2})
+    assert codes(two) >= {"live_max_contracts", "live_per_trade_max_loss"}
+
+
+def test_a_close_warns_when_the_order_count_is_used_up() -> None:
+    d = shut(acct=account(orders_today=PAPER.order_budget_daily_max))
+    assert d.passed and [w.split(":")[0] for w in d.warnings] == ["order_budget"]
+    assert shut(acct=account(orders_today=PAPER.order_budget_daily_max - 1)).warnings == []
+
+
+def test_a_close_needs_an_aware_clock() -> None:
+    with pytest.raises(ValueError, match="timezone"):
+        G.evaluate_close(
+            a_close(), pos(), account(), PAPER, frozen=None, now=NOW.replace(tzinfo=None)
+        )
+
+
+def test_an_expiry_without_a_time_zone_is_refused() -> None:
+    naive = (NOW + MIN).replace(tzinfo=None)
+    assert [v.code for v in old.ttl_check(naive, PAPER, NOW)] == [C.APPROVAL_TTL]
