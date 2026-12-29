@@ -1,0 +1,23 @@
+# S2: S1 without rules, the control. First on paper, because it trades every week.
+# Frozen: any change to a value is a new file, s2.v2.yaml (docs/RUNBOOK.md section 9).
+id: s2
+version: 1
+description: SPY put spread every week, no rules, closed the session before expiry
+underlying: SPY
+structure:
+  kind: put_credit_spread
+  short_delta: 0.16
+  width_usd: 5
+  dte: 30
+  delta_tol: 0.05
+  dte_tol: 7
+  max_leg_spread_pct: 0.35
+  max_loss_usd: 500
+entry:
+  window: {days: first_session_of_week, at: "15:45"}
+  rules:
+    freshness: {daily_close_sessions: 0, minute_1: 185s, quote: 1m}
+    rules: {}
+exit: {close_by: session_before_expiry}
+costs: {fill: 0.25, stress: 0.5}
+weight: 1

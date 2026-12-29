@@ -232,13 +232,35 @@ hermes/watcher/install.sh                    # after a change to arc/watcher, ar
 - Commit the spec, the rules and the pass rule **before** the run.
 - **Trial log** (D216): `docs/RESEARCH/trials.jsonl` gets one line per version before the study runs, and one line that locks its result. Commit it with the report. The correction uses its count, so leave `prior_cells` out of new specs.
   - A run is refused when the spec, `arc/` or `config/` is not committed, when the log lacks a line of `HEAD` or `origin/main`, or when the same spec gave another result before.
-  - A rerun adds nothing and keeps the correction of its first run.
+  - A rerun keeps the correction of its first run. It adds a result line only when a cost or rule file changed since.
   - Two branches do not see each other's versions. Merge `origin/main` before a study.
   - A script that shows a new version's outcome must log it too (`TrialLog.register`).
 - **Sealed years** (D200): `--validation` reads 2010-2019 and `--holdout` 2024+. Both need `sealed_read` in the spec (years, strategy, the owner's approval), and the spec must be on `origin/main`. At most three strategies read 2010-2019, one spec each. `descriptive: true` is counted, cannot pass and takes none of the three.
 - **Never pass `--holdout`.** Only E30.7 may, once, after the owner writes "holdout ok".
 - Results go to `data/backtest/index/`. Keep `trades.parquet` out of git, because it holds derived prices.
 - Write the result in `docs/RESEARCH/<study>.md` and add one paragraph to `docs/RESEARCH.md`.
+
+**Strategy files (E34.6, D86).** One version is one file, `config/strategies/<id>.v<n>.yaml`. `config/strategy_stages.yaml` holds the hash the owner approved, the stage and the limits. A file with another hash does not run, in the engine or in a backtest.
+
+```
+.venv/bin/arc engine strategies                                             # hash, stage, and what will not run
+.venv/bin/arc research index --spec config/strategies/s1.v1.yaml            # test one (2020-2023)
+.venv/bin/arc research index --spec config/strategies/s3.v1.yaml --register-only   # count it, do not run it
+```
+
+- **New version:** copy the file to `v<n+1>`, change it, and commit. Run it or register it, add its hash to the stage file at `shadow`, and commit the trial log.
+- **Promotion:** the owner merges a PR that changes only the stage line. The CI check wants a result for that hash on today's cost and rule files. Live also needs the date lock and the owner's switch.
+- **Retire:** remove the stage line and keep the file, because old rows name it.
+
+What the `strategy-lane` CI job wants in the PR body:
+
+| Change | Line |
+|---|---|
+| New strategy version | `Study: <name>`, registered with its hash, or `Fix: <reason>` |
+| Stage raised to paper or live | `Study: <name>` with a result. `Fix:` is not enough |
+| Costs or rule code (`study_paths` in `config/strategy_lane.yaml`) | `Study: <name>` run or rerun with the new file, or `Fix: <reason>` |
+| Exit rules of the old system (`fix_only_paths`) | `Fix: <reason>` |
+| A value in an existing version | Never passes |
 
 ## 10. Remote access
 
@@ -308,7 +330,7 @@ Every live Slack post starts with `🔴 LIVE`.
 - **Merge only when** the PR's `check` job is green, main is green, and the owner has approved in the card's thread. If main is red, the next merge is the fix.
 - `check` waits for the parallel jobs `static`, `tests (1-4)`, `gate`, `slow`, `heavy (1-4)` and `audit`. Branch protection uses the name `check`, so never rename it.
 - `heavy` and `audit` run only when relevant files change, and every night on main. Paths are in `scripts/ci_heavy_paths.py`.
-- `strategy-lane` fails only when a PR changes a setting locked by an open experiment. None is open. E34.6 replaces it.
+- `strategy-lane` fails when a PR changes a strategy, an exit rule or a cost assumption without `Study: <name>` or `Fix: <reason>` in its body (section 9).
 - **Doc sizes.** `tests/test_docs.py` fails when PLAN or DECISIONS passes 12 KB, or when a doc link points to a missing file.
 - The cron `arc-ci-watch` posts in `#project-arc` when main goes red or a nightly run is missing.
 

@@ -104,7 +104,7 @@ These keep their old ids. The wording is new, dated 2026-12-28.
 | D80 | Paper mirrors live size: $5,000 per strategy | Comparable results |
 | D84 | Keep the ThetaData history. No raw rows in git. The holdout is 2024+ | Licence; honest test |
 | D85 | Config defaults equal the running config | No hidden overrides |
-| D86 | A strategy change needs a frozen spec and a recorded result | No untested changes |
+| D86 | A strategy change needs a frozen spec and a recorded result. CI fails a strategy, exit or cost change without a study that has the same hash, or `Fix: <reason>`. Shadow needs only a registered study (E34.6, 2026-12-28) | No untested changes |
 | D101 | Gate again when the price leaves the band; no retry of missed ideas | Entries have a fixed window |
 | D125 | Keep a small live-versus-backtest fill comparison | Checks cost assumptions |
 | D131 | Keep the 40% open-risk cap. The 200-day filter is a strategy rule, the same one the backtest used | Can be measured |
