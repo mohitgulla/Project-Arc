@@ -27,7 +27,7 @@ Old detail is in `docs/archive/2026-12/OPS.md`. Code comments that say "OPS §5.
 |---|---|---|
 | Daily loss, after 2 checks in a row | Opens | At the next session's first tick |
 | Position open too close to expiry, or an assignment | Opens | Owner |
-| Reconcile mismatch | Everything (opens only after E34.4) | Owner |
+| Reconcile mismatch | Opens, and the exits of the positions in doubt (`arc halt-status` lists them) | Owner |
 | Live kill switch | Opens | Owner |
 | Live store has stale paper data | Opens | By itself on the next healthy tick. Fix the paper job it names |
 
