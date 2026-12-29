@@ -63,7 +63,7 @@ Live settings are separate, in `~/.arc/` (section 11).
 
 The Hermes cron `arc-routines-tick` runs `arc routines tick` every 10 minutes. Jobs are listed in `config/routines.yaml`. Slow jobs run in the background, so the tick never waits for them.
 
-The old trading loop is off and must stay off. 28 jobs have been paused since E32.2. These 15 remain:
+The old trading loop is off and must stay off. 28 jobs have been paused since E32.2. These 16 run:
 
 | Job | When (ET) | Does |
 |---|---|---|
@@ -79,6 +79,7 @@ The old trading loop is off and must stay off. 28 jobs have been paused since E3
 | `broker`, `reconcile.intraday` | On events | Orders; unconfirmed orders |
 | `iv.record` | 15:50 | Records implied volatility |
 | `broker.reconcile` | 16:30 | Compares Arc with the broker |
+| `store.backup` | 16:40 | Copies the databases (section 13) |
 | `scorecard` | Fri 16:45 | Weekly report |
 | `history.topup` | 20:30 | Option history |
 
@@ -98,7 +99,7 @@ E34.15 replaces this list with 12 jobs.
 
 ## 4. Monitoring
 
-`arc health check` runs from the LaunchAgent `com.projectarc.health-check`, outside Hermes, so it can report Hermes being down. It runs every 30 minutes, or every 5 once #409 is merged and installed. Alerts go to `#project-arc` once when a problem opens and once when it clears.
+`arc health check` runs from the LaunchAgent `com.projectarc.health-check`, outside Hermes, so it can report Hermes being down. It runs every 5 minutes. If `launchctl print gui/$(id -u)/com.projectarc.health-check` shows an interval of 1800 seconds, the old agent is still installed: run the installer below. Alerts go to `#project-arc` once when a problem opens and once when it clears.
 
 ```
 .venv/bin/arc health status            # last heartbeats, open alerts
@@ -124,7 +125,7 @@ hermes/monitoring/install.sh           # install or refresh the agent
 
 **Logs** in `data/logs/`: `arc.jsonl` (everything), `routines-tick.log`, `health-check.log`, `watcher.jsonl`, `tower.launchd.log`. Live has `arc-live.jsonl`.
 
-**With #409 (E32.5):**
+**Off-machine alert (E32.5):**
 
 - After each check the agent pings the address in `ARC_HEARTBEAT_URL`. The outside service alerts the owner's phone on a failure, **and on silence**, which is how an outage of this Mac is noticed. Pause it there before planned downtime.
 - `failed` alerts reach the phone. `degraded` alerts stay in Slack.
@@ -315,7 +316,7 @@ That opens and closes one real SPY **paper** spread, in market hours, one run at
 
 **Frozen old system:** git tag `pre-rebuild-2026-12`, with database and board backups in `~/arc-archive/pre-rebuild-2026-12/` (E32.1).
 
-**Nightly, with #409:** `store.backup` copies the databases at 16:40 ET to `~/arc-archive/nightly/<date>/`, checks each copy, and keeps 7 daily and 4 weekly sets. `arc store backup` makes one now and `arc store backup --list` shows them. The copies are on the same disk, so they do not cover a lost disk.
+**Nightly (E32.5):** `store.backup` copies the databases at 16:40 ET to `~/arc-archive/nightly/<date>/`, checks each copy, and keeps 7 daily and 4 weekly sets. `arc store backup` makes one now and `arc store backup --list` shows them. The copies are on the same disk, so they do not cover a lost disk.
 
 **Restore**
 
