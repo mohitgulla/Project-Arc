@@ -790,10 +790,10 @@ def iv_record_source(
     A cross-check breach is flagged on the row; the monitor's ``iv_crosscheck`` check
     opens the [Ops] alert. Diffs are in the run's ``metrics.crosscheck``.
     """
-    from arc.context.ttl import to_db
     from arc.iv.record import record_day
     from arc.iv.store import FORWARD
     from arc.iv.topup import MARKET_REFERENCE
+    from arc.utils.timestamps import to_db
 
     s = ctx.settings
     slot = ctx.scheduled_for.astimezone(ET)
