@@ -403,6 +403,10 @@ def _make_parser() -> argparse.ArgumentParser:
 
     add_store_parser(sub)
 
+    from arc.engine_store.cli import add_engine_parser
+
+    add_engine_parser(sub)
+
     from arc.broker.robinhood.cli import add_robinhood_parser
 
     add_robinhood_parser(sub)
@@ -1274,6 +1278,12 @@ def main(argv: list[str] | None = None) -> int:
 
         _log_to_stderr()
         return run_market_health(args)
+    if args.command == "engine":
+        from arc.engine_store.cli import run_engine
+
+        _log_to_stderr()
+        return run_engine(args)
+
     if args.command == "store":
         from arc.store.identity_cli import run_store
 

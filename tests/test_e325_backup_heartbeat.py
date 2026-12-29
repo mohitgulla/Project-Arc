@@ -326,9 +326,28 @@ def test_low_disk_missing_source_and_copy_error_stop_the_backup(data: Path, tmp_
     assert bk.list_backups(cfg.root) == []
 
 
+def test_engine_databases_join_once_created_and_are_then_required(
+    data: Path, tmp_path: Path
+) -> None:
+    def names(res: bk.BackupResult) -> list[str]:
+        return [d.name for d in res.backup.databases]
+
+    assert names(bk.run_backup(_cfg(tmp_path), data_dir=data, now=NOW)) == ["arc.db", "arc-live.db"]
+    engine = data / "engine-paper.db"
+    bk.copy_database(data / "arc.db", engine)
+    tomorrow = NOW + dt.timedelta(days=1)
+    assert "engine-paper.db" in names(bk.run_backup(_cfg(tmp_path), data_dir=data, now=tomorrow))
+    engine.unlink()
+    with pytest.raises(bk.BackupError, match=r"not found: engine-paper\.db"):
+        bk.run_backup(_cfg(tmp_path), data_dir=data, now=NOW + dt.timedelta(days=2))
+
+
 def test_config_takes_plain_database_names_only() -> None:
     shipped = load_routines().monitoring.backup
     assert shipped.databases == ["arc.db", "arc-live.db"]
+    assert shipped.when_created == ["engine-paper.db", "engine-live.db"]
+    with pytest.raises(ValidationError, match="listed twice"):
+        BackupSettings(databases=["engine-paper.db"])
     assert (shipped.keep_daily, shipped.keep_weekly) == (7, 4)
     assert shipped.root == Path.home() / "arc-archive" / "nightly"
     for bad in (["../arc.db"], ["arc.txt"], ["arc.db", "arc.db"], []):

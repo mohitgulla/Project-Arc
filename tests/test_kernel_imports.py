@@ -29,6 +29,8 @@ KERNEL = [
     "arc.sizing",
     "arc.context.kinds",
     "arc.context.store",
+    "arc.engine_store.files",
+    "arc.engine_store.repos",
     *(f"arc.book.{m.name}" for m in pkgutil.iter_modules(arc.book.__path__)),
 ]
 

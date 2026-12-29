@@ -217,6 +217,7 @@ source_modules = [
     "arc.pricing",
     "arc.sizing",
     "arc.book",
+    "arc.engine_store",
 ]
 forbidden_modules = [
     "arc.pipeline",
