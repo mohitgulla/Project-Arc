@@ -14,6 +14,9 @@ structure, legs and quantity at the fresh mid and runs the **full** gate on it:
 - the D101 price-move ceiling (:func:`arc.gate.band.regate_move_ok`), skipped for
   a close inside the D73 expiry guard's closing window.
 
+A close (D218) is re-priced from its own legs and gated against the held legs only, with
+the close price cap instead of ``max_gain_cap``.
+
 On a pass a new ``arc2`` token is minted for the re-priced proposal, so the old
 token can never authorise a price in the new band (its proposal hash and band
 differ). The re-priced proposal lives in memory only: the original proposal,
@@ -35,7 +38,7 @@ if TYPE_CHECKING:
 
     from arc.book.pricing import PricedStructure
     from arc.broker.base import BrokerAdapter
-    from arc.config import ArcSettings
+    from arc.config import ArcSettings, TickRules
     from arc.data.base import MarketDataProvider
     from arc.execution.ladder import MarketRead, RegateResult
     from arc.gate.band import PriceBand
@@ -57,16 +60,21 @@ def _read(
     now: _dt.datetime,
     r: float,
     require_iv: bool = False,
+    close_ticks: TickRules | None = None,
 ) -> MarketRead | None:
     from arc.book.gate_inputs import market_snapshot
-    from arc.book.pricing import price_structure
+    from arc.book.pricing import price_close_legs, price_structure
     from arc.execution.ladder import MarketRead
-    from arc.gate.rules import combo_nbbo
+    from arc.gate.rules import close_limit, combo_nbbo
+    from arc.gate.ticks import legs_grid
     from arc.utils.calendar import ET
 
+    as_of = now.astimezone(ET).date()
     try:
-        priced = price_structure(
-            market, _legs(proposal), as_of=now.astimezone(ET).date(), r=r, require_iv=require_iv
+        priced = (
+            price_close_legs(market, _legs(proposal), as_of=as_of)
+            if close_ticks is not None
+            else price_structure(market, _legs(proposal), as_of=as_of, r=r, require_iv=require_iv)
         )
     except (LookupError, ValueError) as exc:
         log.warning("broker.band_check_no_quote", error=str(exc))
@@ -75,8 +83,14 @@ def _read(
     nbbo = combo_nbbo(proposal.structure.legs, snap)
     stamps = [c.quote_timestamp for c in priced.contracts.values() if c.quote_timestamp]
     age = (now - min(stamps)).total_seconds() if stamps else None
+    mid = Decimal(priced.structure.net_debit_credit)
+    if close_ticks is not None:
+        # D218: a mid above the most a close may pay is worked at that cap, so it is not
+        # "past the band" (wide quotes can put the mid above the spread width).
+        legs = priced.structure.legs
+        mid = close_limit(mid, legs, legs_grid(legs, close_ticks))
     return MarketRead(
-        mid=Decimal(priced.structure.net_debit_credit),
+        mid=mid,
         far=nbbo[1] if nbbo is not None else None,
         quote_age_s=age,
         context=priced,
@@ -89,11 +103,15 @@ def quote_reader(
     *,
     clock: Callable[[], _dt.datetime],
     r: float,
+    close_ticks: TickRules | None = None,
 ) -> Callable[[], MarketRead | None]:
-    """D101: the between-step quote check (same provider and pricing as ``fresh_mid_of``)."""
+    """D101: the between-step quote check (same provider and pricing as ``fresh_mid_of``).
+
+    *close_ticks* (the settings' tick rules) marks a close: D218 pricing.
+    """
 
     def _quotes() -> MarketRead | None:
-        return _read(market, proposal, now=clock(), r=r)
+        return _read(market, proposal, now=clock(), r=r, close_ticks=close_ticks)
 
     return _quotes
 
@@ -228,13 +246,13 @@ def _run(
         market_trend,
         proposal_betas,
     )
-    from arc.book.open_book import build_portfolio, portfolio_names
+    from arc.book.open_book import build_portfolio, held_portfolio, portfolio_names
     from arc.book.pricing import limit_price
     from arc.budget.orders import current_budget, tier_settings
     from arc.execution.ladder import Regated, RegateResult
     from arc.gate.band import regate_move_ok
     from arc.gate.halt import HaltSwitch, evaluate_with_halt
-    from arc.gate.rules import grid_for, price_band
+    from arc.gate.rules import close_limit, grid_for, price_band
     from arc.gate.rules import proposal_hash as hash_proposal
     from arc.gate.token import gate_secret, issue_token
     from arc.live_inputs import missing_betas
@@ -278,8 +296,11 @@ def _run(
         trend=None if closing else market_trend(conn, gs, now=now),  # D131 (E28.2)
     )
     st = priced.structure.model_copy(update={"sleeve": proposal.structure.sleeve})
-    limit = limit_price(Decimal(st.net_debit_credit), grid_for(st.legs, snap, gs))
-    band = price_band(st.legs, limit, snap, gs, max_steps=close_max_steps)
+    grid = grid_for(st.legs, snap, gs)
+    limit = limit_price(Decimal(st.net_debit_credit), grid)
+    if closing:
+        limit = close_limit(limit, st.legs, grid)
+    band = price_band(st.legs, limit, snap, gs, max_steps=close_max_steps, closing=closing)
     move = {
         "approved_band_lo": str(approved.lo),
         "approved_band_hi": str(approved.hi),
@@ -308,15 +329,19 @@ def _run(
         live_gate_met=live_gate_status(conn, gs, now=fetched),
         live_opens_today=live_opens_today(conn, gs, now=fetched, exclude_proposal_hash=own),
     )
-    portfolio = build_portfolio(
-        conn,
-        positions,
-        market,
-        now=now,
-        wash_sale_days=gs.wash_sale_days,
-        r=gs.scanner_risk_free_rate,
-        spot_max_spread_pct=gs.spot_max_spread_pct,
-        exclude_reserved=own,  # D116: the order being re-gated is not its own deployed
+    portfolio = (
+        held_portfolio(conn, positions, now=now)  # D218: a close never values the book
+        if closing
+        else build_portfolio(
+            conn,
+            positions,
+            market,
+            now=now,
+            wash_sale_days=gs.wash_sale_days,
+            r=gs.scanner_risk_free_rate,
+            spot_max_spread_pct=gs.spot_max_spread_pct,
+            exclude_reserved=own,  # D116: the order being re-gated is not its own deployed
+        )
     )
     if not closing:  # E29.6b: live never re-checks a cap on the default beta 1.0
         no_beta = missing_betas(conn, [root, *portfolio_names(portfolio)], day)

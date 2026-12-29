@@ -147,7 +147,11 @@ hermes/monitoring/install.sh           # install or refresh the agent
 
 **An unknown order** (sent, but no clear answer) is looked up by client id. It is never resent and never assumed to have failed.
 
-**Close quotes.** A close needs usable quotes: age up to 60 s, legs within 30 s of each other, spread up to 10% or $0.10, and a price that fits neighbouring strikes. Otherwise nothing is sent and the next check tries again. Look for `exit:quote_unusable` in the journal. E34.3 loosens this, because a wide quote once blocked a losing exit.
+**Close quotes (D218).** A close needs a quote for each held leg, at most 60 s old. A leg to buy back needs an ask; a long leg with no bid counts as zero. Wide spreads, legs more than 30 s apart and a price off the strike curve are only warnings, kept in the close's journal row.
+
+Without a usable quote nothing is sent. The owner gets an alert on the first try and about every 30 minutes, and `exits.mandatory` starts `arc routines exit-retry`, which re-runs the exit chain every minute until the close is proposed, a full stop is set or the session ends. Look for `exit:quote_unusable` in the journal and `retry:close_quote` in the routine runs.
+
+A close starts at the mid and steps to the full spread, up to the spread width plus one price step per leg. An opens-only halt does not stop exits. A full stop does.
 
 **Order budget.** 200 option orders a day for each account: careful from 100, no opens from 175. `.venv/bin/arc budget status` shows the count.
 

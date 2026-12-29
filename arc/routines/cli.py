@@ -94,6 +94,15 @@ def add_routines_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]
     rc.add_argument("--no-slack", action="store_true")
     rc.add_argument("--lock-dir", default=str(DEFAULT_LOCK_DIR))
 
+    er = rsub.add_parser(
+        "exit-retry",
+        help="D218: re-run the exit chain every minute while a close has no usable quote "
+        "(spawned by exits.mandatory)",
+    )
+    _common(er)
+    er.add_argument("--no-slack", action="store_true")
+    er.add_argument("--lock-dir", default=str(DEFAULT_LOCK_DIR))
+
     h = rsub.add_parser("history", help="Recent routine runs")
     _common(h)
     h.add_argument("--job", default=None)
@@ -489,6 +498,32 @@ def _run_claimed(args: argparse.Namespace) -> int:
     return 1 if any(o.status == "failed" for o in outcomes) else 0
 
 
+def _exit_retry(args: argparse.Namespace) -> int:
+    """D218: the one-minute retry child of ``exits.mandatory`` (see arc.positions.retry)."""
+    from arc.monitoring import correlation
+    from arc.monitoring.logs import configure
+    from arc.positions.retry import RETRY_JOB, RETRY_LOCK, retry_closes
+    from arc.routines.locks import LockBusyError
+    from arc.utils.calendar import now_et
+
+    configure(_load(args).monitoring.log, base_dir=_db_dir(args))
+    conn = _conn(args)
+    disp = _dispatcher(args, conn)
+    disp.quiet = True  # only alerts and proposals reach Slack, not a summary every minute
+
+    def run_chain(now: _dt.datetime) -> object:
+        return disp.run_job(RETRY_JOB, now, reason="retry:close_quote", now=now)
+
+    try:
+        with correlation.bind(**correlation.from_env()), disp.locks.hold(RETRY_LOCK):
+            runs = retry_closes(conn, run_chain, clock=now_et, sleep=time.sleep)
+    except LockBusyError:
+        _write("exit retry already running")
+        return 0
+    _write(f"exit retry: {runs} run(s)")
+    return 0
+
+
 def _simulate(args: argparse.Namespace, now: _dt.datetime, since: _dt.datetime | None) -> int:
     """``tick --dry-run --step 5m``: what each cron tick in ``(since, now]`` would run.
 
@@ -611,6 +646,9 @@ def run_routines(args: argparse.Namespace) -> int:
 
     if cmd == "run-claimed":
         return _run_claimed(args)
+
+    if cmd == "exit-retry":
+        return _exit_retry(args)
 
     if cmd == "history":
         from arc.routines.runs import RoutineRunRepo

@@ -39,6 +39,7 @@ __all__ = [
     "book_underlyings",
     "build_portfolio",
     "deployed_book_max_loss",
+    "held_portfolio",
     "open_entry_dtes",
     "opened_today_symbols",
     "portfolio_names",
@@ -178,6 +179,32 @@ def book_underlyings(
 def portfolio_names(portfolio: Portfolio) -> list[str]:
     """D131 (E28.5): the open names a gate ``Portfolio`` carries (positions + in flight)."""
     return [p.underlying for p in portfolio.positions] + list(portfolio.reserved_underlyings)
+
+
+def held_portfolio(
+    conn: sqlite3.Connection, positions: Sequence[BrokerPosition], *, now: _dt.datetime
+) -> Portfolio:
+    """D218: the portfolio a *close* is gated against: held contracts, and what opened today.
+
+    No market data: no spot, IV, Greeks, beta or wash-sale read. The gate's closing rules
+    read only ``legs`` (a close may only reduce a held leg) and ``opened_today`` (the
+    day-trade rule), so valuing the rest of the book could only stop an exit, as one
+    missing IV did. Never gate an open against it. Raises :class:`PortfolioError` on
+    unreadable broker legs.
+    """
+    from arc.reconcile.attribution import broker_legs
+
+    try:
+        legs, _ = broker_legs(positions)
+    except ValueError as exc:
+        raise PortfolioError(str(exc)) from exc
+    held: dict[str, int] = defaultdict(int)
+    for leg in legs:
+        held[leg.occ_symbol] += leg.qty
+    return Portfolio(
+        legs=dict(held),
+        opened_today=frozenset(opened_today_symbols(conn, now.astimezone(ET).date())),
+    )
 
 
 def build_portfolio(

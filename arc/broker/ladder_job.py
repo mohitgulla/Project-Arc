@@ -267,19 +267,31 @@ def priced_at_of(conn: sqlite3.Connection, proposal_hash: str) -> _dt.datetime |
 
 
 def fresh_mid_of(
-    market: MarketDataProvider, proposal: Proposal, *, as_of: _dt.date, r: float
+    market: MarketDataProvider,
+    proposal: Proposal,
+    *,
+    as_of: _dt.date,
+    r: float,
+    close_ticks: TickRules | None = None,
 ) -> Callable[[], Decimal | None]:
     """A thunk that re-prices the proposal's legs at the current mid (D34 freshness).
 
     Uses :func:`arc.book.pricing.price_structure` with ``require_iv=False``: an
-    execution needs mids only. ``None`` when any leg has no usable quote.
+    execution needs mids only. ``None`` when any leg has no usable quote. *close_ticks*
+    (the settings' tick rules) marks a close: D218 pricing, held at the close's cap.
     """
-    from arc.book.pricing import price_structure
+    from arc.book.pricing import price_close_legs, price_structure
+    from arc.gate.rules import close_limit
+    from arc.gate.ticks import legs_grid
 
     legs = [(leg.occ_symbol, leg.side, leg.ratio) for leg in proposal.structure.legs]
 
     def _mid() -> Decimal | None:
         try:
+            if close_ticks is not None:
+                st = price_close_legs(market, legs, as_of=as_of).structure
+                mid = Decimal(st.net_debit_credit)
+                return close_limit(mid, st.legs, legs_grid(st.legs, close_ticks))
             priced = price_structure(market, legs, as_of=as_of, r=r, require_iv=False)
         except LookupError as exc:
             log.warning("broker.reprice_no_quote", error=str(exc))
@@ -336,14 +348,23 @@ def broker_execute(
     quotes = regate = None
     approval = approval_record(ctx.conn, phash)
     if market is not None:
+        close_ticks = ctx.settings.ticks if kind == "close" else None  # D218 pricing
         fresh_mid = fresh_mid_of(
-            market, proposal, as_of=clock().date(), r=ctx.settings.scanner_risk_free_rate
+            market,
+            proposal,
+            as_of=clock().date(),
+            r=ctx.settings.scanner_risk_free_rate,
+            close_ticks=close_ticks,
         )
         if ctx.settings.execution_regate_max > 0:  # D101: between-step check + re-gate
             from arc.broker.regate import quote_reader, regater
 
             quotes = quote_reader(
-                market, proposal, clock=clock, r=ctx.settings.scanner_risk_free_rate
+                market,
+                proposal,
+                clock=clock,
+                r=ctx.settings.scanner_risk_free_rate,
+                close_ticks=close_ticks,
             )
             regate = regater(
                 conn=ctx.conn,

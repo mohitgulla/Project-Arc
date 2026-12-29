@@ -96,10 +96,16 @@ def _eod(ctx: JobContext) -> bool:
     return ctx.now.astimezone(ET).time() >= eod_from
 
 
-def _book(ctx: JobContext, env: PipelineEnv) -> tuple[Any, AccountSnapshot, Portfolio, HaltSwitch]:
-    """Account, gate account snapshot (halt stamped), portfolio, halt switch."""
+def _book(
+    ctx: JobContext, env: PipelineEnv, *, closing: bool = False
+) -> tuple[Any, AccountSnapshot, Portfolio, HaltSwitch]:
+    """Account, gate account snapshot (halt stamped), portfolio, halt switch.
+
+    *closing* (D218): the portfolio is the held legs only, with no market data. Never gate
+    an open against it.
+    """
     from arc.book.account import account_baseline, account_snapshot
-    from arc.book.open_book import build_portfolio
+    from arc.book.open_book import build_portfolio, held_portfolio
     from arc.book.order_budget import read_budget
     from arc.book.run import account_inputs
     from arc.gate.halt import HaltSwitch
@@ -107,14 +113,18 @@ def _book(ctx: JobContext, env: PipelineEnv) -> tuple[Any, AccountSnapshot, Port
 
     settings = ctx.settings
     info, positions = account_inputs(ctx, env)
-    portfolio = build_portfolio(
-        ctx.conn,
-        positions,
-        env.market,
-        now=ctx.now,
-        wash_sale_days=settings.wash_sale_days,
-        r=settings.scanner_risk_free_rate,
-        spot_max_spread_pct=settings.spot_max_spread_pct,
+    portfolio = (
+        held_portfolio(ctx.conn, positions, now=ctx.now)
+        if closing
+        else build_portfolio(
+            ctx.conn,
+            positions,
+            env.market,
+            now=ctx.now,
+            wash_sale_days=settings.wash_sale_days,
+            r=settings.scanner_risk_free_rate,
+            spot_max_spread_pct=settings.spot_max_spread_pct,
+        )
     )
     switch = HaltSwitch(HaltRepo(ctx.conn), now=ctx.now)
     # D32: closes are charged against the full daily cap (the gate's order_budget rule).
@@ -215,7 +225,14 @@ def evaluate(ctx: JobContext, env: PipelineEnv, *, exit_cfg: ExitConfig | None =
     """Review every open structure; write one ``position_review`` per position."""
     from arc.book.exit_ev import regime_realized_vol
     from arc.control.effective import cost_model, exit_config
-    from arc.execution.exits import exit_pending, price_close
+    from arc.execution.exits import (
+        clear_quote_block,
+        close_allowed,
+        close_unpriced,
+        exit_pending,
+        price_close,
+    )
+    from arc.positions.exit_case import MANDATORY_KINDS
     from arc.positions.marks import stored_peak_pnl
     from arc.store.execution import OpenStructureRepo
 
@@ -227,13 +244,14 @@ def evaluate(ctx: JobContext, env: PipelineEnv, *, exit_cfg: ExitConfig | None =
     rows = OpenStructureRepo(ctx.conn).list_open()
     lines: list[str] = []
     errors: list[str] = []
+    alerts: list[str] = []
     signals: Counter[str] = Counter()
     reviewed = 0
     for row in rows:
         t = str(row["ticker"])
         st = Structure.model_validate_json(row["structure_json"])
         try:
-            priced = price_close(env.market, st, as_of=today, r=settings.scanner_risk_free_rate)
+            priced = price_close(env.market, st, as_of=today)
             mids = {k: float(c.mid) for k, c in priced.contracts.items() if c.mid is not None}
             review = review_position(
                 structure_id=str(row["id"]),
@@ -265,6 +283,24 @@ def evaluate(ctx: JobContext, env: PipelineEnv, *, exit_cfg: ExitConfig | None =
         except (LookupError, ValueError) as exc:
             errors.append(f"{t}: cannot review ({exc})")
             log.warning("positions.review_failed", ticker=t, structure_id=row["id"], error=str(exc))
+            # D218: no quote, so no exit rule can run. Count it like a blocked close: the
+            # alert is throttled there and exits.mandatory starts the one-minute retry.
+            allowed, _window = close_allowed(row, cfg.positions.expiry_guard, ctx.clock())
+            if isinstance(exc, LookupError) and allowed and not exit_pending(ctx.conn, row):
+                blocked = close_unpriced(
+                    ctx.conn,
+                    row=row,
+                    error=exc,
+                    settings=settings,
+                    now=ctx.clock(),
+                    persona=JournalPersona.QUANT,
+                    run_id=ctx.run_id,
+                    fired="review",
+                )
+                if blocked.alert:
+                    alerts.append(blocked.alert)
+            else:
+                alerts.append(errors[-1])
             continue
         ctx.record_input(
             f"marks:{row['id']}",
@@ -277,6 +313,9 @@ def evaluate(ctx: JobContext, env: PipelineEnv, *, exit_cfg: ExitConfig | None =
             ctx.write("position_review", str(row["id"]), review)
         reviewed += 1
         sig = review.signal
+        if not any(s.kind in MANDATORY_KINDS for s in review.signals):
+            # Priced, and no required close: end any one-minute retry of this position.
+            clear_quote_block(ctx.conn, str(row["id"]))
         if sig is not None:
             signals[sig.kind.value] += 1
         lines.append(
@@ -295,7 +334,7 @@ def evaluate(ctx: JobContext, env: PipelineEnv, *, exit_cfg: ExitConfig | None =
             **{f"signal_{k}": v for k, v in signals.items()},
             "errors": len(errors),
         },
-        notice="; ".join(errors),
+        notice="; ".join(alerts),
     )
 
 
@@ -325,7 +364,13 @@ def _close_on_signals(ctx: JobContext, env: PipelineEnv, kinds: frozenset[Signal
     The first signal of a review inside *kinds* is the one closed on.
     """
     from arc.control.effective import exit_config
-    from arc.execution.exits import close_allowed, exit_pending, price_close, propose_close
+    from arc.execution.exits import (
+        close_allowed,
+        close_unpriced,
+        exit_pending,
+        price_close,
+        propose_close,
+    )
     from arc.store.execution import OpenStructureRepo
 
     settings = ctx.settings
@@ -340,7 +385,7 @@ def _close_on_signals(ctx: JobContext, env: PipelineEnv, kinds: frozenset[Signal
     if not flagged:
         return JobResult(summary="no exit signals", metrics={"signals": 0, "proposed": 0})
     secret = _gate_secret(ctx, env)
-    info, account, portfolio, switch = _book(ctx, env)
+    info, account, portfolio, switch = _book(ctx, env, closing=True)
     if switch.is_halted():
         return JobResult(
             summary=f"halted: {len(flagged)} exit signal(s) not proposed",
@@ -366,11 +411,22 @@ def _close_on_signals(ctx: JobContext, env: PipelineEnv, kinds: frozenset[Signal
         sig = fired[rv.structure_id]
         st = Structure.model_validate_json(row["structure_json"])
         try:
-            priced = price_close(
-                env.market, st, as_of=_today(ctx), r=settings.scanner_risk_free_rate
-            )
+            priced = price_close(env.market, st, as_of=_today(ctx))
         except (LookupError, ValueError) as exc:
-            errors.append(f"{rv.ticker}: cannot price close ({exc})")
+            blocked = close_unpriced(
+                ctx.conn,
+                row=row,
+                error=exc,
+                settings=settings,
+                now=now,
+                persona=JournalPersona.QUANT,
+                run_id=ctx.run_id,
+                fired=sig.kind.value,
+            )
+            quote_blocked += 1
+            errors.append(blocked.line)
+            if blocked.alert:
+                alerts.append(blocked.alert)
             continue
         res = propose_close(
             ctx.conn,
@@ -394,7 +450,7 @@ def _close_on_signals(ctx: JobContext, env: PipelineEnv, kinds: frozenset[Signal
         )
         if res.alert:
             alerts.append(res.alert)
-        if res.proposal_hash is None:  # E6.2a: quotes unusable; the next tick retries
+        if res.proposal_hash is None:  # E6.2a: quotes unusable; retried in a minute (D218)
             quote_blocked += 1
             errors.append(res.line)
             continue
@@ -949,9 +1005,15 @@ def exits_mandatory(ctx: JobContext, env: PipelineEnv) -> JobResult:
     (profit target, time-adjusted target, remaining-EV floor) are left to the
     Research exit path. Gate ``closing=True``, band, token, approval card, one
     attempt per structure per ET day, nothing while an exit is pending: running it
-    in both the 10-min and the 30-min chain is idempotent. Halted: nothing proposed (today's rule).
+    in both the 10-min and the 30-min chain is idempotent. An opens-only halt changes
+    nothing here; under a full stop nothing is proposed.
+
+    D218: a position without a usable quote starts the one-minute retry
+    (:func:`arc.positions.retry.start_retry`).
     """
+    from arc.execution.exits import quote_blocked
     from arc.positions.exit_case import MANDATORY_KINDS
+    from arc.positions.retry import start_retry
     from arc.slack.digests import exits_mandatory_summary
 
     res = _close_on_signals(ctx, env, MANDATORY_KINDS)
@@ -972,6 +1034,8 @@ def exits_mandatory(ctx: JobContext, env: PipelineEnv) -> JobResult:
         res.notice = "; ".join([n for n in (res.notice, *sweep.alerts) if n])
     if any(sweep.metrics.values()):
         res.metrics["expiry_guard"] = sweep.metrics
+    if env.mint_tokens and quote_blocked(ctx.conn):
+        res.metrics["quote_retry"] = start_retry(ctx)
     return res
 
 

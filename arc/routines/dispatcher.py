@@ -298,6 +298,7 @@ class Dispatcher:
         self.last_loop_wall_ms: int | None = None  # D63: the latest loop chain's wall time
         # E5.2b: fresh wall clock handed to steps (None = the tick's frozen ``now``).
         self._clock = clock
+        self.quiet = False  # D218: the exit retry posts notices, no per-run summaries
         self._manifest_alerted = False
         self._loop_root_ts: str | None = None  # D36: set while a loop chain's root is open
         self._loop_no_change = (
@@ -1718,7 +1719,9 @@ class Dispatcher:
         if in_loop_thread and run.step_index == 0:
             # D36 thread item 1: the Scalp context Research read, before its own card.
             posts.append(self._post_scalp_context(now, ctx))
-        if notify is Notify.QUIET:
+        if self.quiet:  # D218: notices only
+            log.info("routines.quiet", job=run.job, run_id=run.run_id, summary=summary)
+        elif notify is Notify.QUIET:
             new_docs = result.metrics.get("new_docs")
             self.heartbeats.queue_source(
                 run.job, summary, new_docs=new_docs if isinstance(new_docs, int) else None
