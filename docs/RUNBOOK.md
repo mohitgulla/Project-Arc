@@ -34,7 +34,7 @@ Old detail is in `docs/archive/2026-12/OPS.md`. Code comments that say "OPS §5.
 ## 2. Setup
 
 ```
-uv sync --all-extras          # Python 3.12, from uv.lock
+uv sync --locked              # Python 3.12, from uv.lock (add --extra ml only for ML work)
 make check                    # lock, lint, format, audit, tests
 make web                      # Tower web app (Node 22.12 or newer)
 ```
