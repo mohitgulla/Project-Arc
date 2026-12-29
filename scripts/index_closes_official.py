@@ -54,8 +54,9 @@ START, END = dt.date(2018, 6, 1), HOLDOUT_START - dt.timedelta(days=1)
 #: The exchange each ETF is listed on, as the tape writes it (Arca; Nasdaq is T or Q).
 LISTED_ON = {"SPY": "P", "QQQ": "TQ", "IWM": "P"}
 #: Conditions that keep a trade from setting the tape's last price: out of hours, late, odd lot,
-#: average or derived price and the like. "9" is a corrected close, "M" the official one.
-NOT_LAST = frozenset("BCHIMNPQRTUVWZ4790")
+#: average or derived price and the like. "M", an exchange's official close, does not set it. "9",
+#: the listing exchange's corrected close, does; SPY has it since 2021-04.
+NOT_LAST = frozenset("BCHIMNPQRTUVWZ47")
 ALPACA = "https://data.alpaca.markets/v2/stocks/"
 PAUSE_S = 0.35  # 200 requests a minute
 CENT = 0.0101

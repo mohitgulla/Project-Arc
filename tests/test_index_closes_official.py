@@ -131,6 +131,8 @@ def test_last_price_skips_trades_that_cannot_set_it() -> None:
     regular = [trade(10.0, "@"), trade(11.0, " ", "6", "X"), trade(12.0, " ", "T")]
     assert script.last_price(regular) == 11.0
     assert script.last_price([*regular, trade(13.0, " ", "I"), trade(9.0, " ", "M")]) == 11.0
+    # The corrected close of the listing exchange does set it.
+    assert script.last_price([*regular, trade(10.5, " ", "9")]) == 10.5
     assert script.last_price([trade(1.0, "U")]) is None
 
 

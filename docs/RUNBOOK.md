@@ -241,6 +241,7 @@ hermes/watcher/install.sh                    # after a change to arc/watcher, ar
   - A script that shows a new version's outcome must log it too (`TrialLog.register`).
 - **Sealed years** (D200): `--validation` reads 2010-2019 and `--holdout` 2024+. Both need `sealed_read` in the spec (years, strategy, the owner's approval), and the spec must be on `origin/main`. At most three strategies read 2010-2019, one spec each. `descriptive: true` is counted, cannot pass and takes none of the three.
 - **Never pass `--holdout`.** Only E30.7 may, once, after the owner writes "holdout ok".
+- **Closes** (D219): put `closes: official` in every new 2020-2023 spec. Without it a study reads the old closes, which are wrong on many days of 2018-2022.
 - Results go to `data/backtest/index/`. Keep `trades.parquet` out of git, because it holds derived prices.
 - Write the result in `docs/RESEARCH/<study>.md` and add one paragraph to `docs/RESEARCH.md`.
 

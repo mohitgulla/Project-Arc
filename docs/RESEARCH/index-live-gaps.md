@@ -162,7 +162,8 @@ comes from the strike list, not from the rule.
 - The market's move is removed with the entry delta only. For the early close it uses the move up to
   that day.
 - 4 late-2023 weeks are skipped because they settle in 2024. The rules passed in 3 of them.
-- **Some stored SPY closes of 2018-2022 are wrong** (found in E33.4, open as E33.9). They set the held
+- **Some stored SPY closes of 2018-2022 are wrong** (found in E33.4). E33.9 reran the held $5 trade
+  with correct ones: +6.10 instead of +6.11 ([report](index-closes-official.md)). They set the held
   trade's settlement and the market-move adjustment, not the option prices of the early close. On the
   entry and exit days of the rule-filtered $5 trades, about a third are off by more than $0.01. The
   largest gap is $1.15, and at most $0.19 on the days of the two trades in section 4. The effect on
