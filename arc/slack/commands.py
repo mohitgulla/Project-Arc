@@ -1,4 +1,4 @@
-"""The one parser of the stop and resume commands (E34.4, D219).
+"""The one parser of the stop and resume commands (E34.4, D220).
 
 Pure text in, result out; nothing is changed here. The ``arc-halt`` gateway plugin only
 spots that a message starts with one of these words and hands the whole text to

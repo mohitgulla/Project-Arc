@@ -1,4 +1,4 @@
-"""E34.4 (D219): what a mismatch stops. New opens, and the exits of the position in doubt only."""
+"""E34.4 (D220): what a mismatch stops. New opens, and the exits of the position in doubt only."""
 
 from __future__ import annotations
 

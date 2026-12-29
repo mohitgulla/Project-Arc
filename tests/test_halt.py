@@ -601,7 +601,7 @@ class TestHaltRepoRaw:
 
 
 class TestFrozenPositions:
-    """E34.4 (D219): the positions a halt freezes; only the owner's resume frees them."""
+    """E34.4 (D220): the positions a halt freezes; only the owner's resume frees them."""
 
     def test_frozen_until_the_owner_resumes(self, switch: HaltSwitch, cfg: ArcSettings) -> None:
         rec = switch.halt(

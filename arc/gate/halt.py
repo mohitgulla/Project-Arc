@@ -24,7 +24,7 @@ it survives process restarts. This module owns the *policy*:
   :meth:`HaltSwitch.expire_stale_session_halts` (``cleared_by = arc:session-rollover``),
   and a switch built with ``now`` already ignores it on any later calendar day
   (:func:`daily_loss_expired`). Every other halt kind still needs the owner's resume.
-- E34.4 (D219): a reconcile mismatch halts scope ``opens`` and *freezes* the positions
+- E34.4 (D220): a reconcile mismatch halts scope ``opens`` and *freezes* the positions
   whose holdings are in doubt. A frozen position sends no exit while its halt is active
   (:meth:`HaltSwitch.frozen_reason`); every other exit keeps running.
 
@@ -284,7 +284,7 @@ class HaltSwitch:
         return self.state().opens_blocked
 
     def frozen_reason(self, structure_id: str) -> str | None:
-        """D219: why this position may not be closed now, or ``None``. Fails closed."""
+        """D220: why this position may not be closed now, or ``None``. Fails closed."""
         try:
             return self._repo.frozen().get(structure_id)
         except Exception as exc:  # noqa: BLE001 - unreadable: the position may be in doubt
@@ -320,7 +320,7 @@ class HaltSwitch:
     ) -> HaltRecord:
         """Raise a halt immediately. Anyone may halt; repeated halts stack (all must clear).
 
-        ``scope=HaltScope.OPENS`` (E11.4, D73) stops new opens only. *freeze* (D219):
+        ``scope=HaltScope.OPENS`` (E11.4, D73) stops new opens only. *freeze* (D220):
         ``structure id -> why`` for the positions whose exits stop too. *origin_id*: the
         audit store's id of the same halt (engine store only).
         """
@@ -355,7 +355,7 @@ class HaltSwitch:
         now: dt.datetime,
         run_id: str | None = None,
     ) -> None:
-        """D219: freeze more positions under an active halt (a later mismatch joins it)."""
+        """D220: freeze more positions under an active halt (a later mismatch joins it)."""
         self._repo.freeze(halt_id, positions, at=_to_store(now), run_id=run_id)
 
     def halt_opens_once(
