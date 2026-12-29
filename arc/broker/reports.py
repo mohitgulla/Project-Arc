@@ -16,7 +16,7 @@ __all__ = [
 ]
 
 # ---------------------------------------------------------------------------
-# Broker — order plan for approved proposals (D56: was the Investor; deterministic)
+# Order plan for approved proposals (deterministic)
 # ---------------------------------------------------------------------------
 
 
@@ -44,7 +44,7 @@ class BrokerPlan(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Broker reconcile — daily journal, anomalies, lessons (D56: was the Auditor)
+# Reconcile — daily journal, anomalies, lessons
 # ---------------------------------------------------------------------------
 
 
