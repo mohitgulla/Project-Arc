@@ -140,7 +140,7 @@ hermes/monitoring/install.sh           # install or refresh the agent
 **After a mismatch halt**
 
 1. `.venv/bin/arc reconcile --no-halt` shows `mismatches` and `notices` without a new halt.
-2. List the day's broker orders with their client ids. `arc2.` is Arc's prefix and `test.` is the tests'.
+2. List the day's broker orders with their client ids. `arc2.` is Arc's prefix, `arc3.<strategy>.v<version>.` is an order of the rules engine, and `test.` is the tests'.
 3. Close stray legs by hand in the broker's dashboard, never through Arc.
 4. Run step 1 again. `position_*` mismatches must be gone. Today's stray fills keep showing until midnight ET.
 5. The owner clears the halt.
