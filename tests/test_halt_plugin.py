@@ -11,6 +11,8 @@ from typing import Any
 
 import pytest
 
+from arc.slack.commands import parse_command
+
 PLUGIN = Path(__file__).resolve().parent.parent / "hermes/plugins/arc-halt/__init__.py"
 
 
@@ -34,21 +36,35 @@ def _no_live_store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        ("!halt", ("halt", "")),
-        ("!HALT vol spike", ("halt", "vol spike")),
-        ("<@U0C4UH9TT5X> !halt now", ("halt", "now")),
-        ("/halt", ("halt", "")),
-        ("!resume", ("resume", "")),
-        ("<@U0C4UH9TT5X> /resume", ("resume", "")),
-        ("!halting", None),
+        ("!halt", "!halt"),
+        ("!HALT vol spike", "!HALT vol spike"),
+        ("<@U0C4UH9TT5X> !halt now", "!halt now"),
+        ("/halt", "!halt"),
+        ("/stop opens", "!stop opens"),
+        ("<@U0C4UH9TT5X> /stop all: vol", "!stop all: vol"),
+        ("!stopall", "!stopall"),
+        ("!resume", "!resume"),
+        ("<@U0C4UH9TT5X> /resume", "!resume"),
+        ("!halting", "!halting"),
+        ("/stopwatch", None),
+        ("/resume-all", None),
         ("please !halt", None),
         ("!arc", None),
         ("", None),
         (None, None),
     ],
 )
-def test_parse(text: str | None, expected: tuple[str, str] | None) -> None:
-    assert plugin.parse(text) == expected
+def test_command_text(text: str | None, expected: str | None) -> None:
+    """The plugin takes exactly what Arc's parser takes, and does not change its meaning."""
+    assert plugin.command_text(text) == expected
+    direct = parse_command(text or "")
+    assert (direct is None) == (expected is None)
+    if direct is not None and expected is not None:
+        passed_on = parse_command(expected)
+        assert passed_on is not None
+        assert (passed_on.verb, passed_on.reason, passed_on.unclear) == (
+            direct.verb, direct.reason, direct.unclear,
+        )  # fmt: skip
 
 
 class _Adapter:
@@ -96,6 +112,24 @@ def test_hook_handles_halt_and_skips_agent(monkeypatch: pytest.MonkeyPatch) -> N
     assert ad.sent == [("C1", "🛑 *HALT* ok", "222.2", {"thread_id": "111.1"})]
 
 
+@pytest.mark.parametrize(("text", "skips"), [("/stop", False), ("/stop opens", True)])
+def test_a_bare_stop_also_reaches_hermes(
+    monkeypatch: pytest.MonkeyPatch, text: str, skips: bool
+) -> None:
+    """Hermes uses a bare `!stop` to interrupt its agent. Arc stops, then Hermes does too."""
+    calls: list[str] = []
+
+    def fake_run(argv, **kw):  # noqa: ANN001, ANN003, ANN202
+        calls.append(argv[-1])
+        return subprocess.CompletedProcess(argv, 0, stdout="stopped", stderr="")
+
+    monkeypatch.setattr(plugin.subprocess, "run", fake_run)
+    ev, ad = _event(text), _Adapter()
+    result = asyncio.run(plugin.on_pre_gateway_dispatch(event=ev, gateway=_gateway(ad, ev)))
+    assert (result is not None) is skips
+    assert calls == [text.replace("/", "!")] and len(ad.sent) == 1
+
+
 def test_hook_ignores_other_text_and_platforms(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(plugin.subprocess, "run", lambda *a, **k: pytest.fail("ran"))
     ad = _Adapter()
@@ -113,13 +147,13 @@ def test_cli_failure_reported(monkeypatch: pytest.MonkeyPatch) -> None:
         "run",
         lambda argv, **k: subprocess.CompletedProcess(argv, 1, stdout="", stderr="boom"),
     )
-    assert "failed (exit 1)" in plugin.run_arc("halt", "", "U1")
+    assert "failed (exit 1)" in plugin.run_arc("!halt", "U1")
 
     def raise_(*a: object, **k: object) -> None:
         raise subprocess.TimeoutExpired("arc", 20)
 
     monkeypatch.setattr(plugin.subprocess, "run", raise_)
-    assert "use `arc halt` on the host" in plugin.run_arc("halt", "", "U1")
+    assert "not known what was changed" in plugin.run_arc("!halt", "U1")
 
 
 def test_register() -> None:
@@ -145,7 +179,7 @@ def test_arc_subprocess_gets_a_clean_python_env(monkeypatch: pytest.MonkeyPatch)
         return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
 
     monkeypatch.setattr(plugin.subprocess, "run", fake_run)
-    assert plugin.run_arc("halt", "test", "U0OWNER001") == "ok"
+    assert plugin.run_arc("!halt test", "U0OWNER001") == "ok"
     env = seen["env"]
     assert not {"PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV"} & set(env)
     assert env["ARC_ENV"] == "paper"
@@ -162,10 +196,10 @@ def test_live_store_gets_the_command_too(monkeypatch: pytest.MonkeyPatch, tmp_pa
 
     monkeypatch.setattr(plugin.subprocess, "run", fake_run)
     monkeypatch.setenv("ARC_ENV", "paper")
-    assert plugin.run_arc("halt", "x", "U1") == "ok-1" and envs == ["paper"]
+    assert plugin.run_arc("!halt x", "U1") == "ok-1" and envs == ["paper"]
     live = tmp_path / "arc-live.db"
     live.write_text("")
     monkeypatch.setattr(plugin, "_LIVE_STORE", live)
     envs.clear()
-    assert plugin.run_arc("halt", "x", "U1") == "ok-1\n🔴 LIVE: ok-2"
+    assert plugin.run_arc("!halt x", "U1") == "ok-1\n🔴 LIVE: ok-2"
     assert envs == ["paper", "live"]

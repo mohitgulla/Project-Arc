@@ -4104,6 +4104,12 @@ export interface components {
             /** Run Id */
             run_id?: string | null;
             /**
+             * Scope
+             * @description opens = exits still run; all = nothing trades
+             * @default all
+             */
+            scope: string;
+            /**
              * Trades
              * @description Proposals created while the halt was in force
              */
@@ -7934,6 +7940,11 @@ export interface components {
             halt?: components["schemas"]["HaltView"] | null;
             /** Halted */
             halted: boolean;
+            /**
+             * Halts
+             * @description E34.4: every active halt, newest first
+             */
+            halts?: components["schemas"]["HaltView"][];
             /** Health At */
             health_at?: string | null;
             /** Health Status */

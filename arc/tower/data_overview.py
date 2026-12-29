@@ -148,6 +148,9 @@ class StatusSection(BaseModel):
 
     halted: bool
     halt: HaltView | None = Field(default=None, description="Most recent active halt")
+    halts: list[HaltView] = Field(
+        default_factory=list, description="E34.4: every active halt, newest first"
+    )
     active_halts: int = 0
     opens_only: bool = Field(
         default=False,
@@ -1427,6 +1430,7 @@ def _status(
     return StatusSection(
         halted=bool(active),
         halt=active[0] if active else None,
+        halts=active,
         active_halts=len(active),
         opens_only=bool(active) and all(h.scope == "opens" for h in active),
         tick_at=parse_ts(tick["at"]) if tick else None,

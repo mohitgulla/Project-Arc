@@ -6275,7 +6275,11 @@ def _propose_exits(ctx: JobContext, env: PipelineEnv) -> JobResult:
                 swap_id, status="closing", now=ctx.now, close_proposal_hash=res.proposal_hash
             )
             if res.proposal_hash is None:
-                _cancel(ctx, swaps.get(swap_id) or {}, "close quotes unusable")
+                _cancel(
+                    ctx,
+                    swaps.get(swap_id) or {},
+                    "position frozen by a halt" if res.frozen else "close quotes unusable",
+                )
             elif not res.passed:
                 _cancel(ctx, swaps.get(swap_id) or {}, "close failed the gate")
         if res.proposal_hash is None:  # E6.2a: quotes unusable; the next loop retries

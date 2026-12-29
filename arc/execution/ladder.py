@@ -329,6 +329,7 @@ class LadderContext:
     heartbeat: Callable[[], None] | None = None
     stale_detail: str = ""
     closing: bool = False  # E11.4 (D73): a close passes an opens-only halt
+    structure_id: str | None = None  # E34.4: the position a close takes off (may be frozen)
 
     @property
     def orders(self) -> OrderRepo:
@@ -483,6 +484,7 @@ def _attempt(c: _Ctx, step: int, price: Decimal, regate: int = 0) -> tuple[Attem
             now=c.clock(),
             halt=c.halt,
             closing=c.closing,
+            structure_id=c.structure_id,
             step=step,
             limit_price=price,
         )
@@ -936,6 +938,7 @@ def execute(
         heartbeat=heartbeat,
     )
     c.closing = kind == "close"
+    c.structure_id = structure_id if c.closing else None
     on = config.execution_regate_max > 0 and quotes is not None and regate is not None
     try:
         return _execute(

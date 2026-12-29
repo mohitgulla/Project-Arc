@@ -10,13 +10,15 @@ Old detail is in `docs/archive/2026-12/OPS.md`. Code comments that say "OPS §5.
 
 | Want | Slack | Shell |
 |---|---|---|
-| Stop everything, exits included | `!halt <reason>` | `.venv/bin/arc halt --actor <owner id> --reason "<why>"` |
-| Stop new opens only | - | the same with `--scope opens` |
+| Stop everything, exits included | `!stop all <reason>` (or `!halt`) | `.venv/bin/arc halt --actor <owner id> --reason "<why>"` |
+| Stop new trades, let exits run | `!stop opens` or `!stop opens: <reason>` | the same with `--scope opens` |
 | See active halts | - | `.venv/bin/arc halt-status` (exit 0 = not halted) |
 | Clear halts (**owner only**) | `!resume` | `.venv/bin/arc resume --actor <owner id>` |
 
-- **A full halt also stops exits.** With a position open, prefer `--scope opens` unless you want nothing to trade.
-- Once `data/arc-live.db` exists, `!halt` and `!resume` act on paper and live.
+- **A full stop also stops exits.** With a position open, prefer `!stop opens` unless you want nothing to trade. The reply says whether exits still run.
+- **Each command covers the audit store and the engine's database** (section 13) and reports on each. If one fails, the reply says which one was not stopped or not cleared.
+- Text that starts like a stop, halt or resume command but is unclear counts as `!stop all`, never as a resume. A bare `!stop` also interrupts the Hermes agent.
+- Once `data/arc-live.db` exists, the Slack commands act on paper and live. In live, `!stop all` also cancels Arc's Robinhood orders; `!stop opens` leaves its closing orders working.
 - A worker never clears a halt, not even one that looks wrong.
 
 **Halts Arc raises by itself**
@@ -25,7 +27,7 @@ Old detail is in `docs/archive/2026-12/OPS.md`. Code comments that say "OPS §5.
 |---|---|---|
 | Daily loss, after 2 checks in a row | Opens | At the next session's first tick |
 | Position open too close to expiry, or an assignment | Opens | Owner |
-| Reconcile mismatch | Everything (opens only after E34.4) | Owner |
+| Reconcile mismatch | Opens, and the exits of the positions in doubt (`arc halt-status` lists them) | Owner |
 | Live kill switch | Opens | Owner |
 | Live store has stale paper data | Opens | By itself on the next healthy tick. Fix the paper job it names |
 
@@ -357,7 +359,7 @@ That opens and closes one real SPY **paper** spread, in market hours, one run at
 - `arc engine init` creates the engine's file for the current `ARC_ENV` and copies every active halt from the matching audit store. Running it again only adds halts that are missing.
 - `arc engine status` says whether the engine may start, and lists its halts. It writes nothing.
 - The engine refuses to start while the audit store has an active halt that was never copied, or cannot be read. The fix is `arc engine init`.
-- Until the engine runs, `!halt` and `!resume` act on the audit store only. A halt copied into the engine's file stays there until the owner clears it there too.
+- `!stop`, `!halt`, `!resume` and `arc halt-status` cover both databases. A stop links the engine's row to the audit row, so `arc engine init` does not copy it again. They never create the engine's file. On copies, name both: `--db <copy> --engine-db <copy>`.
 
 **Frozen old system:** git tag `pre-rebuild-2026-12`, with database and board backups in `~/arc-archive/pre-rebuild-2026-12/` (E32.1).
 
