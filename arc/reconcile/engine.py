@@ -31,7 +31,7 @@
    is recorded in ``assignment_shares`` as *expected* until the owner unwinds it
    at the broker; the owner's stock fill is attributed to that row. An exercise
    or assignment raises an *opens-only* halt (``arc:expiry``); anything
-   unclassified stays a mismatch and halts everything (fail closed).
+   unclassified stays a mismatch.
 
 ``scope="intraday"`` (E11.1, D71) checks only step 2, and only for executions
 left ``unconfirmed`` (optionally one proposal): no positions, fills, snapshots,
@@ -42,10 +42,13 @@ adapter has ``order_status_by_client_id``): found = its broker id is recorded an
 it is checked like any other; absent = the broker never took it, so it is
 cancelled locally (``reconcile:resolved``).
 
-Any mismatch (or a broker read failure: we can't prove the books agree) raises a
-halt (``actor = arc:reconcile``) so no new entry is gated until the owner
-``!resume``s; the caller posts the alert. Every outcome is journaled with a
-``reconcile:*`` reason code.
+Any mismatch (or a broker read failure: we can't prove the books agree) raises an
+opens-only halt (``actor = arc:reconcile``) so no new entry is gated until the owner
+``!resume``s; the caller posts the alert. E34.4 (D220): the halt also freezes the
+positions *in doubt*: one whose legs the broker does not hold in full, one that shares a
+contract with it, or one whose own order has an unknown result. They send no exit until
+the owner decides. A position the broker holds in full keeps its exits, whatever else is
+wrong with the books. Every outcome is journaled with a ``reconcile:*`` reason code.
 """
 
 from __future__ import annotations
@@ -194,15 +197,31 @@ class ReconcileReport(BaseModel):
     pnl_snapshot_id: str | None = None
     halted: bool = False
     halt_id: str | None = None
+    halt_scope: str | None = Field(
+        default=None, description="Scope of the halt: opens (exits run) or all (E34.4)"
+    )
+    in_doubt: dict[str, str] = Field(
+        default_factory=dict,
+        description="E34.4: structure id -> why its holdings are in doubt (frozen by the halt)",
+    )
 
     @property
     def clean(self) -> bool:
         return not self.mismatches
 
+    @property
+    def stop_text(self) -> str:
+        """What the halt of this report stops, in words (E34.4)."""
+        if self.halt_scope == "all":
+            return "trading HALTED, exits included"
+        n = len(self.in_doubt)
+        held = f"{n} position(s) in doubt frozen, all other exits still run"
+        return f"new opens HALTED; {held if n else 'exits still run'}"
+
     def summary(self) -> str:
         head = "clean" if self.clean else f"{len(self.mismatches)} mismatch(es)"
         if self.scope == "intraday":
-            stop = "; HALTED" if self.halted else ""
+            stop = f"; {self.stop_text}" if self.halted else ""
             return f"intraday {head}: {self.orders_checked} order(s) checked{stop}"
         pnl = f", day P&L ${self.day_pnl:+,.2f}" if self.day_pnl is not None else ""
         text = (
@@ -217,7 +236,7 @@ class ReconcileReport(BaseModel):
             text += f", {len(self.expiry_events)} assignment/exercise event(s) (opens halted)"
         if self.unwound:
             text += f", {len(self.unwound)} share unwind(s) attributed"
-        return text + ("; HALTED" if self.halted else "")
+        return text + (f"; {self.stop_text}" if self.halted else "")
 
 
 # ---------------------------------------------------------------------------
@@ -307,6 +326,17 @@ def _check_positions(
                 refs=[h.structure_id],
             )
         )
+        # E34.4: this position is in doubt, and so is one that shares a contract with it:
+        # the broker holds too few, and which structure they belong to is only a guess.
+        for other_h in holdings:
+            shared = sorted(set(h.legs) & set(other_h.legs))
+            if other_h is h:
+                why = "the broker does not hold its legs in full"
+            elif shared:
+                why = f"shares {shared[0]} with a position the broker does not hold in full"
+            else:
+                continue
+            report.in_doubt.setdefault(other_h.structure_id, why)
     for sym, qty in att.unattributed.items():
         report.mismatches.append(
             Mismatch(
@@ -512,6 +542,7 @@ def _check_orders(
                 refs=[r["id"], *([bid] if bid else [])],
             )
         )
+        _doubt_order(conn, report, r["proposal_hash"])
     marks = ",".join("?" * len(exec_states))
     for r in conn.execute(
         f"""SELECT e.proposal_hash, e.status, e.detail, p.ticker FROM executions e
@@ -555,6 +586,22 @@ def _check_orders(
                 refs=[phash],
             )
         )
+        _doubt_order(conn, report, phash)
+
+
+def _doubt_order(conn: sqlite3.Connection, report: ReconcileReport, phash: str | None) -> None:
+    """E34.4: an order with an unknown result puts the open position it trades in doubt.
+
+    A close may already have filled; sending it again would open the reverse position.
+    """
+    rows = conn.execute(
+        """SELECT id FROM open_structures
+           WHERE status = 'open' AND (open_proposal_hash = ?1 OR exit_proposal_hash = ?1
+             OR id IN (SELECT structure_id FROM executions WHERE proposal_hash = ?1))""",
+        (phash,),
+    ).fetchall()
+    for r in rows:
+        report.in_doubt.setdefault(r["id"], f"the result of its order {str(phash)[:12]} is unknown")
 
 
 def _local_fills(conn: sqlite3.Connection, day: _dt.date) -> list[dict[str, Any]]:
@@ -767,10 +814,11 @@ def _open_assignment_shares(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 
 def _expected_shares(open_rows: list[dict[str, Any]]) -> dict[str, int]:
+    """Root -> net signed shares; a root whose rows net to 0 expects no position (E34.4)."""
     out: dict[str, int] = defaultdict(int)
     for r in open_rows:
         out[r["root"]] += int(r["qty"])
-    return dict(out)
+    return {root: qty for root, qty in out.items() if qty}
 
 
 def _activities(
@@ -983,9 +1031,10 @@ def _settle_expiry(
                 "payload": {"structure_id": row["id"], "realized_pnl": str(pnl),
                             "settle": str(spot), "close_net": str(cls.close_net)},
             })  # fmt: skip
-        expected[root] = expected.get(root, 0) + cls.shares_net
-        open_shares.append({"root": root, "qty": cls.shares_net, "id": f"asn_{row['id']}",
-                            "basis": str(cls.basis or spot), "unwound_at": None})  # fmt: skip
+        if cls.shares_net:  # E34.4: a worthless expiry leaves no shares, so none are expected
+            expected[root] = expected.get(root, 0) + cls.shares_net
+            open_shares.append({"root": root, "qty": cls.shares_net, "id": f"asn_{row['id']}",
+                                "basis": str(cls.basis or spot), "unwound_at": None})  # fmt: skip
     return still
 
 
@@ -1328,15 +1377,19 @@ def halt_on_mismatch(
 ) -> None:
     """Raise (or join) the ``arc:reconcile`` halt for *report*'s mismatches.
 
-    One active reconcile halt at a time: a second call records the existing one.
+    E34.4 (D220): the halt stops new opens and freezes only the positions in doubt
+    (``report.in_doubt``); every other exit keeps running. One active reconcile halt at a
+    time: a second call records the existing one and freezes its own positions under it.
+    An existing halt keeps its scope.
     """
-    from arc.gate.halt import HaltSwitch
+    from arc.gate.halt import HaltScope, HaltSwitch
     from arc.store.repos import HaltRepo
 
     switch = HaltSwitch(HaltRepo(conn))
     active = [h for h in switch.state().active if h.actor == RECONCILE_ACTOR]
     if active:
-        report.halt_id = active[0].id
+        rec = active[0]
+        switch.freeze(rec.id, report.in_doubt, now=now, run_id=run_id)
     else:
         kinds = sorted({str(m.kind) for m in report.mismatches})
         what = "intraday reconciliation" if report.scope == "intraday" else "reconciliation"
@@ -1346,6 +1399,8 @@ def halt_on_mismatch(
             f"({', '.join(kinds)})",
             now=now,
             run_id=run_id,
+            scope=HaltScope.OPENS,
+            freeze=report.in_doubt,
         )
-        report.halt_id = rec.id
+    report.halt_id, report.halt_scope = rec.id, rec.scope.value
     report.halted = True

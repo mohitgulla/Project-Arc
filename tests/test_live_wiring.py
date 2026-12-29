@@ -300,11 +300,75 @@ def test_halt_cancels_only_arcs_working_orders(fake: FakeRobinhood, tmp_path: Pa
     assert [a["order_id"] for a in _calls(fake, "cancel_option_order")] == ["o-arc"]
 
 
+def test_stop_opens_leaves_closing_orders_working(fake: FakeRobinhood, tmp_path: Path) -> None:
+    """E34.4: exits still run under `!stop opens`, so a working close is not cancelled."""
+    conn = _mem()
+    b = _broker(fake, conn, tmp_path)
+    repo = IntentRepo(conn)
+    for name, effects in {
+        "open": ["open", "open"], "close": ["close", "close"], "mixed": ["close", "open"],
+        "unknown": [],
+    }.items():  # fmt: skip
+        legs = [{"position_effect": e} for e in effects]
+        repo.create(ref_id=f"ref-{name}", mode="live", request={"legs": legs}, now=PRE)
+    orders = [
+        {"id": f"o-{n}", "ref_id": f"ref-{n}", "state": "confirmed"}
+        for n in ("open", "close", "mixed", "unknown")
+    ]
+    fake.tool_answers["get_option_orders"] = _wrap({"orders": orders, "next": None})
+    assert b.cancel_open_orders(opens_only=True) == 3
+    sent = [a["order_id"] for a in _calls(fake, "cancel_option_order")]
+    assert sent == ["o-open", "o-mixed", "o-unknown"]
+
+
+def test_stop_opens_leaves_a_pending_close_approval(fake: FakeRobinhood, tmp_path: Path) -> None:
+    conn = _mem()
+    b = _broker(fake, conn, tmp_path)
+    repo = IntentRepo(conn)
+    for name in ("open", "close"):
+        legs = [{"position_effect": name}]
+        repo.create(ref_id=f"ref-{name}", mode="live", request={"legs": legs}, now=PRE)
+        conn.execute(
+            "UPDATE robinhood_order_intents SET approval_id = ? WHERE ref_id = ?",
+            (f"ap-{name}", f"ref-{name}"),
+        )
+    conn.commit()
+    pending = [
+        {"approval_id": f"ap-{n}", "state": "APPROVAL_STATE_PENDING"}
+        for n in ("open", "close", "owner")
+    ]
+    fake.tool_answers["get_trade_approvals"] = _wrap({"approvals": pending, "next": None})
+    fake.tool_answers["decline_trade_approval"] = _wrap({})
+    assert b.decline_own_pending(opens_only=True) == 1
+    assert [a["approval_id"] for a in _calls(fake, "decline_trade_approval")] == ["ap-open"]
+
+
+@pytest.mark.parametrize(
+    ("text", "want"), [("!stop opens", [True]), ("!stop all", [False]), ("!resume", [])]
+)
+def test_the_slack_command_says_which_orders_to_cancel(
+    text: str, want: list[bool], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from arc import cli
+
+    seen: list[bool] = []
+
+    def cancel(*, opens_only: bool) -> str:
+        seen.append(opens_only)
+        return "Robinhood: done"
+
+    monkeypatch.setattr(cli, "_cancel_live_orders", cancel)
+    monkeypatch.setenv("ARC_ENV", "paper")
+    db = ["--db", str(tmp_path / "a.db"), "--engine-db", str(tmp_path / "none.db")]
+    assert cli.main(["slack-command", "--user", "U1", "--text", text, *db]) == 0
+    assert seen == want
+
+
 def test_cancel_venue_orders_never_raises() -> None:
     from arc.live_safety import cancel_venue_orders
 
     class Boom:
-        def cancel_open_orders(self) -> int:
+        def cancel_open_orders(self, *, opens_only: bool = False) -> int:
             raise RuntimeError("down")
 
     assert "FAILED" in cancel_venue_orders(Boom())

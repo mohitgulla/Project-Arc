@@ -26,14 +26,22 @@ class TradingHaltedError(RuntimeError):
     """Execution refused: the kill switch / daily halt is active (or unreadable)."""
 
 
-def require_trading_allowed(switch: HaltSwitch, *, closing: bool = False) -> None:
+def require_trading_allowed(
+    switch: HaltSwitch, *, closing: bool = False, structure_id: str | None = None
+) -> None:
     """Raise :class:`TradingHaltedError` unless trading is allowed right now.
 
-    *closing*: the order closes a held position; an opens-only halt lets it through.
+    *closing*: the order closes a held position; an opens-only halt lets it through,
+    unless *structure_id* is frozen (E34.4: its holdings are in doubt).
     """
     state = switch.state()
     if not state.halted and not (state.opens_only and not closing):
-        return
+        why = switch.frozen_reason(structure_id) if closing and structure_id else None
+        if why is None:
+            return
+        log.warning("execution.refused_frozen", structure_id=structure_id, detail=why)
+        msg = f"position {structure_id} is frozen until the owner's !resume: {why}"
+        raise TradingHaltedError(msg)
     if state.error is not None:
         detail = f"halt state unreadable, failing closed ({state.error})"
     else:

@@ -8244,6 +8244,12 @@
             ],
             "title": "Run Id"
           },
+          "scope": {
+            "default": "all",
+            "description": "opens = exits still run; all = nothing trades",
+            "title": "Scope",
+            "type": "string"
+          },
           "trades": {
             "description": "Proposals created while the halt was in force",
             "title": "Trades",
@@ -18544,6 +18550,14 @@
           "halted": {
             "title": "Halted",
             "type": "boolean"
+          },
+          "halts": {
+            "description": "E34.4: every active halt, newest first",
+            "items": {
+              "$ref": "#/components/schemas/HaltView"
+            },
+            "title": "Halts",
+            "type": "array"
           },
           "health_at": {
             "anyOf": [

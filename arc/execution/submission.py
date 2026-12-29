@@ -253,6 +253,7 @@ def _check(
     limit_price: Decimal | None,
     supports_mleg: bool = True,
     closing: bool = False,
+    structure_id: str | None = None,
     arm_code: str | None = None,
     live_venue: bool = False,
 ) -> MlegOrder:
@@ -261,7 +262,7 @@ def _check(
     if halt is None:
         raise SubmitRefused(RefusalCode.HALTED, "no halt switch given: failing closed")
     try:
-        require_trading_allowed(halt, closing=closing)
+        require_trading_allowed(halt, closing=closing, structure_id=structure_id)
     except TradingHaltedError as exc:
         raise SubmitRefused(RefusalCode.HALTED, str(exc)) from exc
     if config.env is not ArcEnv.PAPER and not live_venue:
@@ -336,13 +337,15 @@ def submit(
     step: int = 0,
     limit_price: Decimal | None = None,
     closing: bool = False,
+    structure_id: str | None = None,
 ) -> str:
     """Submit attempt ``step`` of ``proposal`` as one limit order; return the broker order id.
 
     Raises :class:`SubmitRefused` (and never touches ``broker``) when trading is
     halted (``halt`` is required: ``None`` refuses), when the broker is single-leg
     only (``supports_mleg is False``) and the proposal has more than one leg, or
-    (E11.4, D73) an opens-only halt is active and *closing* is False, or
+    (E11.4, D73) an opens-only halt is active and *closing* is False, or (E34.4) the
+    position being closed, *structure_id*, is frozen, or
     unless the gate token and the approval both check out for this exact
     proposal, step and price.
     """
@@ -358,6 +361,7 @@ def submit(
             limit_price=limit_price,
             supports_mleg=getattr(broker, "supports_mleg", True) is not False,
             closing=closing,
+            structure_id=structure_id,
             arm_code=broker_arm_code(broker),
             live_venue=_is_live_venue(broker, config),
         )

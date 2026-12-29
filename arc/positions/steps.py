@@ -235,6 +235,7 @@ def evaluate(ctx: JobContext, env: PipelineEnv, *, exit_cfg: ExitConfig | None =
     from arc.positions.exit_case import MANDATORY_KINDS
     from arc.positions.marks import stored_peak_pnl
     from arc.store.execution import OpenStructureRepo
+    from arc.store.repos import HaltRepo
 
     settings = ctx.settings
     # D26: exits.yaml / costs.yaml + control-panel overrides carried by the settings
@@ -242,6 +243,7 @@ def evaluate(ctx: JobContext, env: PipelineEnv, *, exit_cfg: ExitConfig | None =
     cost = cost_model(settings)
     today = _today(ctx)
     rows = OpenStructureRepo(ctx.conn).list_open()
+    frozen = HaltRepo(ctx.conn).frozen()
     lines: list[str] = []
     errors: list[str] = []
     alerts: list[str] = []
@@ -286,6 +288,7 @@ def evaluate(ctx: JobContext, env: PipelineEnv, *, exit_cfg: ExitConfig | None =
             # D218: no quote, so no exit rule can run. Count it like a blocked close: the
             # alert is throttled there and exits.mandatory starts the one-minute retry.
             allowed, _window = close_allowed(row, cfg.positions.expiry_guard, ctx.clock())
+            allowed = allowed and str(row["id"]) not in frozen  # E34.4: no retry would close it
             if isinstance(exc, LookupError) and allowed and not exit_pending(ctx.conn, row):
                 blocked = close_unpriced(
                     ctx.conn,
@@ -396,7 +399,7 @@ def _close_on_signals(ctx: JobContext, env: PipelineEnv, kinds: frozenset[Signal
     lines: list[str] = []
     errors: list[str] = []
     alerts: list[str] = []
-    proposed = passed = quote_blocked = 0
+    proposed = passed = quote_blocked = held_back = 0
     closes: list[list[str]] = []
     for rv in flagged:
         row = repo.get(rv.structure_id)
@@ -409,6 +412,11 @@ def _close_on_signals(ctx: JobContext, env: PipelineEnv, kinds: frozenset[Signal
         if exit_pending(ctx.conn, row) or not allowed:
             continue
         sig = fired[rv.structure_id]
+        frozen = switch.frozen_reason(rv.structure_id)
+        if frozen is not None:  # E34.4: before any quote work, so no retry starts for it
+            held_back += 1
+            errors.append(f"{rv.ticker} exit {sig.kind.value} frozen until !resume ({frozen})")
+            continue
         st = Structure.model_validate_json(row["structure_json"])
         try:
             priced = price_close(env.market, st, as_of=_today(ctx))
@@ -466,6 +474,7 @@ def _close_on_signals(ctx: JobContext, env: PipelineEnv, kinds: frozenset[Signal
             "proposed": proposed,
             "gate_passed": passed,
             "quote_blocked": quote_blocked,
+            **({"frozen": held_back} if held_back else {}),
             "closes": closes,  # E13.13: [ticker, signal, proposal hash] per proposed close
         },
         notice="; ".join(notices),

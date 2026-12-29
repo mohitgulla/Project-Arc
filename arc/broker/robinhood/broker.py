@@ -825,12 +825,15 @@ class RobinhoodBroker:
         if st is not None:
             self.cancel(st.broker_order_id)
 
-    def decline_own_pending(self) -> int:
+    def decline_own_pending(self, *, opens_only: bool = False) -> int:
         """Decline every pending approval bound to an Arc intent (halt cleanup); count."""
         n = 0
         for a in self._approvals():
             aid = str(a.get("approval_id") or "")
-            if a.get("state") == "APPROVAL_STATE_PENDING" and self.intents.by_approval_id(aid):
+            row = self.intents.by_approval_id(aid)
+            if a.get("state") == "APPROVAL_STATE_PENDING" and row is not None:
+                if opens_only and row.closes:
+                    continue
                 self.client.call_write(
                     "decline_trade_approval",
                     {"approval_id": aid},
@@ -840,19 +843,20 @@ class RobinhoodBroker:
                 n += 1
         return n
 
-    def cancel_open_orders(self) -> int:
+    def cancel_open_orders(self, *, opens_only: bool = False) -> int:
         """E29.5 (D142) ``!halt`` cleanup: cancel Arc's working orders, decline its approvals.
 
         Only orders whose ``ref_id`` is one of Arc's intents are touched (the owner's
-        own app orders are never cancelled). Cancels and declines only remove risk, so
+        own app orders are never cancelled). *opens_only* (E34.4): orders that close a
+        position keep working. Cancels and declines only remove risk, so
         they are not date-locked. Returns how many were cancelled or declined.
         """
-        n = self.decline_own_pending()
-        ours = {r for r in self.intents.ref_ids()}
+        n = self.decline_own_pending(opens_only=opens_only)
         since = (self.now() - dt.timedelta(days=7)).isoformat()
         for o in self._orders(created_at_gte=since):
             status = RH_ORDER_STATUS.get(str(o.get("state") or ""), "")
-            if status not in _WORKING or o.get("ref_id") not in ours:
+            row = self.intents.get(str(o.get("ref_id") or ""))
+            if status not in _WORKING or row is None or (opens_only and row.closes):
                 continue
             self.client.call_write(
                 "cancel_option_order",

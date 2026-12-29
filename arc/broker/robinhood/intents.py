@@ -53,6 +53,12 @@ class IntentRow(BaseModel):
     created_at: dt.datetime
     updated_at: dt.datetime
 
+    @property
+    def closes(self) -> bool:
+        """Every leg closes a position (E34.4); unknown counts as an open."""
+        legs = self.request.get("legs") or []
+        return bool(legs) and all(leg.get("position_effect") == "close" for leg in legs)
+
 
 def _row(r: tuple[Any, ...]) -> IntentRow:
     return IntentRow(

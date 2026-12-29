@@ -108,7 +108,7 @@ def reconcile_output(report: ReconcileReport) -> ReconcileOutput:
             "until the owner unwinds the shares at the broker and runs !resume."
         )
     if report.halted:
-        lines.append("Trading is halted until the owner checks the mismatches and runs !resume.")
+        lines.append(f"{report.stop_text}, until the owner checks the mismatches and runs !resume.")
     return ReconcileOutput(
         journal_date=report.day.isoformat(),
         daily_pnl=float(report.day_pnl) if report.day_pnl is not None else 0.0,
@@ -134,12 +134,22 @@ def _notice(report: ReconcileReport) -> str:
         return expiry
     items = [f"{m.kind}: {m.detail}" for m in report.mismatches[:_MAX_NOTICE_ITEMS]]
     more = len(report.mismatches) - len(items)
-    text = (
-        f"reconciliation mismatch ({len(report.mismatches)}); trading HALTED "
-        "until the owner checks and runs !resume\n• " + "\n• ".join(items)
+    stop = (
+        f"{report.stop_text}, until the owner checks and runs !resume"
+        if report.halted
+        else "not halted"
     )
+    text = f"reconciliation mismatch ({len(report.mismatches)}); {stop}\n• " + "\n• ".join(items)
     text += f"\n• …and {more} more (arc journal show)" if more > 0 else ""
+    text += _frozen_lines(report)
     return f"{expiry}\n{text}" if expiry else text
+
+
+def _frozen_lines(report: ReconcileReport) -> str:
+    """E34.4: the positions the halt froze, one line each (``""`` when none)."""
+    if not report.halted:
+        return ""
+    return "".join(f"\n• frozen: structure {s}: {why}" for s, why in report.in_doubt.items())
 
 
 def _fill_exit_stats(
@@ -314,13 +324,13 @@ def intraday_reconcile(ctx: JobContext, *, broker: BrokerAdapter) -> JobResult:
     if report.mismatches:
         items = [f"{m.kind}: {m.detail}" for m in report.mismatches[:_MAX_NOTICE_ITEMS]]
         stop = (
-            "trading HALTED until the owner checks and runs !resume"
+            f"{report.stop_text}, until the owner checks and runs !resume"
             if report.halted
             else "not halted"
         )
         notice = (
             f"intraday reconcile ({who}): {len(report.mismatches)} order(s) still unknown; "
-            f"{stop}\n• " + "\n• ".join(items)
+            f"{stop}\n• " + "\n• ".join(items) + _frozen_lines(report)
         )
     return JobResult(
         summary=f"{who}: {report.summary()}",
