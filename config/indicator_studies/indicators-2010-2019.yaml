@@ -1,0 +1,58 @@
+# E33.8 (D215): the tracked chart indicators, checked once on 2010-2019. Descriptive: it cannot
+# pass, takes none of the three strategy reads and does not change the E33.7 result.
+# Merging this file is the freeze: never edit it afterwards.
+# Same signals and the same 11 versions as the 2020-2023 study in the rebuild plan.
+# Definitions of the inputs, and what "beats the baseline" means: arc/research/indicators.py
+# Run once: arc research indicators run
+name: indicators-2010-2019
+question: Does any looser version with ADX, MFI, EMA or a volume shelf beat the four-rule SPY put spread in 2010-2019?
+signals:                       # standard settings, or the owner's chart; none tuned
+  uptrend: spy_vs_sma200_pct > 0
+  contango: vix_term_slope_pct > 0
+  iv_over_rv: iv_minus_rv_pts > 0
+  no_event: sessions_to_event > 2
+  adx: adx14 < 25
+  shelf: shelf > 0
+  mfi: mfi14 > 50
+  ema: ema8_less_ema21 > 0
+  uptrend_loose: spy_vs_sma200_pct > -2
+  contango_loose: vix_term_slope_pct > -2
+  iv_over_rv_loose: iv_minus_rv_pts > -2
+  no_event_loose: sessions_to_event > 1
+  adx_loose: adx14 < 30
+baseline: {at_least: 4, of: [uptrend, contango, iv_over_rv, no_event]}
+versions:
+  adx: {at_least: 1, of: [adx]}
+  shelf: {at_least: 1, of: [shelf]}
+  mfi: {at_least: 1, of: [mfi]}
+  ema: {at_least: 1, of: [ema]}
+  four_and_adx: {at_least: 5, of: [uptrend, contango, iv_over_rv, no_event, adx]}
+  score_3of4: {at_least: 3, of: [uptrend, contango, iv_over_rv, no_event]}
+  score_4of5: {at_least: 4, of: [uptrend, contango, iv_over_rv, no_event, adx]}
+  score_5of8: {at_least: 5, of: [uptrend, contango, iv_over_rv, no_event, adx, shelf, mfi, ema]}
+  score_6of8: {at_least: 6, of: [uptrend, contango, iv_over_rv, no_event, adx, shelf, mfi, ema]}
+  relaxed_four: {at_least: 4, of: [uptrend_loose, contango_loose, iv_over_rv_loose, no_event_loose]}
+  relaxed_four_adx30: {at_least: 5, of: [uptrend_loose, contango_loose, iv_over_rv_loose, no_event_loose, adx_loose]}
+dev:                           # the published 2020-2023 table, repeated as a check
+  study: entry-rules           # $5 wide, held to expiry
+  study_hash: d6acfd91d857c565d94754af11fa90067d28aef42ded4447018db984073d9e45
+  read_at: close
+  full_loss: 0.9
+  full_loss_cost: low
+  counted: 350
+validation:                    # the trade frozen in E33.6 (D221), at the width and reading that decide
+  study: spy-2010-2019
+  study_hash: 994fc8eaaa64d76bd32309b91b9b71296367e352d3a06fbd03db09c05b7e5ef2
+  width_share: 0.012
+  read_at: previous_close
+  full_loss: 0.5
+  full_loss_cost: high
+max_open: 2                    # for dollars a year, one contract a trade
+block_months: 2
+resamples: 200000
+seed: 7
+sealed_read:
+  years: validation
+  strategy: s1.v1-indicators
+  descriptive: true
+  approval: "Owner, 2026-12-28: rebuild plan decision 15 (D215), check them once on 2010-2019"

@@ -246,6 +246,7 @@ hermes/watcher/install.sh                    # after a change to arc/watcher, ar
 - **Closes** (D219): put `closes: official` in every new 2020-2023 spec. Without it a study reads the old closes, which are wrong on many days of 2018-2022.
 - Results go to `data/backtest/index/`. Keep `trades.parquet` out of git, because it holds derived prices.
 - Write the result in `docs/RESEARCH/<study>.md` and add one paragraph to `docs/RESEARCH.md`.
+- **Tracked indicators** (D215, E33.8): `arc research indicators reproduce` repeats the 2020-2023 table and logs nothing. `inputs` counts the 2010-2019 trades per version. `run` is the one 2010-2019 read, after the owner merged its spec. `scripts/index_bars_2009.py` stores the daily bars it needs.
 
 **Strategy files (E34.6, D86).** One version is one file, `config/strategies/<id>.v<n>.yaml`. `config/strategy_stages.yaml` holds the hash the owner approved, the stage and the limits. A file with another hash does not run, in the engine or in a backtest.
 
