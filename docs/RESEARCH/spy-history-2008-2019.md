@@ -79,6 +79,8 @@ The causes were worked out after the verdict was known. They explain it and do n
 
 ## Options
 
+**Owner's choice, 2026-12-28: A** (D217). The verdict above stands.
+
 | Option | Price | What it changes |
 |---|---:|---|
 | **A. Use this file, with its spreads multiplied by 1.5** (recommended) | $0 | Removes the one real fault on average. Quotes match ours in 2020-2023 |
