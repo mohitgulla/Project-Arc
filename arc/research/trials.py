@@ -201,7 +201,7 @@ class TrialLog:
 
         *check* sees the correction first and may refuse it: then nothing is written.
         """
-        source = self._committed_spec(spec_file, merged=years != "dev")
+        source = self.committed_spec(spec_file, merged=years != "dev")
         sha = self.git_sha()
         with self._locked() as fh:
             text = fh.read().decode()
@@ -285,7 +285,7 @@ class TrialLog:
 
     # -- checks -----------------------------------------------------------------
 
-    def _committed_spec(self, spec_file: Path, *, merged: bool) -> str:
+    def committed_spec(self, spec_file: Path, *, merged: bool) -> str:
         """The spec's path in the repository, or a refusal."""
         full = spec_file.resolve()
         if not full.is_relative_to(self.root):

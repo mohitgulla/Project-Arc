@@ -58,6 +58,8 @@ One version passed on 2020-2023: the SPY put spread with four entry rules. It is
 
 **ThetaData coverage** ([report](RESEARCH/theta-history-coverage.md)). 500 names from 2020-01 to 2026-10, complete. Closing quotes and open interest. The paid plan has ended.
 
+**Free SPY option file, 2008-2023** ([report](RESEARCH/spy-history-2008-2019.md)). Checked for the 2010-2019 test, on quotes only. **Rejected against limits set in advance** (66 of 81 hold). Mid prices match ours within 1%, but its bid-ask spreads are about a third narrower. The other failures come from the market or the check: a trade 1.2% of price wide can be built in 66% of weeks with the nearest expiry, and in 86% with any expiry 23 to 37 days out.
+
 ## Stock era (closed)
 
 These tested ideas the rebuild drops. They stay here so nobody runs them again without a reason.

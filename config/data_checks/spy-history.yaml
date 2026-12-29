@@ -1,0 +1,44 @@
+# E33.3: when is the free SPY option file good enough for the 2010-2019 test?
+# Written and committed before the file was compared with our own quotes. Every limit must
+# hold, or the file is rejected. Run: scripts/spy_history.py check
+#
+# Scale: the baseline trade collects about $0.45 a share and is planned to earn about $0.23,
+# so an error of $0.02 in the credit is close to 10% of the result.
+name: spy-history
+
+# Against our ThetaData closing quotes, 2020-2023.
+# "Legs": the short and long put our own quotes pick each week for the baseline trade
+# (16 delta, $5 wide, 30 days). "Zone": puts 20 to 40 days out with a delta of 0.05 to 0.30.
+compare:
+  min_sessions_found: 0.99
+  min_legs_found: 0.98            # leg is in the file with a quote the study would accept
+  max_leg_mid_diff_pct: 0.03      # median |file mid - our mid| / our mid, legs
+  max_credit_bias: 0.02           # |mean| of file credit - our credit, $ per share at mid
+  max_credit_diff: 0.03           # median of the absolute difference
+  max_exit_bias: 0.03             # the same two for the spread's value the session before expiry
+  max_exit_diff: 0.03
+  min_spread_bias: -0.02          # mean of file - ours, bid-ask of both legs added, $ per share
+  max_spread_bias: 0.04           # wider quotes only make the test stricter, so more room here
+  min_two_sided: 0.98             # zone contracts we have a usable quote for
+  max_missing_expiries: 0.02      # 20 to 40 days out
+  max_extra_expiries: 0.01
+  max_missing_strikes: 0.02       # zone
+  max_extra_strikes: 0.02
+  min_close_match: 0.995          # the file's SPY close within $0.01 of ours
+  max_splits: 0                   # SPY never split
+  min_weeks_with_trade: 0.97      # weeks the file alone gives a baseline trade, of ours
+  min_same_expiry: 0.98
+  min_same_short_strike: 0.90     # within $2
+
+# Inside the file, for every year of 2010-2019, where we have nothing to compare with.
+# These catch a file that is good in 2020-2023 and bad earlier. 2008 and 2009 are reported only.
+each_year:
+  min_sessions: 0.98
+  min_two_sided: 0.95             # zone
+  max_price_order_errors: 0.01    # a put worth over $0.01 less than the put one strike below
+  min_parity_sessions: 0.99       # calls and puts imply a SPY price within 1% of its close
+  max_repeated_sessions: 0.005    # 90% of quotes identical to the session before
+  min_usable_weeks: 0.90          # weeks with a trade 1.2% of price wide, at least $1
+all_years:
+  min_usable_weeks: 0.95
+  min_exit_quotes: 0.98           # of those trades, both legs quoted the session before expiry
