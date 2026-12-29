@@ -7,9 +7,10 @@
 #   stage     shadow | paper | live. A new version starts in shadow. At most one strategy each
 #             on paper and live. Live also needs the date lock passed and the owner's switch on.
 #   account   none (shadow) | alpaca-paper | robinhood
-#   limits    account_usd: what results are measured against. max_open: spreads open at once.
-#             Ceilings are in arc/strategies/stages.py: $500 a trade; 4 full-size spreads in
-#             shadow, 2 on paper, 2 live (start live with 1, D205).
+#   limits    account_usd: the basis of the gate's limits and the results.
+#             max_open: spreads open at once.
+#             Ceilings are in arc/strategies/stages.py: $5,000; $500 a trade; 4 full-size
+#             spreads in shadow, 2 on paper, 1 live (D205).
 #   approval  {by, at}: needed above shadow
 #
 # S0 is a benchmark: it is never traded, so it is not listed.

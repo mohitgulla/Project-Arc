@@ -379,8 +379,11 @@ source_modules = [
     "arc.gate.token",
     "arc.gate.hook_policy",
     "arc.gate.caps",
+    "arc.gate.intent_rules",
 ]
 forbidden_modules = ["arc.store", "sqlite3", "socket", "subprocess", "urllib", "http"]
+# A type for Row.from_row(), imported for the type checker only.
+ignore_imports = ["arc.engine_store.models -> sqlite3"]
 
 # E8.7 / D35: the control tower is read-only by construction. It reads the audit
 # store and config only; it never reaches the broker, market data, an LLM or Slack.

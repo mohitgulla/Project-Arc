@@ -190,7 +190,7 @@ E32.8 archives the older open cards: E24.3, E24.4, E29.6, E30.8, E31.3, E31.4.
 
 ## 5. Risk limits
 
-Targets for the new engine. E34.8 builds them; until then `arc/config.py`, `config/live.yaml` and `arc/live_limits.py` hold what the code enforces.
+The gate for the new engine enforces the trade limits: `arc/gate/intent_rules.py`, with ceilings in `arc/strategies/stages.py` (D222 to D239). `config/live.yaml` may only be stricter. The old gate reads `arc/config.py` until E37.5.
 
 | | Shadow | Paper | Live |
 |---|---|---|---|

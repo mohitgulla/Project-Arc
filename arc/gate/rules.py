@@ -150,6 +150,12 @@ class RuleCode(StrEnum):
     LIVE_MAX_CONTRACTS = "live_max_contracts"
     LIVE_OPENS_PER_DAY = "live_max_opens_per_day"
     LIVE_EQUITY_FLOOR = "live_equity_floor"
+    # E34.8: only the rule set for engine intents uses these (arc.gate.intent_rules)
+    MAX_TRADE_LOSS = "max_loss_per_trade"
+    MAX_CONTRACTS = "max_contracts"
+    EXIT_PLAN = "exit_plan"
+    STRATEGY_STAGE = "strategy_stage"
+    DUPLICATE_ENTRY = "duplicate_entry"
     RULE_ERROR = "rule_error"
 
 
@@ -276,27 +282,35 @@ def grid_for(legs: Sequence[Leg], market: MarketSnapshot, config: ArcSettings) -
     return order_grid(legs, config.ticks, market.penny_program)
 
 
+def _max_gain(limit: Decimal, ceiling: Decimal | None) -> list[Violation]:
+    if ceiling is not None and limit >= ceiling:
+        return _v(
+            RuleCode.NO_MAX_GAIN,
+            f"limit {limit} leaves max gain <= 0 (must stay below {ceiling})",
+        )
+    return []
+
+
 def check_max_gain(d: Derived) -> list[Violation]:
     """The limit must leave max gain > 0: never pay the structure's full value or more
     (a debit vertical above its width, a credit vertical for no credit)."""
-    if d.price_ceiling is not None and d.limit_price >= d.price_ceiling:
+    return _max_gain(d.limit_price, d.price_ceiling)
+
+
+def _close_price(limit: Decimal, legs: Sequence[Leg], grid: TickGrid) -> list[Violation]:
+    cap = close_price_cap(legs, grid)
+    if cap is not None and limit > cap:
         return _v(
             RuleCode.NO_MAX_GAIN,
-            f"limit {d.limit_price} leaves max gain <= 0 (must stay below {d.price_ceiling})",
+            f"close limit {limit} is above {cap} (the most the spread can be worth "
+            "plus one tick per leg)",
         )
     return []
 
 
 def check_close_price(d: Derived, legs: Sequence[Leg], grid: TickGrid) -> list[Violation]:
     """D218: a close may pay up to the full width plus one increment per leg, never more."""
-    cap = close_price_cap(legs, grid)
-    if cap is not None and d.limit_price > cap:
-        return _v(
-            RuleCode.NO_MAX_GAIN,
-            f"close limit {d.limit_price} is above {cap} (the most the spread can be worth "
-            "plus one tick per leg)",
-        )
-    return []
+    return _close_price(d.limit_price, legs, grid)
 
 
 # ---------------------------------------------------------------------------
@@ -427,33 +441,52 @@ def check_live_limits(
     """
     if config.env.value != "live":
         return []
+    return live_cap_checks(
+        contracts=proposal.sizing.contracts,
+        max_loss=d.max_loss_total if d is not None else None,
+        equity=account.equity,
+        opens_today=account.live_opens_today,
+        config=config,
+    )
+
+
+def live_cap_checks(
+    *,
+    contracts: int,
+    max_loss: Decimal | None,
+    equity: Decimal | None,
+    opens_today: int | None,
+    config: ArcSettings,
+) -> list[Violation]:
+    """The caps of :func:`check_live_limits` on one live open; an unknown value fails."""
     lim = config.live_limits
     if lim is None:
         return _v(RuleCode.LIVE_LIMITS, "live caps not loaded (config/live.yaml)")
     out: list[Violation] = []
-    if account.equity < lim.equity_floor:
+    if equity is None:
+        out += _v(RuleCode.LIVE_EQUITY_FLOOR, "equity unknown")
+    elif equity < lim.equity_floor:
         out += _v(
             RuleCode.LIVE_EQUITY_FLOOR,
-            f"equity ${account.equity:,.2f} < live floor ${lim.equity_floor:,.2f}",
+            f"equity ${equity:,.2f} < live floor ${lim.equity_floor:,.2f}",
         )
-    n = proposal.sizing.contracts
-    if n > lim.max_contracts:
-        out += _v(RuleCode.LIVE_MAX_CONTRACTS, f"{n} contracts > live max {lim.max_contracts}")
-    total = d.max_loss_total if d is not None else None
-    if total is None:
+    if contracts > lim.max_contracts:
+        out += _v(
+            RuleCode.LIVE_MAX_CONTRACTS, f"{contracts} contracts > live max {lim.max_contracts}"
+        )
+    if max_loss is None:
         out += _v(RuleCode.LIVE_MAX_LOSS, "max loss unknown or unbounded")
-    elif total > lim.per_trade_max_loss:
+    elif max_loss > lim.per_trade_max_loss:
         out += _v(
             RuleCode.LIVE_MAX_LOSS,
-            f"max loss ${total:,.2f} > live per-trade cap ${lim.per_trade_max_loss:,.2f}",
+            f"max loss ${max_loss:,.2f} > live per-trade cap ${lim.per_trade_max_loss:,.2f}",
         )
-    used = account.live_opens_today
-    if used is None:
+    if opens_today is None:
         out += _v(RuleCode.LIVE_OPENS_PER_DAY, "live opens today not counted")
-    elif used >= lim.max_opens_per_day:
+    elif opens_today >= lim.max_opens_per_day:
         out += _v(
             RuleCode.LIVE_OPENS_PER_DAY,
-            f"{used} live open(s) today >= max {lim.max_opens_per_day}",
+            f"{opens_today} live open(s) today >= max {lim.max_opens_per_day}",
         )
     return out
 
@@ -561,6 +594,21 @@ def check_spread_tick(
     closing: bool = False,
     warnings: list[Violation] | None = None,
 ) -> list[Violation]:
+    """:func:`price_checks` on a proposal's legs and limit."""
+    return price_checks(
+        proposal.structure.legs, d.limit_price, market, config, closing=closing, warnings=warnings
+    )
+
+
+def price_checks(
+    legs: Sequence[Leg],
+    limit: Decimal,
+    market: MarketSnapshot,
+    config: ArcSettings,
+    *,
+    closing: bool = False,
+    warnings: list[Violation] | None = None,
+) -> list[Violation]:
     """Each leg's spread ≤ 10% of mid or ≤ $0.10; limit inside the combo NBBO; on tick.
 
     D218, *closing*: a wide spread is added to *warnings* and does not fail the close, and
@@ -572,7 +620,7 @@ def check_spread_tick(
     out: list[Violation] = []
     low = high = _ZERO
     complete = True
-    for leg in proposal.structure.legs:
+    for leg in legs:
         q = market.quotes.get(leg.occ_symbol)
         if q is None:
             out += _v(RuleCode.SPREAD, f"no quote for {leg.occ_symbol}")
@@ -602,20 +650,19 @@ def check_spread_tick(
         else:
             low -= r * q.ask
             high -= r * q.bid
-    grid = grid_for(proposal.structure.legs, market, config)
+    grid = grid_for(legs, market, config)
     if closing:
-        low = close_limit(low, proposal.structure.legs, grid)
-    if complete and not low <= d.limit_price <= high:
+        low = close_limit(low, legs, grid)
+    if complete and not low <= limit <= high:
         out += _v(
             RuleCode.LIMIT_OUTSIDE_NBBO,
-            f"limit {d.limit_price} outside combo NBBO [{low}, {high}]",
+            f"limit {limit} outside combo NBBO [{low}, {high}]",
         )
-    tick = grid.tick_at(d.limit_price)
-    if not grid.on_grid(d.limit_price):
+    tick = grid.tick_at(limit)
+    if not grid.on_grid(limit):
         out += _v(
             RuleCode.TICK,
-            f"limit {d.limit_price} is not a multiple of tick {tick} "
-            f"({grid.describe(d.limit_price)})",
+            f"limit {limit} is not a multiple of tick {tick} ({grid.describe(limit)})",
         )
     return out
 
@@ -717,20 +764,33 @@ def check_band(
     """
     out: list[Violation] = []
     cap = config.execution_improvement_steps if max_steps is None else max_steps
+    legs = proposal.structure.legs
     if band.lo != d.limit_price:
         out += _v(RuleCode.BAND, f"band starts at {band.lo}, not at the limit {d.limit_price}")
     if band.max_steps > cap:
         out += _v(RuleCode.BAND, f"{band.max_steps} steps > max {cap}")
-    worst = d._replace(limit_price=band.hi)
-    for v in check_spread_tick(proposal, worst, market, config, closing=closing):
+    return out + worst_price_checks(legs, band.hi, market, config, closing=closing)
+
+
+def worst_price_checks(
+    legs: Sequence[Leg],
+    worst: Decimal,
+    market: MarketSnapshot,
+    config: ArcSettings,
+    *,
+    closing: bool = False,
+) -> list[Violation]:
+    """D24, D218: a band's worst price is inside the combo NBBO, on tick and under its cap."""
+    out: list[Violation] = []
+    for v in price_checks(legs, worst, market, config, closing=closing):
         if v.code in (RuleCode.LIMIT_OUTSIDE_NBBO, RuleCode.TICK):
             out += _v(RuleCode.BAND, f"worst price: {v.detail}")
-    legs = proposal.structure.legs
-    for v in (
-        check_close_price(worst, legs, grid_for(legs, market, config))
+    capped = (
+        _close_price(worst, legs, grid_for(legs, market, config))
         if closing
-        else check_max_gain(worst)
-    ):
+        else _max_gain(worst, price_ceiling(legs))
+    )
+    for v in capped:
         out += _v(RuleCode.BAND, f"worst price: {v.detail}")
     return out
 
@@ -1153,20 +1213,22 @@ def check_approval_ttl(
     proposal: Proposal, config: ArcSettings, now: dt.datetime
 ) -> list[Violation]:
     """Proposal not expired, and its expiry is no further out than the approval TTL."""
-    remaining = proposal.expires_at - now
-    if remaining <= dt.timedelta(0):
-        return _v(RuleCode.APPROVAL_TTL, f"proposal expired at {proposal.expires_at.isoformat()}")
-    if remaining > dt.timedelta(seconds=config.approval_ttl_seconds):
+    return ttl_check(proposal.expires_at, config, now)
+
+
+def ttl_check(expires_at: dt.datetime, config: ArcSettings, now: dt.datetime) -> list[Violation]:
+    remaining = expires_at.timestamp() - now.timestamp()
+    if remaining <= 0:
+        return _v(RuleCode.APPROVAL_TTL, f"proposal expired at {expires_at.isoformat()}")
+    if remaining > config.approval_ttl_seconds:
         return _v(
             RuleCode.APPROVAL_TTL,
-            f"expiry {proposal.expires_at.isoformat()} exceeds TTL {config.approval_ttl_seconds}s",
+            f"expiry {expires_at.isoformat()} exceeds TTL {config.approval_ttl_seconds}s",
         )
     return []
 
 
-def _age_violation(
-    label: str, as_of: dt.datetime, max_age: int, now: dt.datetime
-) -> list[Violation]:
+def age_check(label: str, as_of: dt.datetime, max_age: int, now: dt.datetime) -> list[Violation]:
     age = (now - as_of).total_seconds()
     if age < 0:
         return _v(RuleCode.STALE_DATA, f"{label} timestamp {as_of.isoformat()} is in the future")
@@ -1194,7 +1256,7 @@ def check_data_freshness(
     quote replayed from the paired control chain's tape) is aged against that
     reference, not ``now``; every other quote and the account snapshot against ``now``.
     """
-    aged = _age_violation("account snapshot", account.as_of, config.account_max_age_seconds, now)
+    aged = age_check("account snapshot", account.as_of, config.account_max_age_seconds, now)
     out = [] if closing else aged
     if closing and warnings is not None:
         warnings += aged
@@ -1205,7 +1267,7 @@ def check_data_freshness(
             continue
         ref = market.quote_ref_time.get(leg.occ_symbol)
         label = f"quote {leg.occ_symbol}" + ("" if ref is None else " (paired-chain clock)")
-        out += _age_violation(label, q.as_of, config.quote_max_age_seconds, ref or now)
+        out += age_check(label, q.as_of, config.quote_max_age_seconds, ref or now)
     return out
 
 
