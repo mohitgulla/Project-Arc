@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-    from arc.routines.handlers import RunEnv
+    from arc.jobs import RunEnv
 
 __all__ = ["arc_command", "spawn_detached"]
 

@@ -18,20 +18,26 @@ Resolution order for a job/step name (see :func:`resolve_handler`):
 from __future__ import annotations
 
 import importlib
-from collections.abc import Callable
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import structlog
 
-from arc.context.store import ContextEntry, ContextSnapshot, ContextStore
+from arc.context.store import ContextStore
+from arc.jobs import (  # noqa: F401 # remove in E37
+    ContractViolationError,
+    Handler,
+    JobContext,
+    JobResult,
+    JobSkippedError,
+    RunEnv,
+)
 from arc.utils.calendar import ET
 
 if TYPE_CHECKING:
     import datetime as _dt
     import sqlite3
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
     from pydantic import BaseModel
 
@@ -44,207 +50,11 @@ if TYPE_CHECKING:
     from arc.ingest.scalp import ScalpRunResult
     from arc.models import RawDoc
     from arc.monitoring.alerts import OpsNotifier
-    from arc.routines.config import JobKind, RoutinesConfig, StepSpec
-    from arc.routines.manifest import ExternalInput
-    from arc.routines.runs import RoutineEvent
-    from arc.slack.blocks import CardView
+    from arc.routines.config import RoutinesConfig, StepSpec
     from arc.universe.guard import UniverseGuard
     from arc.universe.tiers import ActiveUniverse
 
 log = structlog.get_logger(__name__)
-
-
-class JobSkippedError(Exception):
-    """Raised by a handler to record its run as ``skipped`` (not a failure).
-
-    ``notice`` (optional) is posted to the day thread like :attr:`JobResult.notice`:
-    for a skip a human must act on (E4.1d: no earnings API key), deduped by the handler.
-    """
-
-    def __init__(self, *args: object, notice: str = "", continue_chain: bool = False) -> None:
-        super().__init__(*args)
-        self.notice = notice
-        # E13.9: an optional chain step (quant.revise) skipping itself does not stop
-        # the chain; the next step runs as if it had succeeded.
-        self.continue_chain = continue_chain
-
-
-class ContractViolationError(RuntimeError):
-    """A job wrote a context kind outside its declared ``writes`` (D27, fail-closed).
-
-    Not caught by handlers: the dispatcher records the run as ``failed`` and alerts.
-    """
-
-
-@dataclass
-class JobResult:
-    """What a handler reports back. ``metrics`` feed trigger conditions.
-
-    ``summary`` is the one-line heartbeat (and the notification fallback text);
-    ``card`` is the optional E5.5 digest card posted under ``notify: card``.
-    ``notice`` (optional) is posted to the day thread immediately, even for a
-    quiet job: use it for things a human must see now (e.g. a daily-loss halt).
-    """
-
-    summary: str = ""
-    metrics: dict[str, Any] = field(default_factory=dict)
-    card: CardView | None = None
-    notice: str = ""
-    # E5.9 (D33): an OK result that ends the chain here (e.g. Research found no trade:
-    # no Quant/Risk LLM calls). Recorded as ``metrics["stop_chain"]`` for the audit trail.
-    stop_chain: bool = False
-    # E10.5 (D44): further cards posted to the day thread after this run's own post,
-    # one message each (e.g. one stop card per stopped experiment).
-    extra_cards: list[CardView] = field(default_factory=list)
-
-
-@dataclass(frozen=True)
-class RunEnv:
-    """How this dispatcher process was started (D34: what a spawned Broker inherits).
-
-    ``db_path`` / ``config_path`` / ``lock_dir`` are the CLI's ``--db`` /
-    ``--config`` / ``--lock-dir`` (None = the defaults); ``slack`` is False under
-    ``--no-slack`` or a dry run.
-    """
-
-    db_path: str | None = None
-    config_path: str | None = None
-    lock_dir: str | None = None
-    slack: bool = False
-
-
-@dataclass
-class JobContext:
-    """Everything a handler may use. Created by the dispatcher per run."""
-
-    job: str
-    kind: JobKind
-    spec: StepSpec
-    run_id: str
-    chain_run_id: str | None
-    scheduled_for: _dt.datetime
-    now: _dt.datetime
-    conn: sqlite3.Connection
-    snapshot: ContextSnapshot
-    routines: RoutinesConfig
-    event: RoutineEvent | None = None
-    settings_factory: Callable[[], ArcSettings] | None = None
-    outputs: list[str] = field(default_factory=list)
-    external_inputs: list[ExternalInput] = field(default_factory=list)
-    _settings: ArcSettings | None = None
-    # Wall clock for steps that judge data age (E5.2b). ``now`` is the tick/chain
-    # start time and stays the idempotency key; ``clock()`` is "now, really".
-    clock_fn: Callable[[], _dt.datetime] | None = None
-    # D34: the process environment a handler needs to hand work to a subprocess.
-    run_env: RunEnv = field(default_factory=RunEnv)
-    # Why this run started: schedule | manual | manual:<what> | event:<name> | chain:<root>.
-    reason: str = "schedule"
-    # E11.2 (D72): "this run is still working" (a ladder calls it on every poll);
-    # the dispatcher wires it to ``routine_runs.heartbeat_at``.
-    heartbeat: Callable[[], None] = field(default=lambda: None)
-
-    @property
-    def is_loop_run(self) -> bool:
-        """D31: a scheduled slot of the trading-loop persona (never a manual run)."""
-        return self.reason == "schedule" and self.routines.is_loop(self.job)
-
-    @property
-    def clock(self) -> Callable[[], _dt.datetime]:
-        """Fresh time source; defaults to the frozen ``now`` (tests, replays, ``--now``)."""
-        if self.clock_fn is not None:
-            return self.clock_fn
-        return lambda: self.now
-
-    @property
-    def settings(self) -> ArcSettings:
-        if self._settings is None:
-            if self.settings_factory is not None:
-                self._settings = self.settings_factory()
-            else:
-                from arc.control.effective import effective_settings
-
-                self._settings = effective_settings(self.conn)  # D26 overrides
-        return self._settings
-
-    @property
-    def options(self) -> dict[str, Any]:
-        return self.spec.options
-
-    def record_input(
-        self,
-        name: str,
-        source: str,
-        payload: object,
-        *,
-        as_of: _dt.datetime | None = None,
-        count: int | None = None,
-        digest: str | None = None,
-    ) -> ExternalInput:
-        """Record market/broker/DB data this run used (D27 run manifest).
-
-        Only the sha256 of *payload*'s canonical JSON is kept, never the data.
-        *digest* (E12.2) records a digest the caller computed instead, e.g. the
-        sha256 of a fetched page's raw bytes.
-        """
-        from arc.routines.manifest import ExternalInput
-        from arc.routines.manifest import digest as _digest
-
-        item = ExternalInput(
-            name=name,
-            source=source,
-            as_of=as_of,
-            digest=digest or _digest(payload),
-            count=count,
-        )
-        self.external_inputs.append(item)
-        return item
-
-    def write(
-        self,
-        kind: str,
-        subject: str,
-        payload: BaseModel | Mapping[str, object],
-        *,
-        valid_from: _dt.datetime | None = None,
-        ttl: Ttl | None = None,
-    ) -> ContextEntry:
-        """Append a context entry using this job's TTL/supersede policy.
-
-        *ttl* (D47) shortens the policy TTL for this one entry (e.g. a story built
-        from 6h-fresh news); it can never lengthen it: the earlier expiry wins.
-
-        Raises :class:`ContractViolationError` (nothing is written) when *kind*
-        is not in the job's declared ``writes`` (D27, fail-closed).
-        """
-        declared = list(self.spec.writes or [])
-        if kind not in declared:
-            log.error("context.write_rejected", job=self.job, kind=kind, declared=declared)
-            msg = f"job {self.job!r} wrote kind {kind!r} not in its declared writes {declared}"
-            raise ContractViolationError(msg)
-        policy = self.routines.context_policy(kind, self.job)
-        eff = policy.ttl
-        if ttl is not None:
-            from arc.context.categories import earliest_ttl
-
-            at = valid_from or self.now
-            eff = earliest_ttl([t for t in (policy.ttl, ttl) if t is not None], at)
-        entry = ContextStore(self.conn).write(
-            kind=kind,
-            subject=subject,
-            payload=payload,
-            produced_by=self.job,
-            ttl=eff,
-            supersede=policy.supersede,
-            run_id=self.run_id,
-            chain_run_id=self.chain_run_id,
-            valid_from=valid_from,
-            now=self.now,
-        )
-        self.outputs.append(entry.id)
-        return entry
-
-
-Handler = Callable[[JobContext], JobResult]
 
 
 # ---------------------------------------------------------------------------
@@ -980,10 +790,10 @@ def iv_record_source(
     A cross-check breach is flagged on the row; the monitor's ``iv_crosscheck`` check
     opens the [Ops] alert. Diffs are in the run's ``metrics.crosscheck``.
     """
-    from arc.context.ttl import to_db
     from arc.iv.record import record_day
     from arc.iv.store import FORWARD
     from arc.iv.topup import MARKET_REFERENCE
+    from arc.utils.timestamps import to_db
 
     s = ctx.settings
     slot = ctx.scheduled_for.astimezone(ET)
@@ -3005,9 +2815,9 @@ def _journal_tape_corroborations(ctx: JobContext, result: ScalpRunResult) -> int
         return 0
     import datetime as dt
 
-    from arc.context.ttl import to_db
     from arc.journal.reasons import Choice, JournalPersona, ReasonCode, Stage
     from arc.journal.store import JournalStore
+    from arc.utils.timestamps import to_db
 
     day = ctx.now.astimezone(ET).date()
     start = dt.datetime(day.year, day.month, day.day, tzinfo=ET)
@@ -3061,9 +2871,9 @@ def _journal_floor_rejects(ctx: JobContext, result: ScalpRunResult) -> int:
         return 0
     import datetime as dt
 
-    from arc.context.ttl import to_db
     from arc.journal.reasons import Choice, JournalPersona, ReasonCode, Stage
     from arc.journal.store import JournalStore
+    from arc.utils.timestamps import to_db
 
     day = ctx.now.astimezone(ET).date()
     start = dt.datetime(day.year, day.month, day.day, tzinfo=ET)
@@ -3859,9 +3669,9 @@ def _rescreen_journal(
     a manual re-run journals nothing twice. Never commits."""
     import datetime as dt
 
-    from arc.context.ttl import to_db
     from arc.journal.reasons import Choice, JournalPersona, ReasonCode, Stage
     from arc.journal.store import Recorder
+    from arc.utils.timestamps import to_db
 
     local = ctx.now.astimezone(ET)
     start = dt.datetime(local.year, local.month, local.day, tzinfo=ET)

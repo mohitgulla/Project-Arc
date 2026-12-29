@@ -18,7 +18,6 @@ import uuid
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
-from arc.context.ttl import from_db, to_db
 from arc.journal import legacy
 from arc.journal.models import (
     DecisionRecord,
@@ -27,6 +26,8 @@ from arc.journal.models import (
     OutcomeRecord,
 )
 from arc.journal.reasons import STAGE_ORDER, Choice, JournalPersona, ReasonCode, Stage
+from arc.store.decisions import insert_decision, new_decision_id
+from arc.utils.timestamps import from_db, to_db
 
 if TYPE_CHECKING:
     import datetime as _dt
@@ -74,7 +75,7 @@ class JournalStore:
     ) -> DecisionRecord:
         """Validate and append one decision (no commit). Unknown enums raise ``ValueError``."""
         rec = DecisionRecord(
-            id=_new_id("dec"),
+            id=new_decision_id(),
             chain_run_id=chain_run_id,
             run_id=run_id,
             persona=JournalPersona(persona),
@@ -91,30 +92,24 @@ class JournalStore:
             supersedes_id=supersedes_id,
             at=at,
         )
-        self.conn.execute(
-            """INSERT INTO decisions
-               (id, chain_run_id, run_id, persona, stage, subject, choice, reason_code,
-                reason_text, confidence, inputs_snapshot_id, persona_call_id, proposal_hash,
-                payload, supersedes_id, at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (
-                rec.id,
-                rec.chain_run_id,
-                rec.run_id,
-                str(rec.persona),
-                str(rec.stage),
-                rec.subject,
-                str(rec.choice),
-                str(rec.reason_code),
-                rec.reason_text,
-                rec.confidence,
-                rec.inputs_snapshot_id,
-                rec.persona_call_id,
-                rec.proposal_hash,
-                json.dumps(rec.payload, sort_keys=True, default=str),
-                rec.supersedes_id,
-                to_db(rec.at),
-            ),
+        insert_decision(
+            self.conn,
+            id=rec.id,
+            chain_run_id=rec.chain_run_id,
+            run_id=rec.run_id,
+            persona=str(rec.persona),
+            stage=str(rec.stage),
+            subject=rec.subject,
+            choice=str(rec.choice),
+            reason_code=str(rec.reason_code),
+            reason_text=rec.reason_text,
+            confidence=rec.confidence,
+            inputs_snapshot_id=rec.inputs_snapshot_id,
+            persona_call_id=rec.persona_call_id,
+            proposal_hash=rec.proposal_hash,
+            payload=rec.payload,
+            supersedes_id=rec.supersedes_id,
+            at=rec.at,
         )
         return rec
 

@@ -19,11 +19,11 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict
 
-from arc.context.ttl import require_aware
-from arc.routines.conditions import all_known, any_known, evaluate_known
+from arc.rules.conditions import all_known, any_known, evaluate_known
 from arc.rules.inputs import Point, Resolution, derive, last_completed_session
 from arc.rules.models import AllOf, Side
 from arc.utils.calendar import ET, add_sessions, is_session, session_close, session_open
+from arc.utils.timestamps import require_aware
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence

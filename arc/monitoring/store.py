@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from arc.context.ttl import from_db, to_db
+from arc.utils.timestamps import from_db, to_db
 
 if TYPE_CHECKING:
     import sqlite3

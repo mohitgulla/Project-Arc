@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 
 import structlog
 
-from arc.routines.handlers import JobResult
+from arc.jobs import JobResult
 
 if TYPE_CHECKING:
     import datetime as _dt
@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 
     from arc.experiments.covariate import BarsProvider
     from arc.experiments.evaluate import ExperimentReport
-    from arc.routines.handlers import JobContext
+    from arc.jobs import JobContext
     from arc.slack.blocks import CardView
 
 __all__ = [

@@ -26,8 +26,8 @@ from typing import TYPE_CHECKING, Literal
 import structlog
 from pydantic import BaseModel, ConfigDict
 
-from arc.context.ttl import from_db, to_db
 from arc.store.db import DEFAULT_DB_DIR, DEFAULT_DB_PATH
+from arc.utils.timestamps import from_db, to_db
 
 if TYPE_CHECKING:
     from arc.config import ArcSettings

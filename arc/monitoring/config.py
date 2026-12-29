@@ -13,7 +13,7 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from arc.context.ttl import parse_duration
+from arc.utils.timestamps import parse_duration
 
 
 def _dur(v: Any) -> Any:

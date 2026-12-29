@@ -42,7 +42,6 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from arc.context.ttl import to_db
 from arc.gate.caps import alloc_tier
 from arc.models import Performance  # noqa: TC001 - pydantic field
 from arc.reconcile.baseline import BaselineSource  # noqa: TC001 - pydantic field
@@ -79,6 +78,7 @@ from arc.tower.data_exits import (
 )
 from arc.tower.data_sleeves import SleeveUsage, sleeve_usage
 from arc.utils.calendar import ET, sessions_between
+from arc.utils.timestamps import to_db
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

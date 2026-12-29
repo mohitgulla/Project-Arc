@@ -17,8 +17,8 @@ import json
 import math
 from typing import TYPE_CHECKING
 
-from arc.context.ttl import to_db
 from arc.exits.policy import peak_pnl
+from arc.utils.timestamps import to_db
 
 if TYPE_CHECKING:
     import sqlite3

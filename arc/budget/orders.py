@@ -49,8 +49,8 @@ from typing import TYPE_CHECKING, Any
 import structlog
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from arc.context.ttl import to_db
 from arc.utils.calendar import ET
+from arc.utils.timestamps import to_db
 
 if TYPE_CHECKING:
     import sqlite3

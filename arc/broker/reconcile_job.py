@@ -20,17 +20,17 @@ from typing import TYPE_CHECKING
 
 import structlog
 
-from arc.routines.handlers import JobResult
+from arc.jobs import JobResult
 
 if TYPE_CHECKING:
     import datetime as _dt
     from collections.abc import Callable
 
     from arc.broker.base import BrokerAdapter
+    from arc.broker.reports import ReconcileOutput
     from arc.data.base import MarketDataProvider
-    from arc.personas.schemas import ReconcileOutput
+    from arc.jobs import JobContext
     from arc.reconcile.engine import ReconcileReport
-    from arc.routines.handlers import JobContext
     from arc.slack.blocks import CardView
 
 __all__ = [
@@ -68,7 +68,7 @@ def settle_from_market(market: MarketDataProvider) -> Callable[[str, _dt.date], 
 
 def reconcile_output(report: ReconcileReport) -> ReconcileOutput:
     """The reconcile card's data, straight from the reconciliation report (no LLM)."""
-    from arc.personas.schemas import AnomalyReport, ReconcileOutput
+    from arc.broker.reports import AnomalyReport, ReconcileOutput
     from arc.reconcile.engine import CATEGORY, MismatchKind
 
     anomalies = [

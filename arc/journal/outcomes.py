@@ -43,7 +43,6 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
-from arc.context.ttl import from_db
 from arc.gate.rules import proposal_hash as hash_proposal
 from arc.journal.attribution import attribute
 from arc.journal.models import OutcomeRecord, OutcomeStatus
@@ -51,6 +50,7 @@ from arc.journal.store import JournalStore
 from arc.models import Proposal, QuantMetrics, Sizing, Structure
 from arc.structures import parse_occ
 from arc.utils.calendar import ET
+from arc.utils.timestamps import from_db
 
 if TYPE_CHECKING:
     import sqlite3

@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     import sqlite3
     from collections.abc import Sequence
 
-    from arc.monitoring.alerts import OpsNotifier
+    from arc.rules.alerts import Notifier
     from arc.rules.inputs import RawInputs
     from arc.rules.models import RuleBook
 
@@ -30,7 +30,7 @@ class LiveRules:
     An exit rule with an unusable input is journaled and alerted here, not left to the caller.
     """
 
-    def __init__(self, book: RuleBook, conn: sqlite3.Connection, notifier: OpsNotifier) -> None:
+    def __init__(self, book: RuleBook, conn: sqlite3.Connection, notifier: Notifier) -> None:
         self.book = book
         self.conn = conn
         self.notifier = notifier

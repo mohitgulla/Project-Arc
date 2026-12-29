@@ -21,7 +21,7 @@ from arc.utils.calendar import ET
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from arc.ingest.finnhub import RateLimiter
+    from arc.data.ratelimit import RateLimiter
 
 log = structlog.get_logger(__name__)
 

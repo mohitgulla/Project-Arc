@@ -78,7 +78,6 @@ from arc.broker.base import (
     ShadowOrder,
 )
 from arc.budget.orders import REFUSED_DETAIL_PREFIX, OrderBudgetConfig, can_submit, count_orders
-from arc.context.ttl import to_db
 from arc.execution.fills import apply_fill, fill_net_price, record_fill
 from arc.execution.resolve import (
     ResolvedSubmit,
@@ -107,6 +106,7 @@ from arc.store.execution import ExecutionRepo
 from arc.store.repos import OrderRepo
 from arc.structures import parse_occ
 from arc.utils.calendar import ET
+from arc.utils.timestamps import to_db
 
 if TYPE_CHECKING:
     import sqlite3

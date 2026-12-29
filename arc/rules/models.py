@@ -2,7 +2,7 @@
 
 A rule is a tree of ``all`` / ``any`` groups whose leaves are comparisons of named inputs,
 in the expression syntax ``config/routines.yaml`` already uses
-(:mod:`arc.routines.conditions`)::
+(:mod:`arc.rules.conditions`)::
 
     rules:
       example_entry:
@@ -36,9 +36,9 @@ from pydantic import (
     model_validator,
 )
 
-from arc.context.ttl import parse_duration
-from arc.routines.conditions import numeric_condition_names
+from arc.rules.conditions import numeric_condition_names
 from arc.rules.inputs import INPUTS, Resolution, Scope
+from arc.utils.timestamps import parse_duration
 from arc.utils.yamlload import safe_load
 
 if TYPE_CHECKING:
