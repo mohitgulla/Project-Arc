@@ -2,7 +2,7 @@
 
 One paragraph per study. Keep it under 10 KB. Full reports are in `docs/RESEARCH/`.
 
-**Versions of the index strategy tested so far: 350.** The count comes from the trial log, `docs/RESEARCH/trials.jsonl` (D216); `arc research trials` prints it. Update this number after a study. Stock-era studies below are not in this count.
+**Versions of the index strategy tested so far: 359.** The count comes from the trial log, `docs/RESEARCH/trials.jsonl` (D216); `arc research trials` prints it. Update this number after a study. Stock-era studies below are not in this count.
 
 **How to read the numbers.** Unless it says otherwise, a return is the average per trade as a % of max loss, after costs, with the market's move removed. "Corrected" ranges allow for every version tested. A pass needs a corrected range above 0, a positive result at double the cost, at least 3 of 4 years positive, and drawdown within 20%.
 
@@ -10,7 +10,7 @@ One paragraph per study. Keep it under 10 KB. Full reports are in `docs/RESEARCH
 
 ## Where we stand
 
-One version passed on 2020-2023: the SPY put spread with four entry rules. It is a hypothesis, not a proven edge. Next is one test on 2010-2019 (E33.7).
+One version passed on 2020-2023: the SPY put spread with four entry rules. It is a hypothesis, not a proven edge. Closed the day before expiry, as live must do, it stays positive but no longer passes (E33.5). Next is one test on 2010-2019 (E33.7).
 
 ## Index studies (2020-2023, SPY decides)
 
@@ -22,6 +22,7 @@ One version passed on 2020-2023: the SPY put spread with four entry rules. It is
 | Exit rules (E30.5) | 293 |
 | Both directions (E30.9) | 328 |
 | Chart indicators (rebuild plan) | 350 |
+| Gaps to live trading (E33.5) | 359 |
 
 **Strategy review and pilot** ([report](RESEARCH/strategy-review-2026-12.md)). Compared SPY, QQQ and IWM with 18 large stocks on the same option structures. Index spreads did better after costs and not before, so the advantage is lower trading cost. **Verdict:** work on the index first. No edge shown on either.
 
@@ -34,6 +35,8 @@ One version passed on 2020-2023: the SPY put spread with four entry rules. It is
 **Both directions** ([report](RESEARCH/index-two-way.md)). Added bearish spreads in downtrends and a buy-the-pullback rule. **None passed.** Bear calls added $127 to a $5,000 account over four years and raised drawdown from 6% to 28%. The losses came in rebounds.
 
 **Chart indicators** (2026-12-27, no separate report). Asked whether more indicators with looser thresholds find more winning trades. Tested ADX below 25, MFI above 50, EMA 8 over 21 and a volume shelf, alone and in scores such as "any 3 of 4" and "any 6 of 8". **No version beat the four rules.** Loosening the thresholds added 46 winners and 4 full losses, which nearly cancel out. The comparison favours the four rules, because they were chosen on the same years. **Verdict:** track the indicators, block nothing, and check them once on 2010-2019 (E33.8).
+
+**Gaps to live trading** ([report](RESEARCH/index-live-gaps.md)). The passing trade again, changed towards what we would really run. Closing the day before expiry: +6.1 becomes +4.0, corrected -1.0 to +8.1, **no longer a pass**. Two trades that recovered on expiry day cause most of it. A width of 0.7% of price (today's $5) made +2.1 and could not be built in a third of the weeks. A width of 1.2% matches the $5 trade; its one passing row skipped the week with the only full loss. Cash settlement, the stand-in for XSP, keeps +6.1 on SPY prices and costs. **Verdict:** go on to the 2010-2019 test with the early close, and count skipped weeks and partial losses.
 
 **Outside evidence.** Papers and Cboe's index data show no reliable extra return from selling S&P options since about 2012. Three of our four rules added nothing measurable to Cboe's put-selling indices from October 2009 to December 2026. Those trades are similar to ours, not the same. This check counts as a look at 2010-2019.
 

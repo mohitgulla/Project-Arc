@@ -51,6 +51,8 @@ from arc.research.data import (
 from arc.research.entry import decide_entries, filtered_strategy, with_rules
 from arc.research.legs import MULT
 from arc.research.simulate import (
+    MIN_WIDTH,
+    WIDTH_ROOM,
     Cell,
     ExitPolicy,
     IndexSpec,
@@ -102,9 +104,10 @@ MIN_POSITIVE_YEARS = 3
 def n_cells(spec: IndexSpec) -> int:
     """Rows with a CI in one run: every cell, plus the pooled row per strategy.
 
-    Each entry rule adds a filtered copy of every cell.
+    Each entry rule adds a filtered copy of every cell, two with ``previous_close``.
     """
-    n = len(spec.cells()) * (1 + (len(spec.entry_rules.rules) if spec.entry_rules else 0))
+    rules = len(spec.entry_rules.rules) * len(spec.readings()) if spec.entry_rules else 0
+    n = len(spec.cells()) * (1 + rules)
     return n if len(spec.underlyings) == 1 else n + n // len(spec.underlyings)
 
 
@@ -114,6 +117,7 @@ _NOT_THE_TRADE = frozenset(
     {"name", "question", "ci", "resamples", "block_months", "seed", "prior_cells", "min_trades"}
     | {"sealed_read", "dev_start", "dev_end", "holdout_end", "underlyings", "structures"}
     | {"widths", "dte_targets", "exits", "entry_rules", "exit_rules"}
+    | {"width_shares", "previous_close"}
 )
 
 
@@ -135,28 +139,35 @@ def study_cells(spec: IndexSpec, start: dt.date, end: dt.date) -> list[tuple[str
         }
 
     entries: dict[str | None, Any] = {None: None, **rules("entry_rules")}
+    filters: list[tuple[str | None, str]] = [(None, "")]
+    filters += [(r, tag) for tag in spec.readings() for r in entries if r]
     exits = rules("exit_rules")
 
-    def row(c: Cell, underlying: str | list[str], rule: str | None) -> tuple[str, str]:
+    def row(c: Cell, underlying: str | list[str], rule: str | None, tag: str) -> tuple[str, str]:
         close: Any = {"take_profit": c.exit.take_profit, "exit_dte": c.exit.exit_dte.get(c.dte)}
-        version = {
+        if c.exit.before_expiry:
+            close["before_expiry"] = True
+        share = {"share": c.width, "at_least": MIN_WIDTH, "room": WIDTH_ROOM}
+        version: Any = {
             **shared,
             "window": [start.isoformat(), end.isoformat()],
             "underlying": underlying,
             "structure": c.structure.model_dump(mode="json"),
-            "width": c.width,
+            "width": share if c.pct else c.width,
             "dte": c.dte,
             "exit": exits[c.exit_rule] if c.exit_rule else close,
             "entry": entries[rule],
         }
-        strategy = filtered_strategy(c.strategy, rule) if rule else c.strategy
+        if tag:  # written as in the seeded log, so E30.4's previous-close trade is one version
+            version = {"version": version_id(version), "rules_read_at": "previous close"}
+        strategy = filtered_strategy(c.strategy, f"{rule}{tag}") if rule else c.strategy
         name = POOLED if isinstance(underlying, list) else underlying
         return f"{name}:{strategy}", version_id(version)
 
-    out = [row(c, c.underlying, r) for c in spec.cells() for r in entries]
+    out = [row(c, c.underlying, *f) for c in spec.cells() for f in filters]
     if len(spec.underlyings) > 1:
         first = [c for c in spec.cells() if c.underlying == spec.underlyings[0]]
-        out += [row(c, sorted(spec.underlyings), r) for c in first for r in entries]
+        out += [row(c, sorted(spec.underlyings), *f) for c in first for f in filters]
     return out
 
 
@@ -229,24 +240,26 @@ def _ci(draws: np.ndarray, level: float) -> tuple[float, float]:
     return float(np.quantile(draws, a)), float(np.quantile(draws, 1.0 - a))
 
 
-def take_trades(trades: pd.DataFrame) -> list[Any]:
+def take_trades(trades: pd.DataFrame, max_open: int = MAX_OPEN) -> list[Any]:
     """The trades one account takes, in entry order (rows of *trades* as named tuples).
 
-    A trade is skipped while ``MAX_OPEN`` are open; one closing that day frees its slot.
+    A trade is skipped while *max_open* are open; one closing that day frees its slot.
     """
     taken: list[Any] = []
     for tr in trades.sort_values("entry_date").itertuples():
-        if sum(o.exit_date > tr.entry_date for o in taken) < MAX_OPEN:
+        if sum(o.exit_date > tr.entry_date for o in taken) < max_open:
             taken.append(tr)
     return taken
 
 
-def _live_equity(trades: pd.DataFrame) -> tuple[list[dt.date], np.ndarray, int]:
+def _live_equity(
+    trades: pd.DataFrame, max_open: int = MAX_OPEN
+) -> tuple[list[dt.date], np.ndarray, int]:
     """``(sessions, cumulative P&L in dollars, trades taken)`` for one cell and fill level.
 
     Open trades count at mid less the entry slippage, and an unmarked close keeps the last mark.
     """
-    taken = take_trades(trades)
+    taken = take_trades(trades, max_open)
     days = sessions_between(taken[0].entry_date, max(t.exit_date for t in taken))
     at = {d: i for i, d in enumerate(days)}
     pnl = np.zeros(len(days))
@@ -258,9 +271,9 @@ def _live_equity(trades: pd.DataFrame) -> tuple[list[dt.date], np.ndarray, int]:
     return days, pnl, len(taken)
 
 
-def live_drawdown(trades: pd.DataFrame) -> tuple[float, int]:
+def live_drawdown(trades: pd.DataFrame, max_open: int = MAX_OPEN) -> tuple[float, int]:
     """``(largest peak-to-trough loss in dollars, trades taken)`` of the live book."""
-    _, pnl, taken = _live_equity(trades)
+    _, pnl, taken = _live_equity(trades, max_open)
     peak = np.maximum(np.maximum.accumulate(pnl), 0.0)
     return float((peak - pnl).max()), taken
 

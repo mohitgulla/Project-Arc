@@ -9,7 +9,7 @@ from collections import defaultdict
 from typing import TYPE_CHECKING
 
 from arc.rules.evaluate import Decision, Outcome, decide
-from arc.utils.calendar import session_close
+from arc.utils.calendar import session_close, session_open
 
 if TYPE_CHECKING:
     import datetime as dt
@@ -27,9 +27,13 @@ class BacktestRules:
         self.book = book
         self._fires: defaultdict[tuple[str, str], list[dt.datetime]] = defaultdict(list)
 
-    def decide(self, name: str, raw: RawInputs, day: dt.date, *, subject: str) -> Decision:
+    def decide(
+        self, name: str, raw: RawInputs, day: dt.date, *, subject: str, at_open: bool = False
+    ) -> Decision:
+        """At *day*'s close, or *at_open*: daily inputs are then the previous session's."""
         fires = self._fires[name, subject]
-        d = decide(self.book, name, raw, now=session_close(day), fires=fires, subject=subject)
+        now = session_open(day) if at_open else session_close(day)
+        d = decide(self.book, name, raw, now=now, fires=fires, subject=subject)
         if d.outcome is Outcome.FIRE:
             fires.append(d.at)
         return d

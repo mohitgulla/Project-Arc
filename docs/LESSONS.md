@@ -52,6 +52,7 @@ What the first version of Arc taught us. Keep it under 8 KB. The source is in br
 - **Losses arrive together.** The 12 full losses of the unfiltered SPY put spread fell in 5 clusters.
 - **No full loss in 71 trades does not mean none is coming.** The trades overlap, and the data cannot rule out a rate above break-even. (`index-entry-rules.md`)
 - **Early exits did not help.** 54 of 69 stopped trades would have ended in profit. (`index-exit-rules.md`)
+- **Look at the weeks a study could not trade.** One version passed only because its width was not listed in the week of the one full loss. (`index-live-gaps.md`)
 - **Looser rules add winners and also the big losses.** One full loss costs about 10 wins.
 - **Write the rule before the run, and count every version tried.** The count is in `docs/RESEARCH.md`.
 - **2024+ is not untouched.** Seven earlier studies read it. A pass there is weaker evidence than it sounds.

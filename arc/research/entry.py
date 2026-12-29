@@ -13,10 +13,15 @@ Inputs at the close of the entry session, all known then:
 * The underlying's 30-day at-the-money IV, from the same quotes, forward and rate the
   trades are priced with, interpolated as live does (:mod:`arc.features.vol`).
 * Fed decision and CPI release days as published on the entry day (:mod:`arc.research.event_days`).
+
+With ``IndexSpec.previous_close`` each rule is decided a second time, at the entry day's open:
+prices and volatility are the previous session's, event days still count from the entry day.
+Live can do that. It cannot read the closing price it trades at.
 """
 
 from __future__ import annotations
 
+from itertools import product
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
@@ -25,9 +30,10 @@ from arc.features.vol import CHAIN_DTE_MAX, CHAIN_DTE_MIN, TARGET_DTE, constant_
 from arc.research.data import IndexData, check_entry_window
 from arc.research.event_days import load_event_days
 from arc.research.quotes import term_points
-from arc.research.simulate import IndexSpec, _EntryDay
+from arc.research.simulate import PREVIOUS_CLOSE, IndexSpec, _EntryDay
 from arc.rules.backtest import BacktestRules
 from arc.rules.inputs import RawInputs, close_point
+from arc.utils.calendar import previous_session
 
 if TYPE_CHECKING:
     import datetime as dt
@@ -77,31 +83,33 @@ def decide_entries(data: IndexData, spec: IndexSpec, entries: Sequence[dt.date])
     before = data.index_closes("SPY")
     spy = pd.concat([before[pd.Index(before.index) < min(spy.index)], spy])
     events = load_event_days()
-    rules = BacktestRules(spec.entry_rules)
+    # One memory of past fires per reading, for rules with a cooldown.
+    readings = {tag: BacktestRules(spec.entry_rules) for tag in spec.readings()}
     rows: list[dict[str, Any]] = []
-    for ticker in spec.underlyings:
-        for day in entries:
-            iv = atm_iv_30d(_EntryDay(data, ticker, day, spec))
-            raw = RawInputs(
-                spy_closes=spy,
-                underlying_closes=spy if ticker == "SPY" else data.closes(ticker),
-                vix=_index_point(data, "VIX", day),
-                vix3m=_index_point(data, "VIX3M", day),
-                atm_iv_30d=None if iv is None else close_point(iv, day),
-                fomc_days=events.known("fomc", day),
-                cpi_days=events.known("cpi", day),
+    for ticker, day, tag in product(spec.underlyings, entries, readings):
+        at_open = tag == PREVIOUS_CLOSE
+        known = previous_session(day) if at_open else day
+        iv = atm_iv_30d(_EntryDay(data, ticker, known, spec))
+        raw = RawInputs(
+            spy_closes=spy,
+            underlying_closes=spy if ticker == "SPY" else data.closes(ticker),
+            vix=_index_point(data, "VIX", known),
+            vix3m=_index_point(data, "VIX3M", known),
+            atm_iv_30d=None if iv is None else close_point(iv, known),
+            fomc_days=events.known("fomc", day),
+            cpi_days=events.known("cpi", day),
+        )
+        for name in spec.entry_rules.rules:
+            d = readings[tag].decide(name, raw, day, subject=ticker, at_open=at_open)
+            rows.append(
+                {
+                    "underlying": ticker,
+                    "entry_date": day,
+                    "rule": f"{name}{tag}",
+                    "outcome": str(d.outcome),
+                    **{i.name: i.value for i in d.inputs},
+                }
             )
-            for name in spec.entry_rules.rules:
-                d = rules.decide(name, raw, day, subject=ticker)
-                rows.append(
-                    {
-                        "underlying": ticker,
-                        "entry_date": day,
-                        "rule": name,
-                        "outcome": str(d.outcome),
-                        **{i.name: i.value for i in d.inputs},
-                    }
-                )
     return pd.DataFrame(rows)
 
 
