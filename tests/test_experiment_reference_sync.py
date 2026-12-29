@@ -216,6 +216,7 @@ def test_old_store_without_a_table_is_skipped(control: sqlite3.Connection) -> No
 # the store (the card names pipeline / gate / betas; iv, positions, exits, broker,
 # execution and scanner run there too).
 SCANNED = (
+    "arc/book",
     "arc/pipeline",
     "arc/gate",
     "arc/betas",

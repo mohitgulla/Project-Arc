@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from arc.book import gate_inputs as pm
 from arc.broker.robinhood import data_reads as dr
 from arc.broker.robinhood.schema_snapshot import check_schema
 from arc.broker.robinhood.tools import (
@@ -32,7 +33,6 @@ from arc.control.registry import Risk, lookup
 from arc.ingest import earnings_check as ec
 from arc.ingest.store import RawDocRepo
 from arc.monitoring import checks
-from arc.pipeline import market as pm
 from arc.routines.handlers import JobContext, earnings_robinhood_source
 from arc.store.migrate import migrate
 from arc.utils.calendar import ET
