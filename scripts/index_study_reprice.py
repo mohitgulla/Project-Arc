@@ -95,6 +95,13 @@ def first_exit(tr: pd.Series, data: Path, policy: dict[str, Any]) -> dt.date | N
 
     entry = value(day)
     folder = data / "options_eod" / "provider=thetadata" / f"underlying={tr['underlying']}"
+    if policy.get("before_expiry"):
+        # Due at the session before the settlement day, and only with a quote for both legs.
+        closes = pd.read_parquet(data / "underlying_daily" / f"{tr['underlying']}.parquet")
+        due = sorted(pd.Timestamp(d).date() for d in closes["date"])
+        due = [d for d in due if d <= exp][-2]
+        known = (folder / f"{due}.parquet").is_file() and value(due) is not None
+        return due if known else None
     d = day + dt.timedelta(days=1)
     while d <= end and d < exp:
         now = value(d) if (folder / f"{d}.parquet").is_file() else None

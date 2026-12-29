@@ -1,0 +1,33 @@
+# E33.5 (D200), spec 1 of 2: the $5 trade that passed on 2020-2023, held and closed a day early.
+# Rules and thresholds are those of entry-rules.yaml; nothing here is tuned.
+#   hold       held to expiry and settled at the close. Trade for trade this is also cash
+#              settlement without assignment, the stand-in for XSP (on SPY prices and costs).
+#   daybefore  closed at the close of the session before expiry, paying the spread and fees again.
+# These years are heavily used: a good result is not new evidence.
+# Run: arc research index --spec config/index_studies/live-gaps-expiry.yaml   (dev data only)
+name: live-gaps-expiry
+question: What does closing the SPY put spread the session before expiry cost, against holding it to settlement?
+underlyings: [SPY]
+structures:
+  - {kind: bull_put, delta: 0.16}
+widths: [5]
+dte_targets: [30]
+exits:
+  - {name: hold}
+  - {name: daybefore, before_expiry: true}
+previous_close: true
+entry_rules:
+  freshness: {daily_close_sessions: 0, minute_1: 3m, quote: 1m}
+  rules:
+    all_four:
+      side: entry
+      description: The four rules together
+      when:
+        all:
+          - spy_vs_sma200_pct > 0
+          - vix_term_slope_pct > 0
+          - iv_minus_rv_pts > 0
+          - sessions_to_fomc > 2
+          - sessions_to_cpi > 2
+block_months: 2
+resamples: 100000

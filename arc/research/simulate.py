@@ -7,6 +7,10 @@ Runs on real closing quotes (:func:`arc.research.quotes.quoted_marks`) and the s
 * **Expiry**: the listed expiry nearest the DTE target (within ``dte_tol``; tie: earlier).
 * **Width**: exact dollars. The anchor is the quoted strike nearest the target |delta|
   whose wing sits *exactly* ``width`` away; no other width is substituted.
+* **Width as a share of price** (optional, ``width_shares``, E33.5): the wing is the listed
+  strike nearest that share of the spot, at least $1 away. The anchor is the nearest one whose
+  wing lands within :data:`WIDTH_ROOM` of the target, so a coarse grid gives a skipped week
+  and not a much wider trade.
 * **Fills**: every spec'd fraction x of the quoted spread per leg, plus fees. Which trades
   are taken never depends on x: the credit/debit and ``max_loss_cap`` checks use the
   largest x, so the fill levels compare the same trades.
@@ -15,6 +19,8 @@ Runs on real closing quotes (:func:`arc.research.quotes.quoted_marks`) and the s
 * **Early exits**: each :class:`ExitPolicy` in the spec is its own cell; the default holds
   to expiry. A policy sees each later session's closing mids and fills at that same close. A
   session where any leg lacks a two-sided quote is not marked (counted, never filled in).
+  ``before_expiry`` closes at the last session before settlement. Without a quote for every
+  leg that day, the trade settles at expiry; ``exit_reason`` tells the two apart.
 * **Exit rules** (optional, E30.5): same as a policy, but the live evaluator
   (:func:`arc.rules.evaluate.decide`) decides at each close. Credit structures only.
 * **Entry rules** (optional, :mod:`arc.research.entry`): each rule adds one filtered
@@ -107,6 +113,10 @@ _FORBID = ConfigDict(extra="forbid", frozen=True)
 
 MAX_FORWARD_GAP = 0.05
 Underlying = Literal["SPY", "QQQ", "IWM"]
+#: A width given as a share of price: the least it can be, and how far a strike may be off it.
+MIN_WIDTH, WIDTH_ROOM = 1.0, 0.5
+#: Marks an entry rule read at the previous close, as in the trial log's cell names.
+PREVIOUS_CLOSE = "@previous-close"
 
 
 class IndexStructure(BaseModel):
@@ -142,21 +152,28 @@ class ExitPolicy(BaseModel):
     exit_dte: dict[int, int] = Field(
         default_factory=dict, description="DTE target -> close at this many days to expiry"
     )
+    before_expiry: bool = Field(False, description="Close at the last session before settlement")
 
     @model_validator(mode="after")
     def _named(self) -> ExitPolicy:
-        if (self.name == "hold") != (self.take_profit is None and not self.exit_dte):
+        no_limit = self.take_profit is None and not self.exit_dte and not self.before_expiry
+        if (self.name == "hold") != no_limit:
             msg = "'hold' is the policy without limits, and only that one"
             raise ValueError(msg)
         return self
 
-    def reason(self, *, target: int, dte: int, entry_net: float, pnl: float) -> str | None:
-        """*entry_net* and *pnl* are per share at mid; quotes are in cents, so ties happen."""
+    def reason(
+        self, *, target: int, dte: int, entry_net: float, pnl: float, last: bool = False
+    ) -> str | None:
+        """*entry_net* and *pnl* are per share at mid; quotes are in cents, so ties happen.
+
+        *last*: this is the last session before settlement.
+        """
         if self.take_profit is not None and pnl >= self.take_profit * abs(entry_net) - 1e-9:
             return "take_profit"
         if self.exit_dte and dte <= self.exit_dte[target]:
             return "exit_dte"
-        return None
+        return "before_expiry" if self.before_expiry and last else None
 
 
 #: What an exit rule may read here: nothing else is simulated after the entry.
@@ -164,13 +181,17 @@ EXIT_RULE_INPUTS = frozenset({"structure_pnl_pct_credit", "dte"})
 
 
 class Cell(BaseModel):
-    """One simulated combination on one underlying. ``exit_rule`` replaces ``exit``."""
+    """One simulated combination on one underlying.
+
+    ``exit_rule`` replaces ``exit``. *width* is dollars, or a share of the price when *pct*.
+    """
 
     model_config = _FORBID
 
     underlying: str
     structure: IndexStructure
     width: float
+    pct: bool = False
     dte: int
     exit: ExitPolicy = ExitPolicy()
     exit_rule: str | None = None
@@ -179,9 +200,10 @@ class Cell(BaseModel):
     def strategy(self) -> str:
         s = self.structure
         side = "" if s.anchor == "short" else "L"
+        wide = f"{self.width * 100:g}pct" if self.pct else f"{self.width:g}"
         name = self.exit_rule or self.exit.name
         tail = "" if name == "hold" else f"_{name}"
-        return f"{s.kind}_{side}d{s.delta * 100:g}_w{self.width:g}_dte{self.dte}{tail}"
+        return f"{s.kind}_{side}d{s.delta * 100:g}_w{wide}_dte{self.dte}{tail}"
 
 
 class SealedRead(BaseModel):
@@ -215,11 +237,17 @@ class IndexSpec(BaseModel):
     question: str = Field(..., min_length=1)
     underlyings: list[Underlying] = Field(..., min_length=1)
     structures: list[IndexStructure] = Field(..., min_length=1)
-    widths: list[float] = Field(default_factory=lambda: [5.0], min_length=1)
+    widths: list[float] = Field(default_factory=lambda: [5.0], description="Dollars")
+    width_shares: list[Annotated[float, Field(gt=0.0, lt=0.1)]] = Field(
+        default_factory=list, description="Shares of the price; ``widths: []`` for these alone"
+    )
     dte_targets: list[int] = Field(default_factory=lambda: [14, 30, 45], min_length=1)
     exits: list[ExitPolicy] = Field(default_factory=lambda: [ExitPolicy()], min_length=1)
     entry_rules: RuleBook | None = Field(
         None, description="Each rule is tested as a filter on every cell (E30.4)"
+    )
+    previous_close: bool = Field(
+        False, description="Test each entry rule a second time, read at the entry day's open"
     )
     exit_rules: RuleBook | None = Field(
         None, description="Each rule is one more exit, next to ``exits`` (E30.5)"
@@ -244,7 +272,7 @@ class IndexSpec(BaseModel):
     )
     sealed_read: SealedRead | None = Field(None, description="Needed outside 2020-2023")
 
-    @field_validator("underlyings", "widths", "dte_targets", "fills", "structures")
+    @field_validator("underlyings", "widths", "width_shares", "dte_targets", "fills", "structures")
     @classmethod
     def _unique(cls, v: list[Any]) -> list[Any]:
         if any(x in v[:i] for i, x in enumerate(v)):
@@ -272,6 +300,12 @@ class IndexSpec(BaseModel):
     def _window(self) -> IndexSpec:
         if self.dev_start > self.dev_end:
             msg = "dev_start is after dev_end"
+            raise ValueError(msg)
+        if not self.widths and not self.width_shares:
+            msg = "a study needs at least one width"
+            raise ValueError(msg)
+        if self.previous_close and self.entry_rules is None:
+            msg = "previous_close needs entry_rules"
             raise ValueError(msg)
         return self
 
@@ -318,14 +352,19 @@ class IndexSpec(BaseModel):
             raise ValueError(msg)
         return self
 
+    def readings(self) -> tuple[str, ...]:
+        """When the entry rules are read, as the tail of the filtered copy's name."""
+        return ("", PREVIOUS_CLOSE) if self.previous_close else ("",)
+
     def cells(self) -> list[Cell]:
         exits: list[dict[str, Any]] = [{"exit": p} for p in self.exits]
         exits += [{"exit_rule": n} for n in (self.exit_rules.rules if self.exit_rules else ())]
+        widths = [(w, False) for w in self.widths] + [(w, True) for w in self.width_shares]
         return [
-            Cell(underlying=u, structure=s, width=w, dte=d, **e)
+            Cell(underlying=u, structure=s, width=w, pct=pct, dte=d, **e)
             for u in self.underlyings
             for s in self.structures
-            for w in self.widths
+            for w, pct in widths
             for d in self.dte_targets
             for e in exits
         ]
@@ -341,6 +380,12 @@ def spec_doc(spec: IndexSpec) -> dict[str, Any]:
     for key in ("entry_rules", "exit_rules", "min_trades", "sealed_read"):
         if doc[key] is None:
             del doc[key]
+    for key in ("width_shares", "previous_close"):
+        if not doc[key]:
+            del doc[key]
+    for policy in doc["exits"]:
+        if not policy["before_expiry"]:
+            del policy["before_expiry"]
     return doc
 
 
@@ -404,6 +449,7 @@ def _pick_vertical(
     s: IndexStructure,
     width: float,
     delta_tol: float,
+    room: float | None,
 ) -> list[pd.Series] | str:
     """``[long, short]`` rows, or the skip reason."""
     side = chain[(chain["right"].astype(str) == right) & np.isfinite(chain["delta"])]
@@ -416,17 +462,25 @@ def _pick_vertical(
     anchors = [(e, k) for e, k in anchors if e <= delta_tol + 1e-12]
     if not anchors:
         return "no_anchor_delta"
-    step = wing * width if s.anchor == "short" else -wing * width
-    for _, k in anchors:
-        other = rows.get(round(k + step, 3))
+    sign = wing if s.anchor == "short" else -wing
+    strikes = {round(float(k), 3) for k in listed["strike"][listed["right"].astype(str) == right]}
+
+    def other_strike(k: float) -> float | None:
+        if room is None:
+            exact = round(k + sign * width, 3)
+            return exact if exact in strikes else None
+        apart = [sign * (o - k) for o in strikes if sign * (o - k) >= MIN_WIDTH]
+        best = min(apart, key=lambda w: (abs(w - width), w), default=math.inf)
+        return round(k + sign * best, 3) if abs(best - width) <= room + 1e-9 else None
+
+    wings = [(k, other_strike(k)) for _, k in anchors]
+    for k, at in wings:
+        other = None if at is None else rows.get(at)
         if other is None or (s.anchor == "long" and not bool(other["sellable"])):
             continue
         a = rows[k]
         return [other, a] if s.anchor == "short" else [a, other]
-    strikes = {round(float(k), 3) for k in listed["strike"][listed["right"].astype(str) == right]}
-    if any(round(k + step, 3) in strikes for _, k in anchors):
-        return "leg_not_quoted"
-    return "width_not_listed"
+    return "width_not_listed" if all(at is None for _, at in wings) else "leg_not_quoted"
 
 
 def pick_spread(
@@ -435,15 +489,18 @@ def pick_spread(
     structure: IndexStructure,
     width: float,
     delta_tol: float,
+    room: float | None = None,
 ) -> list[pd.Series] | str:
     """Leg rows (long before short per vertical) for one expiry, or the skip reason.
+
+    The legs are exactly *width* apart, or with *room* as near to it as the strikes allow.
 
     *chain* holds the usable quotes (:func:`quoted_marks`), *listed* every raw row, which
     tells an unlisted width (``width_not_listed``) from a missing quote (``leg_not_quoted``).
     """
     legs: list[pd.Series] = []
     for right, wing in _VERTICALS[structure.kind]:
-        got = _pick_vertical(chain, listed, right, wing, structure, width, delta_tol)
+        got = _pick_vertical(chain, listed, right, wing, structure, width, delta_tol, room)
         if isinstance(got, str):
             return got
         legs += got
@@ -503,11 +560,12 @@ def _exit_reason(
     expiry: dt.date,
     entry_net: float,
     pnl: float,
+    last: bool,
 ) -> str | None:
     """Why *cell* closes at *day*'s close; *entry_net* and *pnl* are per share at mid."""
     if cell.exit_rule is None:
         dte = (expiry - day).days
-        return cell.exit.reason(target=cell.dte, dte=dte, entry_net=entry_net, pnl=pnl)
+        return cell.exit.reason(target=cell.dte, dte=dte, entry_net=entry_net, pnl=pnl, last=last)
     assert rules is not None  # noqa: S101 - only spec.exit_rules makes such a cell
     state = StructureState(expiration=expiry, entry_credit=-entry_net, pnl=close_point(pnl, day))
     subject = f"{cell.underlying}|{entry}|{cell.strategy}"
@@ -528,16 +586,17 @@ def _find_close(
     t = cell.underlying
     net = sum(lg.side * lg.mid for lg in legs)
     marks: list[float] = []
-    for day in sessions_between(entry + dt.timedelta(days=1), settle_day):
-        if day >= settle_day:
-            break
+    later = sessions_between(entry + dt.timedelta(days=1), settle_day)
+    before = [d for d in later if d < settle_day]
+    for day in before:
         spot, quotes = data.close(t, day), data.quotes(t, day)
         if spot is None or any(lg.symbol not in quotes for lg in legs):
             marks.append(math.nan)
             continue
         pnl = sum(lg.side * quotes[lg.symbol][0] for lg in legs) - net
+        last = day == before[-1]
         reason = _exit_reason(
-            cell, rules, entry=entry, day=day, expiry=expiry, entry_net=net, pnl=pnl
+            cell, rules, entry=entry, day=day, expiry=expiry, entry_net=net, pnl=pnl, last=last
         )
         if reason is not None:
             return _Closed(
@@ -640,13 +699,20 @@ def _simulate_entry(
     if got is None:
         return "no_forward"
     chain, listed, fwd = got
-    picks = pick_spread(chain, listed, cell.structure, cell.width, spec.delta_tol)
+    spot = ed.spot
+    assert spot is not None  # noqa: S101 - simulate() skips spot-less days
+    target, room = cell.width, None
+    if cell.pct:
+        target, room = max(MIN_WIDTH, cell.width * spot), WIDTH_ROOM
+    picks = pick_spread(chain, listed, cell.structure, target, spec.delta_tol, room)
     if isinstance(picks, str):
         return picks
+    pairs = zip(picks[::2], picks[1::2], strict=True)
+    width = max(abs(float(a["strike"]) - float(b["strike"])) for a, b in pairs)
 
     worst = _legs_at(picks, max(spec.fills), cost)
     net = sum(lg.side * lg.fill for lg in worst)
-    if (net >= 0) if cell.structure.kind in CREDIT_KINDS else not 0 < net < cell.width:
+    if (net >= 0) if cell.structure.kind in CREDIT_KINDS else not 0 < net < width:
         return "bad_net_price"
     legs_x = {x: _legs_at(picks, x, cost) for x in spec.fills}
     risk: dict[float, float] = {}
@@ -665,8 +731,6 @@ def _simulate_entry(
     settle_spot = data.close(t, settle_day)
     if settle_spot is None:
         return "no_settlement_close"
-    spot = ed.spot
-    assert spot is not None  # noqa: S101 - simulate() skips spot-less days
     end = _find_close(data, cell, worst, day, exp, settle_day, settle_spot, rules)
 
     delta = sum(lg.side * lg.delta for lg in worst)
@@ -681,7 +745,7 @@ def _simulate_entry(
         "trade_id": f"{t}|{day}|{cell.strategy}",
         "underlying": t,
         "strategy": cell.strategy,
-        "width": cell.width,
+        "width": width,
         "entry_date": day,
         "expiration": exp,
         "dte": (exp - day).days,
