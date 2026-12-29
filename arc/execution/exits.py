@@ -5,10 +5,12 @@ Each structure in ``open_structures`` is marked at current mids and checked with
 as the proposal card and backtests; no thresholds live here). When a rule fires,
 the closing order is proposed like an entry (:func:`propose_close`):
 
-1. the closing legs (every intent inverted) are re-priced at mid,
-2. the gate evaluates it with ``closing=True`` over the D24 price band (the
-   halt, TTL, freshness, spread/NBBO/tick and band checks all still run; every
-   leg must reduce a held position),
+1. the closing legs (every intent inverted) are priced from their own quotes
+   (D218: no Greeks, IV, calendar or portfolio read),
+2. the gate evaluates it with ``closing=True`` over the D24 price band, from mid to the
+   full spread and never above the width plus a tick per leg (the halt, TTL, quote
+   freshness, NBBO/tick and band checks all still run; every leg must reduce a held
+   position; a wide quote or an old account read warns),
 3. a passed decision gets an ``arc2`` token, and the proposal (``kind='close'``)
    goes to the approval sweep, which posts a ``🤺 [Quant] Exit`` card,
 4. once approved, the Broker works it through the band (:mod:`arc.broker.ladder_job`).
@@ -59,8 +61,11 @@ __all__ = [
     "EXIT_CODES",
     "CloseOutcome",
     "ExitRun",
+    "RETRY_SECONDS",
     "attempts_today",
+    "clear_quote_block",
     "close_allowed",
+    "close_unpriced",
     "exit_legs",
     "exit_pending",
     "price_close",
@@ -91,10 +96,12 @@ class ExitRun:
 class CloseOutcome:
     """What :func:`propose_close` wrote: the close proposal and its gate verdict.
 
-    ``proposal_hash`` is ``None`` when the close legs' quotes failed the E6.2a check
-    (:func:`check_close_quotes`): nothing was proposed, no token was minted, and
-    ``violations`` holds the quote problems. ``alert`` is set on the try that
-    reaches ``close_quote_alert_after`` consecutive failures for the structure.
+    ``proposal_hash`` is ``None`` when the close legs have no usable quote
+    (:func:`check_close_quotes`, :func:`close_unpriced`): nothing was proposed, no token
+    was minted, and ``violations`` holds the quote problems. Try again in a minute
+    (:data:`RETRY_SECONDS`). ``alert`` is the owner's line for a blocked close, or for one
+    that went out on an old account read. ``warnings`` (D218) are the problems a close
+    passes with.
     """
 
     proposal_hash: str | None
@@ -102,58 +109,56 @@ class CloseOutcome:
     violations: list[str]
     line: str
     alert: str = ""
+    warnings: list[str] = field(default_factory=list)
+
+
+#: D218: a close without a usable quote is tried again after this long; it never becomes a
+#: market order.
+RETRY_SECONDS = 60
+#: After the first alert (``close_quote_alert_after``) the owner is told again every this
+#: many failed tries (about half an hour at one try a minute).
+_ALERT_EVERY = 30
 
 
 def _fail_key(structure_id: str) -> str:
     return f"close_quote_fail:{structure_id}"
 
 
-def check_close_quotes(
+def clear_quote_block(conn: sqlite3.Connection, structure_id: str) -> None:
+    """The structure was priced (or needs no close): reset its failure count."""
+    from arc.store.state import RoutineStateRepo
+
+    RoutineStateRepo(conn).delete(_fail_key(structure_id))
+
+
+def quote_blocked(conn: sqlite3.Connection) -> list[str]:
+    """D218: open structures whose last close or review had no usable quote."""
+    from arc.store.execution import OpenStructureRepo
+    from arc.store.state import RoutineStateRepo
+
+    state = RoutineStateRepo(conn)
+    ids = [str(r["id"]) for r in OpenStructureRepo(conn).list_open()]
+    return [sid for sid in ids if state.get(_fail_key(sid)) is not None]
+
+
+def _quote_blocked(
     conn: sqlite3.Connection,
     *,
     row: dict[str, Any],
-    priced: PricedStructure,
+    problems: list[str],
+    evidence: dict[str, Any],
     settings: ArcSettings,
     now: _dt.datetime,
     persona: JournalPersona,
     run_id: str | None,
     fired: str,
-    swap_id: str | None = None,
-) -> tuple[list[str], str]:
-    """E6.2a: may this close be priced from *priced*'s leg quotes? ``(problems, alert)``.
-
-    Runs :func:`arc.book.quotes.close_quote_sanity` (the one check every close
-    path uses: monitor exits, Quant exits, swap closes and the live exec test),
-    logs ``close.quotes`` with every leg's evidence either way, and counts
-    consecutive failures per structure in ``routine_state``. On failure it writes an
-    ``exit:quote_unusable`` journal row carrying every leg's quote. No retry here: the
-    next tick re-prices. ``alert`` is a one-line owner alert on the try that reaches
-    ``close_quote_alert_after`` consecutive failures (the caller posts it through
-    the existing notice path to #arc-investor), else ``""``.
-    """
-    from arc.book.quotes import close_quote_sanity
+    swap_id: str | None,
+) -> str:
+    """Count and journal a close that could not be priced; the owner alert, or ``""``."""
     from arc.store.state import RoutineStateRepo
 
-    t = str(row["ticker"])
-    sid = str(row["id"])
-    quotes = priced.leg_quotes()
-    problems = close_quote_sanity(quotes, now, settings)
-    evidence = [q.model_dump(mode="json") for q in quotes]
-    log.info(
-        "close.quotes",
-        ticker=t,
-        structure_id=sid,
-        fired=fired,
-        ok=not problems,
-        problems=problems,
-        net_mid=str(priced.structure.net_debit_credit),
-        legs=evidence,
-        at=now.isoformat(),
-    )
+    t, sid = str(row["ticker"]), str(row["id"])
     state = RoutineStateRepo(conn)
-    if not problems:
-        state.delete(_fail_key(sid))
-        return [], ""
     fails = int(state.get(_fail_key(sid)) or 0) + 1
     state.set(_fail_key(sid), str(fails), now=now)
     with conn:
@@ -169,20 +174,108 @@ def check_close_quotes(
                 "fired": fired,
                 "problems": problems,
                 "consecutive_failures": fails,
-                "net_mid": str(priced.structure.net_debit_credit),
-                "legs": evidence,
+                **evidence,
                 **({"swap_id": swap_id} if swap_id else {}),
             },
             at=now,
             run_id=run_id,
         )
-    alert = ""
-    if fails == settings.close_quote_alert_after and priced.structure.max_loss is not None:
-        alert = (
-            f"{t} close ({fired}, structure {sid}) blocked {fails} tries in a row: "
-            f"quotes unusable ({problems[0]})"
-        )
-        log.warning("close.quotes_alert", ticker=t, structure_id=sid, failures=fails)
+    over = fails - settings.close_quote_alert_after
+    if over < 0 or over % _ALERT_EVERY:
+        return ""
+    log.warning("close.quotes_alert", ticker=t, structure_id=sid, failures=fails)
+    tries = "1 try" if fails == 1 else f"{fails} tries in a row"
+    return (
+        f"{t} close ({fired}, structure {sid}) blocked {tries}: quotes unusable "
+        f"({problems[0]}); trying again every minute until the close"
+    )
+
+
+def close_unpriced(
+    conn: sqlite3.Connection,
+    *,
+    row: dict[str, Any],
+    error: Exception,
+    settings: ArcSettings,
+    now: _dt.datetime,
+    persona: JournalPersona,
+    run_id: str | None,
+    fired: str,
+) -> CloseOutcome:
+    """D218: :func:`price_close` raised (no quote to buy a leg back). Journal, count, alert."""
+    problems = [f"missing: {error}"]
+    alert = _quote_blocked(
+        conn,
+        row=row,
+        problems=problems,
+        evidence={"legs": []},
+        settings=settings,
+        now=now,
+        persona=persona,
+        run_id=run_id,
+        fired=fired,
+        swap_id=None,
+    )
+    line = f"{row['ticker']} exit {fired} not proposed: quotes unusable ({problems[0]})"
+    return CloseOutcome(None, False, problems, line, alert)
+
+
+def check_close_quotes(
+    conn: sqlite3.Connection,
+    *,
+    row: dict[str, Any],
+    priced: PricedStructure,
+    settings: ArcSettings,
+    now: _dt.datetime,
+    persona: JournalPersona,
+    run_id: str | None,
+    fired: str,
+    swap_id: str | None = None,
+) -> tuple[list[str], str]:
+    """May this close be priced from *priced*'s leg quotes? ``(problems, alert)``.
+
+    Runs :func:`arc.book.quotes.close_quote_sanity` (the one check every close path uses:
+    monitor exits, Quant exits, swap closes and the live exec test), logs ``close.quotes``
+    with every leg's evidence either way, and counts consecutive failures per structure in
+    ``routine_state``. On failure it writes an ``exit:quote_unusable`` journal row with
+    every leg's quote. ``alert`` is a one-line owner alert from
+    ``close_quote_alert_after`` failures on (the caller posts it through the existing
+    notice path to #arc-investor), else ``""``.
+    """
+    from arc.book.quotes import close_quote_sanity
+
+    sid = str(row["id"])
+    quotes = priced.leg_quotes()
+    problems = close_quote_sanity(quotes, now, settings)
+    evidence = {
+        "net_mid": str(priced.structure.net_debit_credit),
+        "legs": [q.model_dump(mode="json") for q in quotes],
+    }
+    log.info(
+        "close.quotes",
+        ticker=str(row["ticker"]),
+        structure_id=sid,
+        fired=fired,
+        ok=not problems,
+        problems=problems,
+        at=now.isoformat(),
+        **evidence,
+    )
+    if not problems:
+        clear_quote_block(conn, sid)
+        return [], ""
+    alert = _quote_blocked(
+        conn,
+        row=row,
+        problems=problems,
+        evidence=evidence,
+        settings=settings,
+        now=now,
+        persona=persona,
+        run_id=run_id,
+        fired=fired,
+        swap_id=swap_id,
+    )
     return problems, alert
 
 
@@ -249,19 +342,11 @@ def close_allowed(
     return may_attempt(attempts_today(row, today.isoformat()), window, now), window
 
 
-def price_close(
-    market: MarketDataProvider, st: Structure, *, as_of: _dt.date, r: float
-) -> PricedStructure:
-    """The closing legs of *st* re-priced at mid (never blocked on a missing IV)."""
-    from arc.book.pricing import price_structure
+def price_close(market: MarketDataProvider, st: Structure, *, as_of: _dt.date) -> PricedStructure:
+    """The closing legs of *st* priced from their own quotes (D218)."""
+    from arc.book.pricing import price_close_legs
 
-    return price_structure(
-        market,
-        exit_legs(st),
-        as_of=as_of,
-        r=r,
-        require_iv=False,  # a close needs mids only; never block an exit on IV
-    )
+    return price_close_legs(market, exit_legs(st), as_of=as_of)
 
 
 def propose_close(
@@ -300,12 +385,15 @@ def propose_close(
 
     E6.2a: first the leg quotes must pass :func:`check_close_quotes`. If they do
     not, nothing is proposed or minted (``proposal_hash=None``); the structure is
-    left without a pending exit, so the next tick re-prices and tries again.
+    left without a pending exit, so the next try re-prices.
+
+    D218: *portfolio* needs only the held legs (:func:`arc.book.open_book.held_portfolio`).
     """
     from arc.book.gate_inputs import market_snapshot
     from arc.book.pricing import limit_price
+    from arc.book.quotes import close_quote_warnings
     from arc.gate.halt import evaluate_with_halt
-    from arc.gate.rules import grid_for, price_band, proposal_hash
+    from arc.gate.rules import RuleCode, close_limit, grid_for, price_band, proposal_hash
     from arc.gate.token import issue_token
     from arc.store.execution import OpenStructureRepo
     from arc.store.repos import GateDecisionRepo, ProposalRepo
@@ -328,8 +416,9 @@ def propose_close(
     day = now.astimezone(ET).date().isoformat()
     close = priced.structure
     snap = market_snapshot(priced.contracts, {}, quote_ref_time=priced.quote_ref_times(now))
-    limit = limit_price(close.net_debit_credit, grid_for(close.legs, snap, settings))
-    band = price_band(close.legs, limit, snap, settings, max_steps=close_max_steps)
+    grid = grid_for(close.legs, snap, settings)
+    limit = close_limit(limit_price(close.net_debit_credit, grid), close.legs, grid)
+    band = price_band(close.legs, limit, snap, settings, max_steps=close_max_steps, closing=True)
     n = int(row["contracts"])
     proposal = Proposal(
         candidate_id=str(row["candidate_id"]),
@@ -362,6 +451,7 @@ def propose_close(
     if secret is not None and decision.passed:
         decision = issue_token(decision, proposal, secret=secret, now=now, band=band)
     phash = proposal_hash(proposal)
+    warnings = [*close_quote_warnings(priced.leg_quotes(), settings), *decision.warnings]
     with conn:
         ProposalRepo(conn).insert(
             candidate_id=proposal.candidate_id,
@@ -407,6 +497,7 @@ def propose_close(
                 "fired": reason,
                 "limit_price": str(limit),
                 "band": band.model_dump(mode="json"),
+                **({"warnings": warnings} if warnings else {}),
                 **({"swap_id": swap_id} if swap_id else {}),
                 **payload,
             },
@@ -423,9 +514,16 @@ def propose_close(
         fired=reason,
         proposal_hash=phash,
         passed=decision.passed,
+        warnings=warnings,
         swap_id=swap_id,
     )
-    return CloseOutcome(phash, decision.passed, list(decision.violations), line)
+    old_account = [w for w in decision.warnings if w.startswith(RuleCode.STALE_DATA.value)]
+    alert = ""
+    if decision.passed and old_account:
+        alert = f"{t} close ({reason}) went ahead on an old account read: {old_account[0]}"
+    return CloseOutcome(
+        phash, decision.passed, list(decision.violations), line, alert, warnings=warnings
+    )
 
 
 def propose_exits(
@@ -481,7 +579,7 @@ def propose_exits(
         out.evaluated += 1
         st = Structure.model_validate_json(row["structure_json"])
         try:
-            priced = price_close(market, st, as_of=today, r=settings.scanner_risk_free_rate)
+            priced = price_close(market, st, as_of=today)
             mids = {k: float(c.mid) for k, c in priced.contracts.items() if c.mid is not None}
             state = evaluate_position(
                 OpenPosition(

@@ -587,10 +587,10 @@ class ArcSettings(BaseSettings):
         ),
     )
     close_quote_alert_after: Annotated[int, Field(ge=1, le=100)] = Field(
-        default=6,
+        default=1,
         description=(
             "Alert #arc-investor after this many consecutive unusable-quote close tries "
-            "(6 = 30 min at the 5-min monitor)."
+            "(D218: tries are a minute apart; repeated about every 30 minutes)."
         ),
     )
     auto_exit_defined_risk: bool = Field(

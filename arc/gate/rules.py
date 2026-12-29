@@ -57,6 +57,7 @@ __all__ = [
     "check_approval_ttl",
     "check_band",
     "check_cluster_cap",
+    "check_close_price",
     "check_closing",
     "check_daily_loss",
     "check_data_freshness",
@@ -76,6 +77,8 @@ __all__ = [
     "check_spread_tick",
     "check_structure_whitelist",
     "check_wash_sale",
+    "close_limit",
+    "close_price_cap",
     "combo_nbbo",
     "derive",
     "evaluate",
@@ -243,6 +246,31 @@ def max_gain_cap(legs: Sequence[Leg], grid: TickGrid | Decimal) -> Decimal | Non
     return as_grid(grid).snap(below, "down")
 
 
+def close_price_cap(legs: Sequence[Leg], grid: TickGrid | Decimal) -> Decimal | None:
+    """D218: the worst limit a close of *legs* (the closing legs) may use, on the grid.
+
+    The most the closing legs can ever be worth (:func:`price_ceiling`: the width for a
+    credit spread bought back, 0 for a debit spread sold) plus one price increment per
+    leg. A single long option is sold for at least one increment: an order to sell cannot
+    be priced at 0. ``None`` = no bound (a naked short bought back; Arc never opens one).
+    Pure.
+    """
+    ceiling = price_ceiling(legs)
+    if ceiling is None:
+        return None
+    g = as_grid(grid)
+    if len(legs) == 1 and ceiling == _ZERO:
+        return -g.tick_at(_ZERO)
+    return g.snap(ceiling + len(legs) * g.tick_at(ceiling), "down")
+
+
+def close_limit(limit: Decimal, legs: Sequence[Leg], grid: TickGrid | Decimal) -> Decimal:
+    """D218: *limit* (a close's mid), held down to :func:`close_price_cap` when wide
+    quotes put the mid above it."""
+    cap = close_price_cap(legs, grid)
+    return limit if cap is None else min(limit, cap)
+
+
 def grid_for(legs: Sequence[Leg], market: MarketSnapshot, config: ArcSettings) -> TickGrid:
     """D66: the exchange price grid for an order of *legs* (``ppind`` from *market*)."""
     return order_grid(legs, config.ticks, market.penny_program)
@@ -255,6 +283,18 @@ def check_max_gain(d: Derived) -> list[Violation]:
         return _v(
             RuleCode.NO_MAX_GAIN,
             f"limit {d.limit_price} leaves max gain <= 0 (must stay below {d.price_ceiling})",
+        )
+    return []
+
+
+def check_close_price(d: Derived, legs: Sequence[Leg], grid: TickGrid) -> list[Violation]:
+    """D218: a close may pay up to the full width plus one increment per leg, never more."""
+    cap = close_price_cap(legs, grid)
+    if cap is not None and d.limit_price > cap:
+        return _v(
+            RuleCode.NO_MAX_GAIN,
+            f"close limit {d.limit_price} is above {cap} (the most the spread can be worth "
+            "plus one tick per leg)",
         )
     return []
 
@@ -513,9 +553,18 @@ def check_day_trades(
 
 
 def check_spread_tick(
-    proposal: Proposal, d: Derived, market: MarketSnapshot, config: ArcSettings
+    proposal: Proposal,
+    d: Derived,
+    market: MarketSnapshot,
+    config: ArcSettings,
+    *,
+    closing: bool = False,
+    warnings: list[Violation] | None = None,
 ) -> list[Violation]:
     """Each leg's spread ≤ 10% of mid or ≤ $0.10; limit inside the combo NBBO; on tick.
+
+    D218, *closing*: a wide spread is added to *warnings* and does not fail the close, and
+    a limit held down at :func:`close_price_cap` may sit below the combo's low.
 
     Combo NBBO (per share, + = debit): ``low = Σ long·bid − Σ short·ask`` and
     ``high = Σ long·ask − Σ short·bid``; the limit must satisfy low ≤ limit ≤ high.
@@ -537,11 +586,15 @@ def check_spread_tick(
         mid = (q.ask + q.bid) / 2
         pct_ok = mid > 0 and spread <= _d(config.spread_max_pct) * mid
         if not (pct_ok or spread <= _d(config.spread_max_abs)):
-            out += _v(
+            wide = _v(
                 RuleCode.SPREAD,
                 f"{leg.occ_symbol} spread {spread} > max({config.spread_max_pct:.0%} of mid "
                 f"{mid}, ${config.spread_max_abs})",
             )
+            if not closing:
+                out += wide
+            elif warnings is not None:
+                warnings += wide
         r = Decimal(leg.ratio)
         if leg.side == LegIntent.LONG:
             low += r * q.bid
@@ -549,12 +602,14 @@ def check_spread_tick(
         else:
             low -= r * q.ask
             high -= r * q.bid
+    grid = grid_for(proposal.structure.legs, market, config)
+    if closing:
+        low = close_limit(low, proposal.structure.legs, grid)
     if complete and not low <= d.limit_price <= high:
         out += _v(
             RuleCode.LIMIT_OUTSIDE_NBBO,
             f"limit {d.limit_price} outside combo NBBO [{low}, {high}]",
         )
-    grid = grid_for(proposal.structure.legs, market, config)
     tick = grid.tick_at(d.limit_price)
     if not grid.on_grid(d.limit_price):
         out += _v(
@@ -590,6 +645,7 @@ def price_band(
     config: ArcSettings,
     *,
     max_steps: int | None = None,
+    closing: bool = False,
 ) -> PriceBand:
     """D24 band from *limit* toward the far touch of the legs' combo NBBO.
 
@@ -604,6 +660,10 @@ def price_band(
     one-attempt band at the limit (the gate's own spread/tick checks then
     decide). Every band price is on the order's exchange grid (D66,
     :func:`grid_for`), so the ``arc2`` token is minted on grid-valid prices. Pure.
+
+    D218, *closing*: the band always reaches the full far touch, capped at
+    :func:`close_price_cap` instead of :func:`max_gain_cap`. The caller starts it at
+    :func:`close_limit`.
     """
     nbbo = combo_nbbo(legs, market)
     grid = grid_for(legs, market, config)
@@ -616,9 +676,9 @@ def price_band(
         limit,
         nbbo[1],
         max_steps=config.execution_improvement_steps if max_steps is None else max_steps,
-        reach=_d(config.execution_band_reach),
+        reach=Decimal(1) if closing else _d(config.execution_band_reach),
         grid=grid,
-        cap=max_gain_cap(legs, grid),
+        cap=close_price_cap(legs, grid) if closing else max_gain_cap(legs, grid),
     )
 
 
@@ -645,10 +705,12 @@ def check_band(
     config: ArcSettings,
     *,
     max_steps: int | None = None,
+    closing: bool = False,
 ) -> list[Violation]:
     """D24: the band starts at the proposal's limit, its steps are within the configured
     maximum, and its worst price passes the combo-NBBO and tick checks too and still
-    leaves max gain > 0 (e.g. a $1-wide debit vertical is never worked at >= 1.00).
+    leaves max gain > 0 (e.g. a $1-wide debit vertical is never worked at >= 1.00). For a
+    close (D218) the worst price must be at or below :func:`close_price_cap` instead.
 
     (The 5% per-underlying cap at the worst price is checked by
     :func:`check_per_underlying` on :func:`worst_case`, see :func:`evaluate`.)
@@ -660,10 +722,15 @@ def check_band(
     if band.max_steps > cap:
         out += _v(RuleCode.BAND, f"{band.max_steps} steps > max {cap}")
     worst = d._replace(limit_price=band.hi)
-    for v in check_spread_tick(proposal, worst, market, config):
+    for v in check_spread_tick(proposal, worst, market, config, closing=closing):
         if v.code in (RuleCode.LIMIT_OUTSIDE_NBBO, RuleCode.TICK):
             out += _v(RuleCode.BAND, f"worst price: {v.detail}")
-    for v in check_max_gain(worst):
+    legs = proposal.structure.legs
+    for v in (
+        check_close_price(worst, legs, grid_for(legs, market, config))
+        if closing
+        else check_max_gain(worst)
+    ):
         out += _v(RuleCode.BAND, f"worst price: {v.detail}")
     return out
 
@@ -1114,14 +1181,23 @@ def check_data_freshness(
     market: MarketSnapshot,
     config: ArcSettings,
     now: dt.datetime,
+    *,
+    closing: bool = False,
+    warnings: list[Violation] | None = None,
 ) -> list[Violation]:
     """Account snapshot and every leg quote are present and recent.
+
+    D218, *closing*: an old account read is added to *warnings* and does not fail the
+    close. Old leg quotes always fail.
 
     E10.2d: a leg quote with a ``market.quote_ref_time`` entry (an experiment arm's
     quote replayed from the paired control chain's tape) is aged against that
     reference, not ``now``; every other quote and the account snapshot against ``now``.
     """
-    out = _age_violation("account snapshot", account.as_of, config.account_max_age_seconds, now)
+    aged = _age_violation("account snapshot", account.as_of, config.account_max_age_seconds, now)
+    out = [] if closing else aged
+    if closing and warnings is not None:
+        warnings += aged
     for leg in proposal.structure.legs:
         q = market.quotes.get(leg.occ_symbol)
         if q is None:
@@ -1228,8 +1304,10 @@ def evaluate(
     account profile (D25),
     wash sale, entry DTE window,
     DTE-sleeve slots (E22.1), earnings blackout and the short-premium regime rule
-    (D131). The halt, TTL, data freshness, spread/NBBO/tick and band checks still run
-    (fail closed). An opens-only halt (E11.4, D73) blocks opens only.
+    (D131). The halt, TTL, data freshness, NBBO/tick and band checks still run
+    (fail closed). An opens-only halt (E11.4, D73) blocks opens only. D218: a close may be
+    priced up to :func:`close_price_cap`; a wide quote and an old account read are
+    ``GateDecision.warnings``, not violations.
 
     ``close_max_steps`` (E11.4, D73): the band step ceiling for a *close* inside
     the expiry guard's closing window (``expiry_guard.steps``). Ignored for opens
@@ -1252,7 +1330,11 @@ def evaluate(
         violations += _run("greek_caps", lambda: check_greek_caps(p, a, pf, m, c))
         violations += _run("live_size_cap", lambda: check_live_size_cap(p, a, c))
     violations += _run("approval_ttl", lambda: check_approval_ttl(p, c, now))
-    violations += _run("data_freshness", lambda: check_data_freshness(p, a, m, c, now))
+    warnings: list[Violation] = []
+    violations += _run(
+        "data_freshness",
+        lambda: check_data_freshness(p, a, m, c, now, closing=closing, warnings=warnings),
+    )
     attempts = band.attempts if band is not None else 1 + c.execution_improvement_steps
     violations += _run(
         "order_budget", lambda: check_order_budget(a, c, attempts=attempts, closing=closing)
@@ -1272,8 +1354,17 @@ def evaluate(
             violations += _run("open_risk", lambda: check_open_risk(risk_d, a, pf, c))
             violations += _run("cluster_cap", lambda: check_cluster_cap(dd, pf, m, c))
             violations += _run("live_limits", lambda: check_live_limits(p, risk_d, a, c))
-        violations += _run("spread_tick", lambda: check_spread_tick(p, dd, m, c))
-        violations += _run("max_gain", lambda: check_max_gain(dd))
+        violations += _run(
+            "spread_tick",
+            lambda: check_spread_tick(p, dd, m, c, closing=closing, warnings=warnings),
+        )
+        if closing:
+            legs = p.structure.legs
+            violations += _run(
+                "close_price", lambda: check_close_price(dd, legs, grid_for(legs, m, c))
+            )
+        else:
+            violations += _run("max_gain", lambda: check_max_gain(dd))
         if band is not None:
             bb = band
             steps_cap = (
@@ -1281,7 +1372,9 @@ def evaluate(
                 if closing and close_max_steps is not None
                 else None
             )
-            violations += _run("band", lambda: check_band(p, dd, bb, m, c, max_steps=steps_cap))
+            violations += _run(
+                "band", lambda: check_band(p, dd, bb, m, c, max_steps=steps_cap, closing=closing)
+            )
         if not closing:
             violations += _run("structure", lambda: check_structure_whitelist(p, dd))
             violations += _run("account_profile", lambda: check_account_profile(p, risk_d, a, c))
@@ -1297,6 +1390,7 @@ def evaluate(
         proposal_hash=proposal_hash(p),
         passed=not violations,
         violations=[str(v) for v in violations],
+        warnings=[str(v) for v in warnings],
         token=None,
         account_snapshot=a.model_dump(mode="json"),
         ref_time=quote_clock(p, m),

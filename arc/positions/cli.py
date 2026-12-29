@@ -77,7 +77,7 @@ def _review(
     from arc.positions.steps import _theta
 
     r = settings.scanner_risk_free_rate
-    priced = price_close(market, structure, as_of=as_of, r=r)
+    priced = price_close(market, structure, as_of=as_of)
     mids = {k: float(c.mid) for k, c in priced.contracts.items() if c.mid is not None}
     return review_position(
         structure_id=sid,

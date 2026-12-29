@@ -6117,8 +6117,7 @@ def _propose_exits(ctx: JobContext, env: PipelineEnv) -> JobResult:
         return JobResult(summary="no exit cases", metrics={"exit_closes": 0, "exit_holds": 0})
     j = _journal(ctx, ctx.snapshot.id)
     secret = _gate_secret(ctx, env)
-    book = _book(ctx, env)
-    _info, account, portfolio, switch = book
+    _info, account, portfolio, switch = _book(ctx, env, closing=True)
     if switch.is_halted():
         return JobResult(
             summary=f"halted: {len(todo)} exit case(s) not proposed",
@@ -6218,9 +6217,7 @@ def _propose_exits(ctx: JobContext, env: PipelineEnv) -> JobResult:
             why = f"Risk close ({verdict.reason_code}): {verdict.reason}"
         st = Structure.model_validate_json(row["structure_json"])
         try:
-            priced = price_close(
-                env.market, st, as_of=_today(ctx), r=settings.scanner_risk_free_rate
-            )
+            priced = price_close(env.market, st, as_of=_today(ctx))
         except (LookupError, ValueError) as exc:
             lines.append(f"{ticker}: cannot price close ({exc})")
             continue
@@ -6287,8 +6284,11 @@ def _propose_exits(ctx: JobContext, env: PipelineEnv) -> JobResult:
         _reset_holds(ctx.conn, sid)
         closes += 1
         lines.append(f"{res.line} ({why})")
-    if pending_swaps:
-        lines.extend(_advance_swaps(ctx, env, book, secret))
+    if pending_swaps:  # a swap's open needs the whole book valued (fails closed)
+        try:
+            lines.extend(_advance_swaps(ctx, env, _book(ctx, env), secret))
+        except PortfolioError as exc:
+            lines.append(f"swap opens not proposed: cannot value the book ({exc})")
     notices = [f"exit proposed: {line}" for line in lines if "gate PASS" in line] + alerts
     return JobResult(
         summary="; ".join(lines) or "no exits proposed",

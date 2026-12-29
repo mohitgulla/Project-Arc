@@ -264,7 +264,7 @@ def _computed_review(
     from arc.positions.marks import stored_peak_pnl
 
     try:
-        priced = price_close(env.market, st, as_of=today, r=settings.scanner_risk_free_rate)
+        priced = price_close(env.market, st, as_of=today)
         peak = (
             None
             if conn is None
