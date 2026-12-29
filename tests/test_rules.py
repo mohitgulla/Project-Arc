@@ -5,6 +5,8 @@ from __future__ import annotations
 import datetime as dt
 import json
 import sqlite3
+import subprocess
+import sys
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -15,9 +17,10 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from pydantic import ValidationError
 
+from arc.journal.store import JournalStore
 from arc.monitoring.alerts import RecordingOpsNotifier
-from arc.routines.conditions import ConditionError, evaluate_known, numeric_condition_names
 from arc.rules.adapters import BacktestRules, LiveRules
+from arc.rules.conditions import ConditionError, evaluate_known, numeric_condition_names
 from arc.rules.evaluate import Decision, Flag, HeldBy, InputStatus, Outcome, decide
 from arc.rules.inputs import (
     INPUTS,
@@ -407,6 +410,22 @@ def test_backtest_and_live_decide_the_same(rows: list[tuple[Any, ...]]) -> None:
                 fires[name].append(now)
 
 
+# -- standing alone (E34.1) --------------------------------------------------
+
+
+@pytest.mark.parametrize("module", ["arc.rules.evaluate", "arc.rules.adapters"])
+def test_the_rule_engine_loads_no_old_package(module: str) -> None:
+    # A package's __init__ can pull modules in without import-linter seeing it.
+    old = {"slack", "personas", "ml", "universe", "routines", "context", "journal", "pipeline"}
+    code = f"import sys, {module}; print(*(m for m in sys.modules if m.startswith('arc.')))"
+    out = subprocess.run(  # noqa: S603 - fixed argv
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+    loaded = out.stdout.split()
+    assert module in loaded
+    assert [m for m in loaded if m.split(".")[1] in old] == []
+
+
 # -- exit alerts -------------------------------------------------------------
 
 
@@ -425,6 +444,8 @@ def test_unreadable_exit_is_journaled_and_alerted_once() -> None:
     run(1, pnl=False)
     rows = conn.execute("SELECT * FROM decisions").fetchall()
     assert [(r["reason_code"], r["subject"]) for r in rows] == [("exit:rule_input", "os-1")]
+    (rec,) = JournalStore(conn).decisions()  # the plain row still reads as a journal record
+    assert (rec.persona, rec.stage, rec.choice) == ("system", "exit", "noted")
     payload = json.loads(rows[0]["payload"])
     assert payload["outcome"] == "unknown" and payload["inputs"]
     alert = conn.execute("SELECT * FROM ops_alerts").fetchone()

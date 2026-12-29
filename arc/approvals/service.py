@@ -70,7 +70,6 @@ import structlog
 from arc.approvals.card import CardView, render_card, render_resolved, ticker_of
 from arc.approvals.trail import load_trail
 from arc.config import ArcEnv
-from arc.context.ttl import from_db, require_aware, to_db
 from arc.gate.rules import proposal_hash as hash_proposal
 from arc.journal.reasons import Choice, JournalPersona, ReasonCode, Stage
 from arc.journal.scorecard import (
@@ -83,6 +82,7 @@ from arc.journal.store import JournalStore
 from arc.models import ApprovalDecision, ApprovalRecord, GateDecision, Proposal
 from arc.structures import is_defined_risk
 from arc.utils.calendar import ET
+from arc.utils.timestamps import from_db, require_aware, to_db
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

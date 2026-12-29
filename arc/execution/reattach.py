@@ -40,7 +40,6 @@ from typing import TYPE_CHECKING, Any, Literal
 import structlog
 from pydantic import BaseModel, ConfigDict, Field
 
-from arc.context.ttl import from_db, to_db
 from arc.execution.fills import apply_fill
 from arc.execution.ladder import (
     AttemptRecord,
@@ -55,6 +54,7 @@ from arc.routines.locks import LockBusyError, NullLocks
 from arc.routines.runs import RoutineEventRepo, RoutineRunRepo, owner_lock, pid_alive
 from arc.store.execution import ExecutionRepo
 from arc.structures import parse_occ
+from arc.utils.timestamps import from_db, to_db
 
 if TYPE_CHECKING:
     from collections.abc import Callable

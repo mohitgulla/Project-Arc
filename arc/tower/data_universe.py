@@ -307,8 +307,8 @@ def _trending_velocity(
     ``retail_buzz`` entry at or before the trending feed's fetch (read-only; ``{}`` when
     there is none or it predates E14.5's 24 h counts)."""
     from arc.context.kinds import RetailBuzzPayload
-    from arc.context.ttl import to_db
     from arc.universe.velocity import buzz_velocities, velocity_text
+    from arc.utils.timestamps import to_db
 
     at = feed.fetched_at if feed is not None else None
     row = conn.execute(
@@ -351,7 +351,7 @@ def _sentiment_facts(conn: sqlite3.Connection, now: _dt.datetime) -> dict[str, S
     ``retail_sentiment`` entry (read-only; ``{}`` when there is none). E14.8 adds the
     structured fields from the same read, so the UI never parses the string."""
     from arc.context.retail_sentiment import sentiment_fact
-    from arc.context.ttl import to_db
+    from arc.utils.timestamps import to_db
 
     rows = conn.execute(
         "SELECT subject, payload, valid_from FROM context_entries"
@@ -440,7 +440,7 @@ def in_tier_counts(
     is live; a daily discovery list counts its own day and, carried, the next)."""
     if not sessions or not _has_table(conn, "context_entries"):
         return {}
-    from arc.context.ttl import to_db
+    from arc.utils.timestamps import to_db
 
     start = _dt.datetime.combine(sessions[0], _dt.time.min, tzinfo=ET)
     end = _dt.datetime.combine(sessions[-1] + _dt.timedelta(days=1), _dt.time.min, tzinfo=ET)

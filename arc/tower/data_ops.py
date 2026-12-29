@@ -38,12 +38,12 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from arc.context.trace import trace_runs
-from arc.context.ttl import to_db
 from arc.journal import legacy
 from arc.tower.catalogue import REFERENCE_LABEL as _CATALOGUE_REFERENCE_LABEL
 from arc.tower.catalogue import category_feed
 from arc.tower.data import _has_table, _json, parse_ts
 from arc.utils.calendar import ET
+from arc.utils.timestamps import to_db
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

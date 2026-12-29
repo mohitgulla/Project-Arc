@@ -53,9 +53,7 @@ from typing import TYPE_CHECKING, Any
 import structlog
 
 from arc.context.store import ContextSnapshot, ContextStore
-from arc.context.ttl import to_db
 from arc.monitoring.correlation import bind as bind_ids
-from arc.routines.conditions import evaluate_condition
 from arc.routines.config import JobKind, Lane, Notify
 from arc.routines.handlers import (
     Handler,
@@ -78,7 +76,9 @@ from arc.routines.runs import (
     owner_lock,
 )
 from arc.routines.schedule import catch_up_slots, catchup_deadline, slots_between
+from arc.rules.conditions import evaluate_condition
 from arc.utils.calendar import ET, now_et, session_phase
+from arc.utils.timestamps import to_db
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -669,7 +669,7 @@ class Dispatcher:
             self.state.delete(_BG_OWNER.format(run=run_id))
 
     def _own_claim(self, run_id: str) -> bool:
-        from arc.context.ttl import to_db
+        from arc.utils.timestamps import to_db
 
         with self.conn:
             cur = self.conn.execute(
@@ -721,7 +721,7 @@ class Dispatcher:
             self._sleep(min(2.0, max(0.0, deadline - time.monotonic())) or 0.01)
 
     def _running_sources(self, now: _dt.datetime) -> list[str]:
-        from arc.context.ttl import to_db
+        from arc.utils.timestamps import to_db
 
         names = [n for n, spec in self.routines.sources.items() if spec.lane is Lane.BACKGROUND]
         if not names:

@@ -18,11 +18,14 @@ from arc.data.spread_log import (
     STRUCTURES,
     Record,
     SourceQuote,
+    SpreadLogSettings,
     append_records,
+    paired_dir,
     pick_expiration,
     pick_spread,
     read_records,
     sample,
+    sample_paired,
     source_quote,
 )
 from arc.data.spread_report import bucket_of, full_sessions, render_report
@@ -52,10 +55,11 @@ def _c(
     bid: float | None = 1.0,
     ask: float | None = 1.04,
     at: dt.datetime | None = NOW,
+    root: str = "SPY",
 ) -> OptionContract:
     return OptionContract(
-        symbol=f"SPY{exp:%y%m%d}{right[0].upper()}{round(strike * 1000):08d}",
-        underlying="SPY",
+        symbol=f"{root}{exp:%y%m%d}{right[0].upper()}{round(strike * 1000):08d}",
+        underlying=root,
         expiration=exp,
         strike=strike,
         option_type=right,
@@ -66,15 +70,15 @@ def _c(
     )
 
 
-def _chain(exp: dt.date, at: dt.datetime) -> list[OptionContract]:
+def _chain(exp: dt.date, at: dt.datetime, root: str = "SPY") -> list[OptionContract]:
     puts = {690: -0.50, 670: -0.30, 665: -0.24, 650: -0.16, 645: -0.12}
     return [
         *(
-            _c("put", k, d, exp=exp, bid=-d * 10, ask=-d * 10 + 0.04, at=at)
+            _c("put", k, d, exp=exp, bid=-d * 10, ask=-d * 10 + 0.04, at=at, root=root)
             for k, d in puts.items()
         ),
-        _c("call", 690, 0.50, exp=exp, bid=9.0, ask=9.06, at=at),
-        _c("call", 695, 0.40, exp=exp, bid=6.0, ask=6.06, at=at),
+        _c("call", 690, 0.50, exp=exp, bid=9.0, ask=9.06, at=at, root=root),
+        _c("call", 695, 0.40, exp=exp, bid=6.0, ask=6.06, at=at, root=root),
     ]
 
 
@@ -96,6 +100,7 @@ class Market:
 
     def __init__(self, clock: Clock, *, age: float = 1.0, fail: str = "") -> None:
         self.clock, self.age, self.fail = clock, age, fail
+        self.chains: list[tuple[str, dt.date]] = []
 
     def _at(self) -> dt.datetime:
         return self.clock() - dt.timedelta(seconds=self.age)
@@ -110,7 +115,9 @@ class Market:
     ) -> list[OptionContract]:
         assert underlying and exp_start == exp_end
         self._maybe_fail("chain")
-        return _chain(exp_start, self._at())
+        self._maybe_fail(f"chain:{underlying}")
+        self.chains.append((underlying, exp_start))
+        return _chain(exp_start, self._at(), "XSP" if underlying == "XSP" else "SPY")
 
     def expirations(self, underlying: str) -> list[dt.date]:
         assert underlying
@@ -244,10 +251,13 @@ def test_log_round_trip_last_record_wins(tmp_path: Path) -> None:
 # -- the job -----------------------------------------------------------------
 
 
-def _ctx(tmp_path: Path, clock: Clock) -> JobContext:
+def _ctx(tmp_path: Path, clock: Clock, **options: Any) -> JobContext:
     conn = connect(":memory:")
     migrate(conn)
-    routines = load_routines(overrides={("sources", "index.spreads", "data_dir"): str(tmp_path)})
+    options = {"data_dir": str(tmp_path)} | options
+    routines = load_routines(
+        overrides={("sources", "index.spreads", k): v for k, v in options.items()}
+    )
     kind, spec = routines.step("index.spreads")
     return JobContext(
         job="index.spreads", kind=kind, spec=spec, run_id="r", chain_run_id=None,
@@ -365,3 +375,118 @@ def test_report_cli(tmp_path: Path) -> None:
     assert main([*args, "--out", str(out)]) == 0
     # SPY alone is not a full session: QQQ and IWM are missing
     assert "Full sessions: 0 of 10" in out.read_text()
+
+
+# -- XSP next to SPY (E38.1) -------------------------------------------------
+
+
+def _paired(alpaca: Market, robinhood: Market, clock: Clock, **kw: Any) -> list[Record]:
+    args: dict[str, Any] = {
+        "partner_records": _sample(Market(clock), Market(clock), clock),
+        "deadline": NOW + dt.timedelta(seconds=150),
+    } | kw
+    return sample_paired(
+        alpaca, robinhood, ticker="XSP", partner="SPY",
+        dte_targets=[14, 30, 45], slot=NOW, clock=clock, **args,
+    )  # fmt: skip
+
+
+def _xsp(records: list[Record]) -> list[Record]:
+    return [r.model_copy(update={"underlying": "XSP"}) for r in records]
+
+
+def test_paired_uses_the_partners_expiries_and_robinhood_deltas() -> None:
+    clock = Clock()
+    rh = Market(clock, age=3)
+    got = _paired(Market(clock), rh, clock)
+    assert rh.chains == [("XSP", e) for e in EXPS]
+    assert len(got) == 9
+    assert {r.underlying for r in got} == {"XSP"}
+    assert all(r.miss is None and (r.short_occ or "").startswith("XSP") for r in got)
+    assert got[0].robinhood is not None
+    assert (got[0].robinhood.age_s, got[0].robinhood.anchor_delta) == (3.0, -0.16)
+
+
+def test_paired_failures_become_misses() -> None:
+    clock = Clock()
+    ok = Market(clock)
+    down = _paired(ok, Market(clock, fail="chain"), clock)
+    assert [r.miss for r in down] == ["robinhood_chain:RuntimeError"] * 9
+    assert [r.miss for r in _paired(ok, ok, clock, deadline=NOW)] == ["late"] * 9
+    none = _paired(ok, ok, clock, partner_records=[])
+    assert [r.miss for r in none] == ["no_partner_expiration"] * 9
+    # Alpaca is only the comparison: without it Robinhood's quote is still recorded
+    alone = _paired(Market(clock, fail="chain"), ok, clock)
+    assert all(r.robinhood and r.robinhood.status == "ok" for r in alone)
+    assert all(r.alpaca and r.alpaca.status == "error" for r in alone)
+
+
+@pytest.mark.parametrize("fail", ["", "chain:XSP"])
+def test_job_with_xsp_leaves_the_spy_log_unchanged(tmp_path: Path, fail: str) -> None:
+    logs, metrics = [], []
+    for name, pairs in (("without", {}), ("with", {"XSP": "SPY"})):
+        clock = Clock(NOW + dt.timedelta(seconds=20))
+        ctx = _ctx(tmp_path / name, clock, paired_tickers=pairs)
+        res = index_spreads_source(ctx, Market(clock), Market(clock, fail=fail), clock.sleep)
+        logs.append((tmp_path / name / "2026-12-28.jsonl").read_bytes())
+        metrics.append({k: v for k, v in res.metrics.items() if not k.startswith("paired")})
+    assert logs[0] == logs[1]
+    assert metrics[0] == metrics[1]
+    assert not paired_dir(tmp_path / "without", "XSP").exists()
+    xsp = read_records(paired_dir(tmp_path / "with", "XSP"))
+    assert len(xsp) == 18
+    assert {r.underlying for r in xsp} == {"XSP"}
+    assert all((r.miss is None) == (not fail) for r in xsp)
+
+
+def test_an_xsp_crash_does_not_cost_spy_its_second_sample(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(*_a: Any, **_k: Any) -> list[Record]:
+        msg = "bug"
+        raise ValueError(msg)
+
+    monkeypatch.setattr("arc.data.spread_log.sample_paired", boom)
+    clock = Clock(NOW + dt.timedelta(seconds=20))
+    res = index_spreads_source(_ctx(tmp_path, clock), Market(clock), Market(clock), clock.sleep)
+    assert (res.metrics["samples"], res.metrics["robinhood_ok"]) == (2, 54)
+    assert res.metrics["paired_spreads"] == 0
+
+
+def test_shipped_job_pairs_xsp_with_spy_and_keeps_the_study_tickers(tmp_path: Path) -> None:
+    found = load_routines().job("index.spreads")
+    assert found is not None
+    options = found[1].options
+    assert options["tickers"] == ["SPY", "QQQ", "IWM"]
+    assert options["paired_tickers"] == {"XSP": "SPY"}
+    for bad in ({"XSP": "DIA"}, {"QQQ": "SPY"}):
+        with pytest.raises(ValueError, match="paired_tickers"):
+            SpreadLogSettings(data_dir=tmp_path, paired_tickers=bad)
+
+
+def test_xsp_rows_cannot_enter_the_spy_report(tmp_path: Path) -> None:
+    spy = _day(NOW.date())
+    # a second XSP-only day would add a session if it leaked
+    xsp = _xsp(_day(NOW.date()) + _day(NOW.date() + dt.timedelta(days=1)))
+    kw: dict[str, Any] = {"tickers": ["SPY"], "slippage_frac": 0.25, "min_sessions": 1}
+    want = render_report(spy, **kw)
+    assert render_report([*spy, *xsp], **kw) == want
+    assert "XSP" not in want
+    # on disk: the reader of the SPY folder never opens the XSP one
+    append_records(tmp_path, spy)
+    append_records(paired_dir(tmp_path, "XSP"), xsp)
+    assert read_records(tmp_path) == spy
+    out = tmp_path / "xsp.md"
+    args = ["--dir", str(paired_dir(tmp_path, "XSP")), "--tickers", "xsp", "--out", str(out)]
+    assert main(["data", "spread-report", *args]) == 0
+    assert "Full sessions: 2 of 10" in out.read_text()
+    assert "SPY" not in out.read_text()
+
+
+def test_robinhood_chain_asks_no_equity_quote_for_an_index() -> None:
+    class Client:
+        def call(self, name: str, args: dict[str, Any] | None = None) -> Any:
+            msg = f"unexpected {name} {args}"
+            raise AssertionError(msg)
+
+    assert RobinhoodMarketData(Client(), now=lambda: NOW)._spot("XSP") is None

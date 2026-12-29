@@ -4,6 +4,7 @@ See :mod:`arc.routines.dispatcher` for the tick algorithm and
 ``config/routines.yaml`` for the schedule itself.
 """
 
+from arc.jobs import JobContext, JobResult, JobSkippedError
 from arc.routines.config import (
     DEFAULT_ROUTINES_PATH,
     JobKind,
@@ -13,7 +14,6 @@ from arc.routines.config import (
     load_routines,
 )
 from arc.routines.dispatcher import Dispatcher, Outcome, TickReport
-from arc.routines.handlers import JobContext, JobResult, JobSkippedError
 
 __all__ = [
     "DEFAULT_ROUTINES_PATH",

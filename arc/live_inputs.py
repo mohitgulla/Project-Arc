@@ -120,7 +120,7 @@ def _context_rows(
 ) -> dict[str, list[sqlite3.Row]]:
     """Paper's active, unexpired rows of the copied kinds written by a copied job, minus
     rows live holds already and rows older than live's own entry for the subject."""
-    from arc.context.ttl import to_db
+    from arc.utils.timestamps import to_db
 
     at = to_db(now)
     kinds, producers = sorted(cfg.kinds.copy_), sorted(cfg.jobs.producers)
@@ -204,7 +204,7 @@ def _judged(cfg: LiveInputs, now: _dt.datetime) -> bool:
 
 def freshness_problems(conn: sqlite3.Connection, cfg: LiveInputs, now: _dt.datetime) -> list[str]:
     """What the live store's copied data lacks right now (empty = fresh enough to open)."""
-    from arc.context.ttl import to_db
+    from arc.utils.timestamps import to_db
 
     f = cfg.freshness
     today = now.astimezone(ET).date()
@@ -315,7 +315,7 @@ def uncovered_subjects(
     conn: sqlite3.Connection, kind: str, tickers: Iterable[str], now: _dt.datetime
 ) -> list[str]:
     """*tickers* with no current *kind* entry (what a ``fill`` job fetches on live)."""
-    from arc.context.ttl import to_db
+    from arc.utils.timestamps import to_db
 
     at = to_db(now)
     have = {
