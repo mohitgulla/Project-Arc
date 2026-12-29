@@ -1,5 +1,6 @@
-# E33.6 (D200): the one 2010-2019 read of the SPY put spread (gate G2). DRAFT until merged.
-# Merging this file is the freeze. Formulas and power table: docs/RESEARCH/spy-2010-2019-spec.md
+# E33.6 (D200): the one 2010-2019 read of the SPY put spread (gate G2). Owner's answers: D221.
+# Merging this file is the freeze: never edit it afterwards.
+# Formulas and power table: docs/RESEARCH/spy-2010-2019-spec.md
 #   1.2%  about what $5 was in 2020-2023: this width decides
 #   0.7%  what $5 is today: a loss here and a pass at 1.2% does not count for live
 # Run once, by E33.7 only: arc research index --spec config/index_studies/spy-2010-2019.yaml --validation
@@ -41,3 +42,7 @@ gate:
   full_loss: 0.5
   max_open: 2
   max_drawdown_pct: 20
+sealed_read:
+  years: validation
+  strategy: s1.v1
+  approval: "2026-12-29, card t_ec81b8e2"

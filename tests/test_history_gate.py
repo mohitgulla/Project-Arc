@@ -33,6 +33,7 @@ from arc.research.simulate import (
     pick_entry,
     read_index_spec,
     simulate,
+    spec_hash,
 )
 from arc.utils.calendar import sessions_between
 from scripts import history_gate_power as power
@@ -43,6 +44,7 @@ from tests.test_index_study import COST, DAY, _spec, _write
 
 REPO = Path(__file__).resolve().parent.parent
 SPEC = REPO / "config" / "index_studies" / "spy-2010-2019.yaml"
+FROZEN_HASH = "994fc8eaaa64d76bd32309b91b9b71296367e352d3a06fbd03db09c05b7e5ef2"  # D221
 GATE = {
     "width_share": 0.05,
     "read_at": "close",
@@ -266,6 +268,20 @@ def test_a_read_that_can_pass_needs_its_rule_and_its_level() -> None:
     with pytest.raises(StudyRefusedError, match="needs its pass rule"):
         _check_gate(spec("s1.v1", gate=None), {})
     _check_gate(spec("look", gate=None, read={"descriptive": True}), {"s1.v1": "h"})
+
+
+def test_the_frozen_spec_keeps_its_hash_and_its_approval() -> None:
+    """Frozen by the owner's merge (D221). A red test here means the spec or its reading changed."""
+    spec = read_index_spec(SPEC)
+    assert spec_hash(spec) == FROZEN_HASH
+    assert spec.sealed_read is not None
+    assert spec.sealed_read.model_dump() == {
+        "years": "validation",
+        "strategy": "s1.v1",
+        "approval": "2026-12-29, card t_ec81b8e2",
+        "descriptive": False,
+    }
+    _check_gate(spec, {})
 
 
 def test_the_committed_spec_is_the_trade_of_the_card() -> None:
