@@ -16,20 +16,10 @@
 #   spy_vs_sma200_pct         SPY's last completed close vs its 200-session average, %
 #   spy_vs_high252_pct        SPY's last completed close vs its highest close of the last 252
 #                             sessions, %; 0 = at the high, -5 = 5% below it
-#   spy_live_vs_sma200_pct    SPY's price now vs its 200-session average, with that price as
-#                             today's close, %. The only input that averages a partial session
-#   vix_term_slope_pct        VIX3M vs VIX, %; positive = contango; last completed close of both
-#   vix_term_slope_live_pct   the same with VIX now and the last completed VIX3M close
+#   vix_term_slope_pct        VIX3M vs VIX, %; positive = contango
 #   iv_minus_rv_pts           30-day ATM implied minus 20-session realised vol, vol points
-#   iv_live_minus_rv_pts      the same with the 30-day IV of the option chain now
 #   sessions_to_fomc          sessions until the next Fed decision; 0 = today
 #   sessions_to_cpi           sessions until the next CPI release; 0 = today
-#   Tracked chart indicators (D215), on SPY's completed daily bars: for the log, never to block
-#   adx14                     Wilder's ADX(14)
-#   mfi14                     Money Flow Index(14)
-#   ema8_21_gap_usd           EMA(8) minus EMA(21), $
-#   shelf_distance_usd        nearest volume shelf (60 sessions) minus the short strike, $
-#   shelves_above_strike      volume shelves between the short strike and the last close
 #   minutes_since_open        negative before the open
 #   minutes_to_close          early closes included
 #   structure_pnl_pct_credit  P&L at mid, % of entry credit; 50 = half the credit kept,

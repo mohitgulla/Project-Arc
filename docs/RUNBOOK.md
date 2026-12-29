@@ -209,7 +209,20 @@ Every position must be closed by the end of the session before expiry.
 
 ## 8. Rules and watcher
 
-Rules are in `config/rules.yaml`, and its header lists the fields and inputs. One evaluator, `arc.rules.evaluate.decide`, serves the backtest and live. A typo or an unknown input fails at load. A new input needs an entry in `arc/rules/inputs.py`.
+Rules are in `config/rules.yaml`, and its header lists the fields and the first inputs. One evaluator, `arc.rules.evaluate.decide`, serves the backtest and live. A typo or an unknown input fails at load. A new input needs an entry in `arc/rules/inputs.py` and a line in this table:
+
+| Input (E34.9) | Meaning |
+|---|---|
+| `spy_live_vs_sma200_pct` | SPY's price now against its 200-session average, with that price as today's close, %. The only input that averages a partial session |
+| `vix_term_slope_live_pct` | VIX3M's last completed close against VIX now, %; positive = contango |
+| `iv_live_minus_rv_pts` | 30-day implied volatility of the option chain now, minus 20-session realised, vol points |
+| `adx14` | Tracked: Wilder's ADX(14) on SPY's completed daily bars |
+| `mfi14` | Tracked: Money Flow Index(14) |
+| `ema8_21_gap_usd` | Tracked: EMA(8) minus EMA(21), $ |
+| `shelf_distance_usd` | Tracked: nearest volume shelf (60 sessions) minus the short strike, $ |
+| `shelves_above_strike` | Tracked: volume shelves between the short strike and the last close |
+
+Tracked inputs (D215) are logged and never block a trade.
 
 | Situation | Entry rule | Exit rule |
 |---|---|---|
