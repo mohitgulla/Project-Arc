@@ -600,6 +600,31 @@ class TestHaltRepoRaw:
 # ---------------------------------------------------------------------------
 
 
+class TestFrozenPositions:
+    """E34.4 (D219): the positions a halt freezes; only the owner's resume frees them."""
+
+    def test_frozen_until_the_owner_resumes(self, switch: HaltSwitch, cfg: ArcSettings) -> None:
+        rec = switch.halt(
+            actor="arc:reconcile",
+            reason="m",
+            now=NOW,
+            scope=HaltScope.OPENS,
+            freeze={"s1": "short"},
+        )
+        switch.freeze(rec.id, {"s2": "shared"}, now=NOW, run_id="r2")
+        assert switch.frozen_reason("s1") == "short" and switch.frozen_reason("s2") == "shared"
+        assert switch.frozen_reason("s3") is None
+        switch.resume(actor=OWNER, config=cfg, now=NOW)
+        assert switch.frozen_reason("s1") is None and switch.frozen_reason("s2") is None
+
+    def test_unreadable_store_keeps_every_position_frozen(self, db_path: Path) -> None:
+        conn = _open(db_path)
+        sw = HaltSwitch(HaltRepo(conn))
+        conn.close()
+        reason = sw.frozen_reason("s1")
+        assert reason is not None and "failing closed" in reason
+
+
 class TestOpensOnlyScope:
     def test_existing_rows_default_to_scope_all(self, switch: HaltSwitch, db_path: Path) -> None:
         switch.halt(actor=OTHER, reason="old style", now=NOW)
