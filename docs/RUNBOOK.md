@@ -183,6 +183,7 @@ Every position must be closed by the end of the session before expiry.
 | Fed dates | Fed calendar page | `config/calendar/us_macro_dates.yaml` |
 | CPI dates | BLS CPI page, then its `.ics` | The same file |
 | Option history 2020 on | ThetaData, `data/options_eod/` | Cannot be re-pulled free |
+| SPY option history 2008-2023, research only | `scripts/spy_history.py fetch` | None; the source may vanish, so keep `data/vendor_files/` |
 
 - **Macro dates.** If two sources disagree within the next 45 days, the earlier date counts. If no date is known, entry rules do not fire and exit rules still do. The committed lists end 2027-11-17 (Fed) and 2027-12-10 (CPI).
 - **VIX timing.** Cboe publishes VIX about 21:21 ET and VIX3M about 17:31, so `vol_term` runs at 21:45. If the close is still missing at 08:00, the job fails with an alert. A VIX close older than the last session counts as stale.
