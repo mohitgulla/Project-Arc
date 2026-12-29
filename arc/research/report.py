@@ -113,12 +113,13 @@ def n_cells(spec: IndexSpec) -> int:
 
 
 #: Spec fields that do not define the trade. Any other field, also one added later, makes a new
-#: version when it changes. The lists are replaced by each cell's own value.
+#: version when it changes. The lists are replaced by each cell's own value. ``closes`` says which
+#: price file is read: the same trade on corrected prices is not another version (E33.9).
 _NOT_THE_TRADE = frozenset(
     {"name", "question", "ci", "resamples", "block_months", "seed", "prior_cells", "min_trades"}
     | {"sealed_read", "dev_start", "dev_end", "holdout_end", "underlyings", "structures"}
     | {"widths", "dte_targets", "exits", "entry_rules", "exit_rules"}
-    | {"width_shares", "previous_close"}
+    | {"width_shares", "previous_close", "closes"}
 )
 
 
@@ -823,7 +824,7 @@ def run_index_study(
     if spec.prior_cells and not trials.read().study(h, years):
         msg = "prior_cells is retired: leave it out, the trial log counts earlier versions"
         raise StudyRefusedError(msg)
-    data = IndexData(data_dir, years=years)
+    data = IndexData(data_dir, years=years, closes_from=spec.closes)
     run_dir = out_dir / f"{spec.name}-{years}-{h[:12]}-{now:%Y%m%dT%H%M%S}"
     result_file = f"{run_dir.name}/summary.json"
 
