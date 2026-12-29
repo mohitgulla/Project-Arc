@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -14,7 +15,12 @@ import pytest
 from pydantic import ValidationError
 
 from arc.research.cli import main
-from arc.research.data import IndexData, StudyRefusedError, check_entry_window
+from arc.research.data import (
+    VALIDATION_INPUTS,
+    IndexData,
+    StudyRefusedError,
+    check_entry_window,
+)
 from arc.research.report import expected_best, n_cells, result_hash, study_cells
 from arc.research.simulate import read_index_spec, spec_hash
 from arc.research.trials import LOG_FILE, TrialLog
@@ -313,6 +319,7 @@ def test_one_strategy_reads_2010_2019_with_one_spec(tmp_path: Path) -> None:
 @pytest.mark.parametrize("years", ["validation", "holdout"])
 def test_a_sealed_read_without_approval_is_refused(tmp_path: Path, years: str) -> None:
     data, out = _write(tmp_path / "d"), tmp_path / "o"
+    shutil.copytree(data / "rates", data / VALIDATION_INPUTS / "rates")
     end = {"holdout_end": dt.date(2024, 1, 3)}
     with pytest.raises(StudyRefusedError, match="owner's approval"):
         run_study(_spec(**end), data, out, cost=COST, years=years)
@@ -320,6 +327,10 @@ def test_a_sealed_read_without_approval_is_refused(tmp_path: Path, years: str) -
     wrong = _spec(name="w", **end, sealed_read=_sealed("s1.v1", other))
     with pytest.raises(StudyRefusedError, match="owner's approval"):
         run_study(wrong, data, out, cost=COST, years=years)
+    if years == "validation":  # approved, but nobody said which option history to read
+        good = _spec(name="g", sealed_read=_sealed("s1.v1"))
+        with pytest.raises(StudyRefusedError, match="name the option history"):
+            run_study(good, data, out, cost=COST, years=years)
     assert log_lines(tmp_path / "repo") == []
     assert not out.exists()
 

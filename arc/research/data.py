@@ -4,6 +4,11 @@
 2024-01-01 on is not opened without ``years="holdout"``: not as an entry, a mark or a
 settlement. Option quotes before 2020 need ``years="validation"``; closes do not, because the
 rules of a 2020 entry read them.
+
+**Two input sets, one layout** (E33.4). SPY closes, dividends and T-bill rates come from the data
+dir itself for ``dev`` and ``holdout``, and from ``<data-dir>/inputs_2009_2023/`` for
+``validation``, so adding 2010-2019 changed no input of a published study. VIX and VIX3M are one
+file each for all years. Option quotes of 2010-2019 have no default source: the caller names one.
 """
 
 from __future__ import annotations
@@ -25,6 +30,7 @@ from arc.utils.hashing import document_hash
 __all__ = [
     "DEV_START",
     "HOLDOUT_START",
+    "VALIDATION_INPUTS",
     "VALIDATION_START",
     "DataYears",
     "IndexData",
@@ -40,6 +46,8 @@ VALIDATION_START = dt.date(2010, 1, 1)
 DEV_START = dt.date(2020, 1, 1)
 HOLDOUT_START = dt.date(2024, 1, 1)
 PROVIDER = "thetadata"
+#: Closes, dividends and rates for 2010-2019 entries: scripts/index_inputs_2009.py.
+VALIDATION_INPUTS = Path("inputs_2009_2023")
 #: ``date``, ``rate`` as a decimal.
 TREASURY_FILE = Path("rates") / "treasury_3m.parquet"
 DIVIDENDS_FILE = Path("rates") / "dividends.json"
@@ -105,28 +113,43 @@ def check_entry_window(start: dt.date, end: dt.date, *, years: DataYears) -> Non
 
 
 class IndexData:
-    """Read-only inputs under one data dir; it never serves years locked for *years*."""
+    """Read-only inputs under one data dir; it never serves years locked for *years*.
 
-    def __init__(self, data_dir: Path | str, *, years: DataYears = "dev") -> None:
+    *quotes_from* is the option history to read (a provider under ``options_eod/``), and with it
+    the source of implied volatility. *inputs_dir* replaces the default folder of closes,
+    dividends and rates; it must lie inside *data_dir*.
+    """
+
+    def __init__(
+        self,
+        data_dir: Path | str,
+        *,
+        years: DataYears = "dev",
+        quotes_from: str | None = None,
+        inputs_dir: Path | None = None,
+    ) -> None:
         self.data_dir = Path(data_dir)
+        self.quotes_from = quotes_from or (None if years == "validation" else PROVIDER)
+        default = self.data_dir / VALIDATION_INPUTS if years == "validation" else self.data_dir
+        self.inputs_dir = inputs_dir or default
         self.years = years
         self.holdout = years == "holdout"
         self.store = ParquetHistoryStore(self.data_dir)
-        self._underlying = UnderlyingStore(self.data_dir)
+        self._underlying = UnderlyingStore(self.inputs_dir)
         self._closes: dict[str, pd.Series] = {}
         self._hashes: dict[str, str] = {}
         self.quotes = lru_cache(maxsize=QUOTE_CACHE_DAYS)(self._quotes)
-        self.rates = RateCurve.load(self.data_dir, flat=0.0, source="treasury")
-        div = self.data_dir / DIVIDENDS_FILE
+        self.rates = RateCurve.load(self.inputs_dir, flat=0.0, source="treasury")
+        div = self.inputs_dir / DIVIDENDS_FILE
         if self.rates.series is None or not div.is_file():
             msg = (
-                f"{self.data_dir}/rates needs treasury_3m.parquet and dividends.json: "
-                "run scripts/fetch_index_inputs.py"
+                f"{self.inputs_dir}/rates needs treasury_3m.parquet and dividends.json: "
+                "run scripts/fetch_index_inputs.py, or scripts/index_inputs_2009.py for 2010-2019"
             )
             raise FileNotFoundError(msg)
         self._dividends: dict[str, Any] = json.loads(div.read_text())
         self._note(div)
-        self._note(self.data_dir / TREASURY_FILE)
+        self._note(self.inputs_dir / TREASURY_FILE)
 
     def _note(self, path: Path) -> None:
         key = str(path.relative_to(self.data_dir))
@@ -143,15 +166,23 @@ class IndexData:
             msg = f"{day}: data from {HOLDOUT_START} on is locked without the holdout flag (D146)"
             raise StudyRefusedError(msg)
 
+    def quotes_provider(self) -> str:
+        """The option history in use, or a refusal: 2010-2019 has no default one."""
+        if self.quotes_from is None:
+            msg = f"name the option history for 2010-2019: {PROVIDER} starts on {DEV_START}"
+            raise StudyRefusedError(msg)
+        return self.quotes_from
+
     def raw_day(self, ticker: str, day: dt.date) -> pd.DataFrame:
         self._guard(day)
+        provider = self.quotes_provider()
         if day < DEV_START and self.years != "validation":
             msg = f"{day}: option quotes before {DEV_START} are locked (D200)"
             raise StudyRefusedError(msg)
-        path = self.store.path_for(PROVIDER, ticker, day)
+        path = self.store.path_for(provider, ticker, day)
         if path.is_file():
             self._note(path)
-        return self.store.read(PROVIDER, ticker, day, day)
+        return self.store.read(provider, ticker, day, day)
 
     def _quotes(self, ticker: str, day: dt.date) -> dict[str, tuple[float, float]]:
         """Symbol -> ``(mid, spread)`` of every two-sided closing quote; cached as ``quotes``."""
@@ -166,7 +197,7 @@ class IndexData:
         if ticker not in self._closes:
             s = self._underlying.read(ticker).dropna()
             if s.empty:
-                msg = f"no underlying closes for {ticker} in {self.data_dir}"
+                msg = f"no underlying closes for {ticker} in {self.inputs_dir}"
                 raise FileNotFoundError(msg)
             self._note(self._underlying.path_for(ticker))
             if not self.holdout:
@@ -204,6 +235,11 @@ class IndexData:
             msg = f"no T-bill rate within {MAX_RATE_AGE_DAYS} days before {day}"
             raise ValueError(msg)
         return self.rates.rate(day)
+
+    def ex_dates(self, ticker: str) -> list[dt.date]:
+        """Every dividend date on file that *years* may see."""
+        days = [dt.date.fromisoformat(ex) for ex, _ in self._dividends[ticker]["rows"]]
+        return [d for d in days if self.holdout or d < HOLDOUT_START]
 
     def dividends(self, ticker: str, after: dt.date, through: dt.date) -> float:
         """Cash dividends per share with an ex-date in ``(after, through]``."""

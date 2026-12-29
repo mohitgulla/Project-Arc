@@ -782,6 +782,11 @@ def run_index_study(
     data = IndexData(data_dir, years=years)
     run_dir = out_dir / f"{spec.name}-{years}-{h[:12]}-{now:%Y%m%dT%H%M%S}"
     result_file = f"{run_dir.name}/summary.json"
+
+    def check(total: int) -> None:
+        data.quotes_provider()  # refuse before a sealed read is registered, not after
+        check_resamples(spec, total)
+
     m = trials.register(
         study=spec.name,
         spec_file=spec_file,
@@ -794,7 +799,7 @@ def run_index_study(
         read="returns, win rate, drawdown",
         result_file=result_file,
         sealed=spec.sealed_read,
-        check=lambda total: check_resamples(spec, total),
+        check=check,
     )
     entries = weekly_entries(start, end)
     trades, skips = simulate(data, spec, entries, cost=cost)
