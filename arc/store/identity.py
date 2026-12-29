@@ -40,6 +40,7 @@ __all__ = [
     "bind_store_env",
     "check_store_env",
     "default_db_path",
+    "insert_store_env",
     "is_live_store",
     "open_db",
     "open_store",
@@ -109,13 +110,18 @@ def is_live_store(conn: sqlite3.Connection) -> bool:
     return ident is not None and ident.env == "live"
 
 
+def insert_store_env(conn: sqlite3.Connection, env: object, now: _dt.datetime) -> None:
+    """Stamp the store inside the caller's transaction; nothing is committed here."""
+    conn.execute(
+        "INSERT INTO store_identity (id, env, created_at) VALUES (1, ?, ?)",
+        (_env(env), to_db(now)),
+    )
+
+
 def write_store_env(conn: sqlite3.Connection, env: object, now: _dt.datetime) -> None:
     """Stamp the store once (the table refuses updates and deletes)."""
     with conn:
-        conn.execute(
-            "INSERT INTO store_identity (id, env, created_at) VALUES (1, ?, ?)",
-            (_env(env), to_db(now)),
-        )
+        insert_store_env(conn, env, now)
 
 
 def check_store_env(

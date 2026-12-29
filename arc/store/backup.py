@@ -159,12 +159,16 @@ def run_backup(
 ) -> BackupResult:
     """Copy every configured database, check the copies, then drop the old ones.
 
+    A ``when_created`` database that no kept backup holds yet may still be missing.
+
     Raises :class:`BackupError` and leaves every earlier backup in place when a database is
     missing, the disk is too full, or a copy fails its check. A second run on the same ET
     day replaces that day's copy.
     """
     root = cfg.root
-    sources = [data_dir / name for name in cfg.databases]
+    seen = {d.name for b in list_backups(root) for d in b.databases}
+    created = [n for n in cfg.when_created if n in seen or (data_dir / n).is_file()]
+    sources = [data_dir / name for name in (*cfg.databases, *created)]
     if missing := [p.name for p in sources if not p.is_file()]:
         msg = f"database not found: {', '.join(missing)}"
         raise BackupError(msg)

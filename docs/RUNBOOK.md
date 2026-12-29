@@ -325,9 +325,16 @@ That opens and closes one real SPY **paper** spread, in market hours, one run at
 
 ## 13. Backup and restore
 
+**Two sets of databases (E34.5).** The old audit stores are `data/arc.db` and `data/arc-live.db`. The new engine uses `data/engine-paper.db` and `data/engine-live.db`.
+
+- `arc engine init` creates the engine's file for the current `ARC_ENV` and copies every active halt from the matching audit store. Running it again only adds halts that are missing.
+- `arc engine status` says whether the engine may start, and lists its halts. It writes nothing.
+- The engine refuses to start while the audit store has an active halt that was never copied, or cannot be read. The fix is `arc engine init`.
+- Until the engine runs, `!halt` and `!resume` act on the audit store only. A halt copied into the engine's file stays there until the owner clears it there too.
+
 **Frozen old system:** git tag `pre-rebuild-2026-12`, with database and board backups in `~/arc-archive/pre-rebuild-2026-12/` (E32.1).
 
-**Nightly (E32.5):** `store.backup` copies the databases at 16:40 ET to `~/arc-archive/nightly/<date>/`, checks each copy, and keeps 7 daily and 4 weekly sets. `arc store backup` makes one now and `arc store backup --list` shows them. The copies are on the same disk, so they do not cover a lost disk.
+**Nightly (E32.5):** `store.backup` copies the databases at 16:40 ET to `~/arc-archive/nightly/<date>/`, checks each copy, and keeps 7 daily and 4 weekly sets. The engine's files are included from the first night they exist; after that a missing one fails the backup. `arc store backup` makes one now and `arc store backup --list` shows them. The copies are on the same disk, so they do not cover a lost disk.
 
 **Restore**
 
