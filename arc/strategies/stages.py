@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 __all__ = [
+    "ACCOUNT_USD",
     "MAX_LOSS_USD",
     "MAX_OPEN",
     "STAGES_FILE",
@@ -38,9 +39,11 @@ __all__ = [
 
 STAGES_FILE = STRATEGIES_DIR.parent / "strategy_stages.yaml"
 
-#: Ceilings, in full-size spreads (D200, D205). The file may set less, never more.
-MAX_OPEN = {Stage.SHADOW: 4, Stage.PAPER: 2, Stage.LIVE: 2}
+#: Ceilings (D200, D205). The file may set less, never more, and the gate reads both.
+#: ``MAX_OPEN`` counts full-size spreads. Live goes to 2 only when the owner decides it.
+MAX_OPEN = {Stage.SHADOW: 4, Stage.PAPER: 2, Stage.LIVE: 1}
 MAX_LOSS_USD = 500.0
+ACCOUNT_USD = 5000.0
 _ACCOUNT = {Stage.SHADOW: "none", Stage.PAPER: "alpaca-paper", Stage.LIVE: "robinhood"}
 
 _FORBID = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
@@ -61,7 +64,9 @@ class Approval(BaseModel):
 class Limits(BaseModel):
     model_config = _FORBID
 
-    account_usd: float = Field(..., gt=0.0, description="What the results are measured against")
+    account_usd: float = Field(
+        ..., gt=0.0, le=ACCOUNT_USD, description="The basis of the gate's limits and the results"
+    )
     max_loss_per_trade_usd: float = Field(..., gt=0.0, le=MAX_LOSS_USD)
     max_open: int = Field(..., ge=1, description="Open spreads, whatever their weight")
 

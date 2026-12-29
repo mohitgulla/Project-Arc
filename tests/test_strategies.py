@@ -227,7 +227,12 @@ PAPER: dict[str, Any] = {
     "limits": {"account_usd": 5000, "max_loss_per_trade_usd": 500, "max_open": 2},
     "approval": OK,
 }
-LIVE = {**PAPER, "stage": "live", "account": "robinhood"}
+LIVE = {
+    **PAPER,
+    "stage": "live",
+    "account": "robinhood",
+    "limits": {**PAPER["limits"], "max_open": 1},
+}
 
 
 def test_a_changed_file_does_not_run_and_the_others_do(tree: Path) -> None:
@@ -285,12 +290,20 @@ def test_a_part_size_strategy_never_leaves_shadow(tree: Path) -> None:
 
 
 def test_open_limits_count_full_size_spreads(tree: Path) -> None:
-    assert MAX_OPEN[Stage.LIVE] == 2
+    assert MAX_OPEN[Stage.LIVE] == 1  # D205: 2 is a later owner change
     _stage(tree, "s1.v1", **{**PAPER, "limits": {**PAPER["limits"], "max_open": 3}})
     _stage(tree, "s5.v1", limits={**PAPER["limits"], "max_open": 21})
     got = _registry(tree)
     assert "above 2 full-size" in got.refused["s1.v1"]
     assert "above 4 full-size" in got.refused["s5.v1"]
+
+
+def test_live_holds_one_spread_and_the_basis_is_at_most_5000(tree: Path) -> None:
+    _stage(tree, "s1.v1", **{**LIVE, "limits": {**LIVE["limits"], "max_open": 2}})
+    assert "above 1 full-size" in _registry(tree).refused["s1.v1"]
+    _stage(tree, "s1.v1", **{**PAPER, "limits": {**PAPER["limits"], "account_usd": 5001}})
+    with pytest.raises(ValidationError, match="account_usd"):
+        _registry(tree)
 
 
 # --- the engine's store -----------------------------------------------------------------------

@@ -267,6 +267,12 @@ class ReasonCode(StrEnum):
     GATE_LIVE_MAX_CONTRACTS = "gate:live_max_contracts"  # E29.5 (D142)
     GATE_LIVE_OPENS_PER_DAY = "gate:live_max_opens_per_day"  # E29.5 (D142)
     GATE_LIVE_EQUITY_FLOOR = "gate:live_equity_floor"  # E29.5 (D142)
+    # E34.8: rules for engine intents
+    GATE_MAX_TRADE_LOSS = "gate:max_loss_per_trade"
+    GATE_MAX_CONTRACTS = "gate:max_contracts"
+    GATE_EXIT_PLAN = "gate:exit_plan"
+    GATE_STRATEGY_STAGE = "gate:strategy_stage"
+    GATE_DUPLICATE_ENTRY = "gate:duplicate_entry"
     # approval (E6.1)
     OWNER_APPROVE = "owner_approve"
     OWNER_REJECT = "owner_reject"
@@ -554,6 +560,11 @@ REASON_LABELS: dict[ReasonCode, str] = {
     ReasonCode.GATE_LIVE_MAX_CONTRACTS: "Gate: above the live contract cap",
     ReasonCode.GATE_LIVE_OPENS_PER_DAY: "Gate: live opens per day used up",
     ReasonCode.GATE_LIVE_EQUITY_FLOOR: "Gate: live equity below the floor",
+    ReasonCode.GATE_MAX_TRADE_LOSS: "Gate: max loss per trade too high",
+    ReasonCode.GATE_MAX_CONTRACTS: "Gate: too many contracts",
+    ReasonCode.GATE_EXIT_PLAN: "Gate: no valid exit before settlement",
+    ReasonCode.GATE_STRATEGY_STAGE: "Gate: strategy not approved for this venue",
+    ReasonCode.GATE_DUPLICATE_ENTRY: "Gate: already entered in this window",
     ReasonCode.CLUSTER_CAP: "No menu: correlation cluster full (open-name cap)",
     ReasonCode.GATE_SHORT_PREMIUM_REGIME: "Gate: SPY below its trend (no new bull puts / condors)",
     ReasonCode.REGIME_GATE_CREDIT_OFF: "Menus: bull puts / condors off (SPY below its trend)",
