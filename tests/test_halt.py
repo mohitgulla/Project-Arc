@@ -608,7 +608,7 @@ class TestFrozenPositions:
             actor="arc:reconcile",
             reason="m",
             now=NOW,
-            scope=HaltScope.OPENS,
+            scope=H.HaltScope.OPENS,
             freeze={"s1": "short"},
         )
         switch.freeze(rec.id, {"s2": "shared"}, now=NOW, run_id="r2")
