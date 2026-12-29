@@ -113,6 +113,30 @@ def test_recorded_fed_page_matches_the_committed_file() -> None:
     assert tuple(d for d in listed if d.year == 2027) == load_macro_dates().fomc
 
 
+def test_a_strategy_meeting_is_not_a_fed_decision() -> None:
+    """The Fed's 2027 schedule (2026-11-12): no policy decision at the October 26-27 meeting."""
+    text = FED_PAGE.decode()
+    days = {e.date for e in parse_fomc_calendar(text)}
+    assert "2027-10-27" not in days
+    assert {"2027-09-15", "2027-11-17"} <= days  # its neighbours stay
+    # January 2026 links a "... Monetary Policy Strategy" statement and did decide.
+    assert "2026-01-28" in days
+    label = "Monetary Policy Strategy Meeting"
+    assert text.count(label) == 1
+    assert "2027-10-27" in {e.date for e in parse_fomc_calendar(text.replace(label, ""))}
+
+
+def test_a_lost_strategy_label_shows_as_a_dispute() -> None:
+    page = FED_PAGE.replace(b"Monetary Policy Strategy Meeting", b"")
+    payload, _ = fetch_macro_calendar(dt.date(2027, 10, 1), 90, get=_get(fomc=page))
+    first = _first(payload, "fomc")
+    assert first.date == "2027-10-27"
+    assert [(s.source, s.date) for s in first.dispute] == [
+        ("federalreserve.gov", "2027-10-27"),
+        (FILE, None),
+    ]
+
+
 @pytest.mark.parametrize(
     "text",
     ["", "checked: 2026-12-28\nfomc: []\ncpi: []\n", "cpi: [2027-02-01, 2027-01-01]\n"],
@@ -137,7 +161,7 @@ def test_official_pages_win_and_carry_source_and_fetch_time() -> None:
     assert (cpi.date, cpi.source, cpi.dispute) == ("2027-01-13", "bls.gov/cpi.htm", [])
     assert (fomc.date, fomc.source, fomc.dispute) == ("2027-01-27", "federalreserve.gov", [])
     assert cpi.fetched_at == fomc.fetched_at == NOW.isoformat()
-    assert counts == {"fomc": 16, "cpi": 14, "bls": 0, "bea": 0, "file": 20}
+    assert counts == {"fomc": 15, "cpi": 14, "bls": 0, "bea": 0, "file": 19}
 
 
 @pytest.mark.parametrize(
@@ -260,13 +284,16 @@ def test_no_alert_when_both_dates_are_close(conn: sqlite3.Connection) -> None:
     assert res.summary == "next Fed decision 2027-01-27, next CPI release 2027-01-13"
 
 
-def test_alert_when_no_date_lies_in_the_next_60_days(conn: sqlite3.Connection) -> None:
-    fomc = _event(TODAY + 61 * DAY, "x").model_copy(update={"kind": "fomc"})
+def test_alert_when_no_date_is_close_enough(conn: sqlite3.Connection) -> None:
+    fomc = _event(TODAY + 71 * DAY, "x").model_copy(update={"kind": "fomc"})
     _store(conn, macro_calendar([fomc], TODAY, 90))
     res = _check(conn)
     assert (res.severity, _keys(res)) == ("failed", ["none:fomc", "none:cpi"])
-    assert "next known: 2027-02-27" in res.findings[0].message
-    assert "next known: none" in res.findings[1].message
+    assert (
+        "no Fed decision date in the next 70 days (next known: 2027-03-09)"
+        in res.findings[0].message
+    )
+    assert "no CPI release date in the next 60 days (next known: none)" in res.findings[1].message
     assert _keys(_check(conn, NOW + DAY)) == ["none:cpi"]
 
 
@@ -395,10 +422,9 @@ def test_unknown_date_blocks_entries_never_exits() -> None:
 
 
 def test_shipped_window_covers_the_alert_and_the_longest_gap() -> None:
-    options = ROUTINES.sources["macro_calendar"].options
-    assert options["horizon_days"] * DAY > ROUTINES.monitoring.macro_dates.no_date_within
+    horizon = ROUTINES.sources["macro_calendar"].options["horizon_days"] * DAY
+    cfg = ROUTINES.monitoring.macro_dates
     dates = load_macro_dates(DATES_FILE)
-    for days in (dates.cpi, dates.fomc):
-        assert (
-            max(b - a for a, b in zip(days, days[1:], strict=False)) < options["horizon_days"] * DAY
-        )
+    for days, within in ((dates.cpi, cfg.no_cpi_within), (dates.fomc, cfg.no_fomc_within)):
+        gap = max(b - a for a, b in zip(days, days[1:], strict=False))
+        assert gap <= within < horizon  # a normal gap between two dates never alerts

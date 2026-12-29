@@ -35,7 +35,7 @@ ETFS = ["SPY", "QQQ", "IWM"]
 KEPT = {
     "vol_term", "macro_calendar", "iv.record", "iv.backfill", "ex_dividend", "index.spreads",
     "symbols", "history.topup", "monitor", "positions.evaluate", "broker", "broker.reattach",
-    "broker.reconcile", "reconcile.intraday", "scorecard",
+    "broker.reconcile", "reconcile.intraday", "scorecard", "store.backup",
 }  # fmt: skip
 PAUSED = {
     "rss", "edgar", "ticker_news", "youtube.briefs", "retail_buzz", "universe.trending",

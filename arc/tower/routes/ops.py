@@ -66,8 +66,8 @@ if TYPE_CHECKING:
 __all__ = ["HEALTH_INTERVAL_S", "NOTICE_CHANNEL", "router"]
 
 #: ``arc health check`` LaunchAgent cadence (``hermes/monitoring/install.sh`` INTERVAL:
-#: 30 min, owner 2026-09-28). The health heartbeat is stale after 3x this.
-HEALTH_INTERVAL_S = 1800
+#: 5 min, E32.5). The health heartbeat is stale after 3x this.
+HEALTH_INTERVAL_S = 300
 
 router = APIRouter(
     prefix="/ops",

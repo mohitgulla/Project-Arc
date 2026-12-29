@@ -78,15 +78,54 @@ class WatcherCheck(BaseModel):
         return _dur(v)
 
 
+class BackupSettings(BaseModel):
+    """E32.5: the nightly database copies (:mod:`arc.store.backup`)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    enabled: bool = True
+    dir: Path = Path("~/arc-archive/nightly")
+    # File names in the data directory. A listed file that does not exist fails the backup.
+    databases: Annotated[list[str], Field(min_length=1)] = ["arc.db", "arc-live.db"]
+    keep_daily: Annotated[int, Field(ge=1)] = 7
+    keep_weekly: Annotated[int, Field(ge=0)] = 4
+    # A backup that would leave less than this is refused; the health check warns below it.
+    min_free_gb: Annotated[float, Field(ge=0)] = 30.0
+    # The health check fails when the newest copy is older than this.
+    stale_after: _dt.timedelta = _dt.timedelta(hours=30)
+
+    @property
+    def root(self) -> Path:
+        return self.dir.expanduser()
+
+    @field_validator("databases")
+    @classmethod
+    def _plain_names(cls, v: list[str]) -> list[str]:
+        for name in v:
+            if Path(name).name != name or not name.endswith(".db"):
+                msg = f"backup.databases: {name!r} must be a plain *.db file name"
+                raise ValueError(msg)
+        if len(set(v)) != len(v):
+            msg = "backup.databases has duplicates"
+            raise ValueError(msg)
+        return v
+
+    @field_validator("stale_after", mode="before")
+    @classmethod
+    def _stale_after(cls, v: Any) -> Any:
+        return _dur(v)
+
+
 class MacroDatesCheck(BaseModel):
     """E32.3: the CPI and Fed dates the event rule reads."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    no_date_within: _dt.timedelta = _dt.timedelta(days=60)
+    no_cpi_within: _dt.timedelta = _dt.timedelta(days=60)
+    no_fomc_within: _dt.timedelta = _dt.timedelta(days=70)
     file_min_left: _dt.timedelta = _dt.timedelta(days=90)
 
-    @field_validator("no_date_within", "file_min_left", mode="before")
+    @field_validator("no_cpi_within", "no_fomc_within", "file_min_left", mode="before")
     @classmethod
     def _durations(cls, v: Any) -> Any:
         return _dur(v)
@@ -135,6 +174,7 @@ class MonitoringSettings(BaseModel):
     gateway: GatewayCheck = Field(default_factory=GatewayCheck)
     remote_access: RemoteAccessCheck = Field(default_factory=RemoteAccessCheck)
     watcher: WatcherCheck = Field(default_factory=WatcherCheck)
+    backup: BackupSettings = Field(default_factory=BackupSettings)
     macro_dates: MacroDatesCheck = Field(default_factory=MacroDatesCheck)
     log: LogSettings = Field(default_factory=LogSettings)
 

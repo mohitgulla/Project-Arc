@@ -800,7 +800,7 @@ def test_failure_alert_carries_run_id(conn: sqlite3.Connection) -> None:
 def cli_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     config = tmp_path / "routines.yaml"
     data = yaml.safe_load(textwrap.dedent(YAML))
-    data["monitoring"] = {"gateway": {"enabled": False}}
+    data["monitoring"] = {"gateway": {"enabled": False}, "backup": {"enabled": False}}
     config.write_text(yaml.safe_dump(data))
     for var in correlation.ENV_KEYS:
         monkeypatch.delenv(var, raising=False)
@@ -981,7 +981,7 @@ def test_install_script_prints_plist() -> None:
         capture_output=True, text=True, check=True,
     ).stdout  # fmt: skip
     assert "com.projectarc.health-check" in out
-    assert "<integer>1800</integer>" in out
+    assert "<integer>300</integer>" in out  # E32.5
     assert "/.venv/bin/python</string>" in out
     assert "arc_health_check.py" in out
 

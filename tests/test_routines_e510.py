@@ -203,6 +203,7 @@ class TestConfig:
             "options_fast",  # E13.6: ~50 chain requests, ~45 s
             "scalp",
             "scout",  # E13.7: one daily cheap LLM call
+            "store.backup",  # E32.5: copies and checks about 1.6 GB
             "ticker_news",  # E14.1: up to 20 pages per symbol chunk + Finnhub fallback
             "vol_term",  # E32.4: a dead Cboe or FRED takes minutes to give up
             "youtube.briefs",

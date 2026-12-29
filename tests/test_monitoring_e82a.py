@@ -499,12 +499,13 @@ def _results(conn: sqlite3.Connection, config: Path, now: dt.datetime) -> dict[s
 @pytest.mark.parametrize(
     ("key", "value", "check", "before", "after"),
     [
-        ("monitoring.coverage_min", "60%", "slot_coverage", "failed", "ok"),
-        ("monitoring.coverage_window", "30", "slot_coverage", "failed", "ok"),
-        ("monitoring.per_slot_min_interval", "5", "routine_windows", "ok", "failed"),
-        ("monitoring.per_slot_min_interval", "5", "slot_coverage", "failed", "ok"),
-        ("monitoring.tick_slow_count", "3", "tick_slow", "failed", "ok"),
-        ("monitoring.tick_slow_after", "6", "tick_slow", "failed", "ok"),
+        # E32.5: run_checks grades these as degraded (arc/monitoring/levels.py).
+        ("monitoring.coverage_min", "60%", "slot_coverage", "degraded", "ok"),
+        ("monitoring.coverage_window", "30", "slot_coverage", "degraded", "ok"),
+        ("monitoring.per_slot_min_interval", "5", "routine_windows", "ok", "degraded"),
+        ("monitoring.per_slot_min_interval", "5", "slot_coverage", "degraded", "ok"),
+        ("monitoring.tick_slow_count", "3", "tick_slow", "degraded", "ok"),
+        ("monitoring.tick_slow_after", "6", "tick_slow", "degraded", "ok"),
     ],
 )
 def test_control_override_changes_the_check(
@@ -620,7 +621,7 @@ def test_earnings_coverage_in_run_checks_and_override(
     assert _results(conn, p, NOW)["earnings_coverage"].severity == "ok"
     _set(conn, "monitoring.earnings_stale_after", "2")
     assert effective_routines(conn, p).monitoring.earnings_stale_after == dt.timedelta(days=2)
-    assert _results(conn, p, NOW)["earnings_coverage"].severity == "failed"
+    assert _results(conn, p, NOW)["earnings_coverage"].severity == "degraded"  # E32.5 level
 
 
 def test_stale_earnings_is_not_folded_into_a_tick_incident(conn: sqlite3.Connection) -> None:
