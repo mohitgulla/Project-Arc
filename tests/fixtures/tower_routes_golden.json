@@ -1013,7 +1013,7 @@
      "label": "Health check",
      "name": "Health check",
      "status": "unknown",
-     "threshold": "runs every 30 min; stale after 90 min",
+     "threshold": "runs every 5 min; stale after 15 min",
      "value": "none \u00b7 never"
     },
     {

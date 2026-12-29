@@ -1139,6 +1139,26 @@ def history_topup_source(
     return JobResult(summary=res.summary(), metrics=res.metrics())
 
 
+def store_backup_source(ctx: JobContext) -> JobResult:
+    """E32.5: the nightly database copies. Only the main store's own tick makes them, so a
+    scratch or worktree run never writes to (or rotates) the real backup folder."""
+    from arc.store.backup import run_backup
+    from arc.store.db import DEFAULT_DB_PATH
+
+    cfg = ctx.routines.monitoring.backup
+    if not cfg.enabled:
+        msg = "monitoring.backup.enabled is off"
+        raise JobSkippedError(msg)
+    if _store_path(ctx.conn).resolve() != DEFAULT_DB_PATH.resolve():
+        msg = "not the main store; `arc store backup --dir` copies a scratch one"
+        raise JobSkippedError(msg)
+    res = run_backup(cfg, data_dir=DEFAULT_DB_PATH.parent, now=ctx.now)
+    return JobResult(
+        summary=res.summary(),
+        metrics={"bytes": res.backup.total_bytes, "removed": len(res.removed)},
+    )
+
+
 INDEX_SPREADS_DOWN_DAY = "index_spreads:down_notice"
 
 
@@ -1485,7 +1505,7 @@ def _store_path(conn: sqlite3.Connection) -> Path:
     for row in conn.execute("PRAGMA database_list").fetchall():
         if row[1] == "main" and row[2]:
             return Path(row[2])
-    msg = "backtest.recon needs a file-backed audit store"
+    msg = "this job needs a file-backed audit store"
     raise RuntimeError(msg)
 
 
@@ -3814,6 +3834,7 @@ BUILTIN_HANDLERS: Mapping[str, str] = {
     "iv.record": "arc.routines.handlers:iv_record_source",  # E4.12 (D55) daily 30-DTE IV
     "iv.backfill": "arc.routines.handlers:iv_backfill_source",  # E16.1 (D76) / D81 pre-market
     "history.topup": "arc.routines.handlers:history_topup_source",  # E7.13 (D84) nightly Theta
+    "store.backup": "arc.routines.handlers:store_backup_source",  # E32.5 nightly copies
     "index.spreads": "arc.routines.handlers:index_spreads_source",  # E30.6 (D146) quotes only
     "backtest.studies": "arc.routines.handlers:backtest_studies_source",  # E26.3 (D121)
     "backtest.recon": "arc.routines.handlers:backtest_recon_source",  # E7.22 (D125) weekly

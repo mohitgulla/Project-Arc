@@ -62,7 +62,7 @@ def test_meta_has_cadences_caps_and_env(client: TestClient) -> None:
     m = MetaResponse.model_validate(r.json())
     assert set(m.cadences) == {"monitor", "broker.reconcile", "tick", "health"}
     assert m.cadences["tick"].every_s == 600 and m.cadences["tick"].stale_after_s == 1800  # D52
-    assert m.cadences["health"].every_s == 1800  # E8.8b status row: the LaunchAgent cadence
+    assert m.cadences["health"].every_s == 300  # E32.5 status row: the LaunchAgent cadence
     mon = m.cadences["monitor"]
     assert mon.stale_after_s == 3 * mon.every_s and mon.window and mon.days == "trading"
     assert m.cadences["broker.reconcile"].every_s == 86_400  # one run a day

@@ -45,7 +45,7 @@ heartbeat:
   # whole calendar day); weekend/holiday posts go to the next session's.
   day_rollover: "24:00"
 
-# Ops monitoring (E8.2): `arc health check` every 30 min from launchd (hermes/monitoring/);
+# Ops monitoring (E8.2): `arc health check` every 5 min from launchd (hermes/monitoring/);
 # alerts go to #project-arc once per problem and again when it clears.
 monitoring:
   tick_stale_after: 30m    # no `arc routines tick` heartbeat for this long -> alert (3 missed 10-min ticks)
@@ -529,6 +529,15 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
     feed: scout                 # slow feed (once a day)
     writes: []                  # parquet under data/ + iv_daily / iv_skips rows; no context kind
     lane: background            # up to history_topup.max_runtime_s (40 min) at the free tier's 20 req/min
+  store.backup:                 # E32.5: knobs in monitoring.backup
+    label: Database backup
+    about: "Copies the trading databases, checks each copy and keeps 7 daily and 4 weekly ones"
+    schedule: ["16:40"]         # after the 16:30 broker.reconcile
+    days: daily
+    ttl: 23h                    # a missed night is made up on the first tick after the Mac is back
+    reference: true             # no market data; never a gate or prompt input
+    writes: []                  # files under monitoring.backup.dir; no context kind
+    lane: background            # copies and checks about 1.6 GB
   index.spreads:                # E30.6 (D146): quoted cost of $5-wide index spreads by time of day; no orders
     label: Index spread log
     about: "Logs Robinhood and Alpaca quotes for fixed $5-wide SPY, QQQ and IWM spreads every 5 minutes; never orders"
@@ -738,7 +747,7 @@ sources:                        # fetch-only jobs (no LLM), each with its own ca
       stocktwits:               # Stocktwits trending (free, no key; crypto/non-US dropped by the ranker)
         type: stocktwits
         label: Stocktwits trending
-        urls: [https://api.stocktwits.com/api/2/trending/symbols.json]
+        urls: ["https://api.stocktwits.com/api/2/trending/symbols.json"]
         timeout_s: 15
         retries: 1
   universe.trending:            # E13.19 (D58): code-ranked trending tier from retail_buzz

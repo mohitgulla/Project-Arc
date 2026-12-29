@@ -235,7 +235,7 @@ Config: the `monitoring:` section of `config/routines.yaml` (validated by
 | Piece | Runs as | Does |
 |---|---|---|
 | `arc routines tick` | Hermes cron `arc-routines-tick`, `*/10 * * * *` on the clock (D52; `hermes/routines/install.sh`) | Records one `tick` heartbeat per live tick with its `tick_id`, outcome counts and run ids. A crash still records a `failed` heartbeat. |
-| `arc health check` | launchd agent `com.projectarc.health-check`, every 30m (`hermes/monitoring/install.sh`) | Runs the checks below, records a `health` heartbeat, and opens/resolves ops alerts. Exit 1 while anything is failing. |
+| `arc health check` | launchd agent `com.projectarc.health-check`, every 5m (E32.5; `hermes/monitoring/install.sh`) | Runs the checks below, records a `health` heartbeat, and opens/resolves ops alerts. Exit 1 while anything is `failed`, 0 when only `degraded`. The wrapper then pings the off-machine alert (§ E32.5). |
 
 The health check runs under launchd rather than as a Hermes cron. The gateway
 hosts the cron ticker, so a check running inside it could not report the
@@ -465,7 +465,7 @@ with no code change:
 | Monitor marks (Greeks, intraday equity, broker legs) | 3 × `personas.monitor.every` (30 min at 10m); `greeks.stale_after_s` in the snapshot |
 | `broker.reconcile` and other cadenced jobs in `/api/meta` | 3 × the job's cadence |
 | Tick | 3 × the tick interval (30 min at 10m); the Ops health strip uses `monitoring.tick_stale_after` |
-| Health check heartbeat | 3 × the LaunchAgent's 30 min |
+| Health check heartbeat | 3 × the LaunchAgent's 5 min (E32.5) |
 
 Outside the session the pages show the last in-session monitor run, marked stale.
 
@@ -4382,3 +4382,44 @@ The limits are `monitoring.macro_dates` in `config/routines.yaml`. The committed
 
 **Limit:** one failed page raises no alert while another source has the date. It shows as
 `<source> unavailable` in the job's summary and `<source>_status` in its metrics.
+
+## E32.5 Off-machine alert, health levels, nightly backup
+
+**Off-machine alert.** After every health check (5 min) the launchd wrapper pings
+`ARC_HEARTBEAT_URL` from `~/.hermes/.env`: the address itself when the check exits 0, `/fail`
+on anything else (a `failed` finding, a crash, a timeout, no `arc`). The outside service alerts
+the owner's phone on `/fail` and **on silence**, which is all it hears when this Mac is off,
+asleep, logged out or offline. The address is a secret: only its state (`set`, `missing`,
+`invalid`) reaches `arc` or a log. Each report in `data/logs/health-check.log` ends with a
+`ping:` line. A failed ping changes nothing else.
+
+- **No address:** the check still runs, with a `heartbeat_url` warning in `#project-arc`.
+- **Service side:** period 5 min, grace 15 min or more. A shorter grace alerts on one slow check.
+- **Planned downtime:** pause the check in the service first.
+- **After a reboot** nothing here runs until someone unlocks the disk and logs in: the health
+  check, Hermes (ticks, Slack) and the Tower are all per-user agents. The phone alert is how the
+  owner learns of it.
+
+**Levels** (`arc/monitoring/levels.py`). Both levels post once in `#project-arc`; only `failed`
+reaches the phone. An unlisted finding keeps the level its check gave it, so a new check is loud.
+
+| level | findings |
+|---|---|
+| failed | `tick_stale`, `gateway`, `watcher_stale`, `stranded:*`, `approvals_unposted`, `backup`, `remote_exposed`, `stuck:*` with a live process, `coverage:` of `monitor`, `positions.evaluate` and `broker.reattach` |
+| degraded | `missed:*`, `tick_slow`, every other `coverage:*`, `feed:*` (sources, open interest, tiers, symbol list, earnings and macro dates), `iv_crosscheck`, `remote_hermes`, `remote_tower`, `disk_low`, `heartbeat_url`, `stuck:*` whose process is gone |
+
+**Nightly backup.** The `store.backup` job runs every day at 16:40 ET, after the closing
+reconcile. It copies the files in `monitoring.backup.databases` with SQLite's backup API to
+`~/arc-archive/nightly/<date>/`, runs `integrity_check` on each copy, then keeps the newest 7
+days plus the last copy of each of the 4 weeks before them. To add a database, add one line to
+that list. A missed night is made up on the first tick within 23 h, whatever the time.
+
+- **Nothing is removed until the new copies pass.** A missing file, a bad copy or less than
+  `min_free_gb` (30) left on the disk fails the job and keeps every older copy.
+- **Alerts:** `backup` (failed) when the last run failed or the newest copy is over 30 h old;
+  `disk_low` below 30 GB free.
+- **By hand:** `arc store backup` makes one now, `arc store backup --list` shows what is kept.
+- **Restore:** stop everything that writes the store, copy `<date>/arc.db` over `data/arc.db`,
+  delete `data/arc.db-wal` and `-shm`, then check it with `arc store identity`.
+- **Limit:** the copies are on the same disk as the originals. They cover a bad write or a
+  deleted file, not a lost disk.

@@ -61,6 +61,7 @@ jobs:
     - index.spreads
     - ml.refresh
     - ml.retrain
+    - store.backup  # the paper tick copies both stores
 
 kinds:
   # Copied from paper, and only when a copy/fill job above wrote the row (a paper

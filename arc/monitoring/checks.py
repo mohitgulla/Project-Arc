@@ -33,7 +33,11 @@
 - :func:`approvals_unposted` E6.1b: a pending approval request older than one tick
   with no Slack card (its post failed and keeps failing).
 - :func:`gateway_health`  ``hermes gateway status`` and ``hermes cron status``.
+- :func:`backup`          E32.5: the nightly database copy failed or is old; low disk space.
+- :func:`heartbeat_url`   E32.5: no usable address for the off-machine alert.
 - :func:`remote_access`   E8.6: Hermes dashboard (gated) + tower on the tailnet, not the LAN.
+
+:mod:`arc.monitoring.levels` then decides which findings count as a failure.
 
 The watchdog only judges slots after the first tick heartbeat, so installing
 monitoring never back-fills alerts for the time before routines ran.
@@ -61,7 +65,12 @@ from arc.utils.calendar import ET, is_session, previous_session, session_close, 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from arc.monitoring.config import GatewayCheck, MonitoringSettings, RemoteAccessCheck
+    from arc.monitoring.config import (
+        BackupSettings,
+        GatewayCheck,
+        MonitoringSettings,
+        RemoteAccessCheck,
+    )
     from arc.monitoring.store import Heartbeat
     from arc.routines.config import JobSpec, RoutinesConfig
     from arc.universe.master import SymbolMaster
@@ -1341,6 +1350,90 @@ def approvals_unposted(
         detail={"proposal_hashes": [str(r["proposal_hash"]) for r in rows]},
     )
     return CheckResult("approvals_unposted", "failed", f"{len(rows)} pending without a card", (f,))
+
+
+# ---------------------------------------------------------------------------
+# Nightly backup and the off-machine alert (E32.5)
+# ---------------------------------------------------------------------------
+
+BACKUP_JOB = "store.backup"
+HEARTBEAT_STATE_ENV = "ARC_HEARTBEAT_STATE"
+
+
+def backup(
+    conn: sqlite3.Connection,
+    settings: BackupSettings,
+    now: _dt.datetime,
+    *,
+    free: Callable[[Path], int] | None = None,
+) -> CheckResult:
+    """``backup`` while there is no database copy newer than ``stale_after``, or the last
+    nightly run failed after the newest copy; ``disk_low`` below ``min_free_gb``."""
+    from arc.store.backup import GB, free_bytes, list_backups
+
+    if not settings.enabled:
+        return CheckResult("backup", "ok", "off")
+    findings: list[Finding] = []
+    done = list_backups(settings.root)
+    last = done[-1] if done else None
+    run = conn.execute(
+        "SELECT status, error, started_at FROM routine_runs WHERE job = ? "
+        "AND status IN ('ok', 'failed') ORDER BY started_at DESC LIMIT 1",
+        (BACKUP_JOB,),
+    ).fetchone()
+    why = ""
+    if (
+        run is not None
+        and run["status"] == "failed"
+        and (last is None or from_db(run["started_at"]) > last.taken_at)
+    ):
+        why = f"last run failed: {run['error']}"
+    if last is None:
+        why = why or "no backup yet (`arc store backup` makes one now)"
+    elif not why and now - last.taken_at > settings.stale_after:
+        why = f"older than {settings.stale_after.total_seconds() / 3600:g} h"
+    seen = f"last copy {last.taken_at.astimezone(ET):%m-%d %H:%M %Z}" if last else "none"
+    if why:
+        findings.append(
+            Finding(
+                key="backup",
+                kind="backup",
+                severity="failed",
+                message=f"nightly database backup: {why} ({seen}, {len(done)} kept)",
+            )
+        )
+    gb = (free or free_bytes)(settings.root) / GB
+    if gb < settings.min_free_gb:
+        findings.append(
+            Finding(
+                key="disk_low",
+                kind="disk_low",
+                severity="degraded",
+                message=(
+                    f"disk space low: {gb:.0f} GB free, below {settings.min_free_gb:g} GB; "
+                    "the nightly backup stops first"
+                ),
+            )
+        )
+    severity: Severity = "failed" if why else "degraded" if findings else "ok"
+    summary = f"{seen}, {len(done)} kept, {gb:.0f} GB free" + (f": {why}" if why else "")
+    return CheckResult("backup", severity, summary, tuple(findings))
+
+
+def heartbeat_url(state: str) -> CheckResult:
+    """*state* comes from the launchd wrapper, which owns the address and does the ping."""
+    if state == "set":
+        return CheckResult("heartbeat_url", "ok", "off-machine alert address set")
+    f = Finding(
+        key="heartbeat_url",
+        kind="heartbeat_url",
+        severity="degraded",
+        message=(
+            f"the off-machine alert is OFF: ARC_HEARTBEAT_URL in ~/.hermes/.env is {state}, "
+            "so nothing outside this Mac notices when it stops"
+        ),
+    )
+    return CheckResult("heartbeat_url", "degraded", f"address {state}", (f,))
 
 
 # ---------------------------------------------------------------------------
