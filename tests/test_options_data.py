@@ -19,20 +19,21 @@ import requests
 from hypothesis import given
 from hypothesis import strategies as st
 
-from arc.context.kinds import MacroEvent
+from arc.context.kinds import MacroEvent, VolTermPayload
 from arc.context.store import ContextStore
 from arc.ingest.options_data import (
     BLS_UA,
     BROWSER_UA,
+    VolCloses,
     fetch_macro_calendar,
-    fetch_vol_term,
+    fetch_vol_closes,
     macro_calendar,
     next_ex_dividends,
     parse_bea_ics,
     parse_bls_ics,
     parse_cboe_history,
     parse_fomc_calendar,
-    vol_term_from_closes,
+    vol_term_payload,
 )
 from arc.personas.builders import (
     build_research_prompt,
@@ -74,9 +75,13 @@ def _fixture_get(url: str, ua: str) -> bytes:
 # ---------------------------------------------------------------------------
 
 
+def _term(cboe: dict[str, dict[dt.date, float]]) -> VolTermPayload | None:
+    return vol_term_payload(VolCloses(cboe, {}))
+
+
 class TestVolTerm:
     def test_recorded_cboe_history(self) -> None:
-        p = fetch_vol_term(get=_fixture_get)
+        p = vol_term_payload(fetch_vol_closes(get=_fixture_get))
         assert p is not None
         assert p.as_of == "2026-09-28"
         assert (p.vix9d, p.vix, p.vix3m, p.vvix) == (14.39, 16.07, 18.23, 91.02)
@@ -84,14 +89,14 @@ class TestVolTerm:
 
     def test_backwardation_and_flat(self) -> None:
         d = dt.date(2026, 3, 9)
-        back = vol_term_from_closes({"VIX": {d: 30.0}, "VIX3M": {d: 26.0}})
-        flat = vol_term_from_closes({"VIX": {d: 20.0}, "VIX3M": {d: 20.2}})
+        back = _term({"VIX": {d: 30.0}, "VIX3M": {d: 26.0}})
+        flat = _term({"VIX": {d: 20.0}, "VIX3M": {d: 20.2}})
         assert back is not None and back.structure == "backwardation"
         assert flat is not None and flat.structure == "flat"
 
     def test_missing_vix_is_none_and_missing_others_is_partial(self) -> None:
-        assert vol_term_from_closes({"VIX3M": {TODAY: 20.0}}) is None
-        p = vol_term_from_closes({"VIX": {TODAY: 20.0}})
+        assert _term({"VIX3M": {TODAY: 20.0}}) is None
+        p = _term({"VIX": {TODAY: 20.0}})
         assert p is not None and p.vix3m is None and p.structure == "flat"
 
     def test_one_index_down_does_not_fail_the_fetch(self) -> None:
@@ -100,7 +105,7 @@ class TestVolTerm:
                 raise requests.ConnectionError("down")
             return _fixture_get(url, ua)
 
-        p = fetch_vol_term(get=get)
+        p = vol_term_payload(fetch_vol_closes(get=get))
         assert p is not None and p.vvix is None and p.vix == 16.07
 
     def test_parse_skips_bad_rows(self) -> None:
@@ -388,7 +393,7 @@ class TestHandlers:
 
         monkeypatch.setattr(od, "http_get", _fixture_get)  # every fetcher resolves it per call
 
-        r1 = vol_term_source(_ctx(conn, "vol_term", ["vol_term"]))
+        r1 = vol_term_source(_ctx(conn, "vol_term", ["vol_term"]), _fixture_get)
         r3 = macro_calendar_source(
             _ctx(conn, "macro_calendar", ["macro_calendar"], horizon_days=45)
         )
@@ -398,7 +403,7 @@ class TestHandlers:
 
     def test_research_and_risk_prompts_carry_the_data(self, conn, monkeypatch) -> None:
         payload, _ = fetch_macro_calendar(TODAY, 45, get=_fixture_get)
-        vt = fetch_vol_term(get=_fixture_get)
+        vt = vol_term_payload(fetch_vol_closes(get=_fixture_get))
         assert vt is not None
         store = ContextStore(conn)
         store.write(kind="vol_term", subject="market", payload=vt, produced_by="vol_term", now=NOW)

@@ -476,7 +476,10 @@ class StoryPayload(BaseModel):
 
 
 class VolTermPayload(BaseModel):
-    """VIX term structure (Cboe daily closes): feeds the regime read (E4.3)."""
+    """VIX term structure (daily closes, all of day ``as_of``): feeds the regime read (E4.3).
+
+    v2 (E32.4): FRED backs up Cboe for VIX and VIX3M; ``sources`` and ``fetched_at`` added.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -488,7 +491,11 @@ class VolTermPayload(BaseModel):
     ratio_3m_1m: float | None = Field(None, description="VIX3M / VIX (> 1 = contango)")
     ratio_9d_1m: float | None = Field(None, description="VIX9D / VIX (> 1 = front stress)")
     structure: Literal["contango", "flat", "backwardation"]
-    source: str = "cboe"
+    source: str = "cboe"  # "cboe", "fred" or "cboe+fred"
+    sources: dict[str, str] = Field(
+        default_factory=dict, description="Index (vix, vix3m, ...) -> source of its close"
+    )
+    fetched_at: str | None = Field(None, description="ISO time (ET) of the fetch; None on v1 rows")
 
 
 # E13.5 (D56): options_slow, Cboe daily market statistics + CFE VX settlements.
@@ -1090,7 +1097,7 @@ KINDS: Mapping[str, KindSpec] = _registry(
     KindSpec("note", NotePayload, schema_version=5),  # E13.13: sections, scalar facts
     # E4.5 (D30): story digests + options-trading data sources
     KindSpec("story", StoryPayload),
-    KindSpec("vol_term", VolTermPayload),
+    KindSpec("vol_term", VolTermPayload, schema_version=2),
     # E13.5 (D56): options_slow (Cboe daily stats + CFE VX settlement curve; subject market)
     KindSpec("options_daily", OptionsDailyPayload),
     KindSpec("vx_curve", VxCurvePayload),

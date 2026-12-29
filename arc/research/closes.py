@@ -5,8 +5,9 @@ split- or dividend-adjusted closes would misprice moneyness. One parquet per tic
 ``<data-dir>/underlying_daily/``.
 
 Index closes (VIX, VIX3M, and SPY before 2019-09) are one parquet per index under
-``<data-dir>/market_index/`` (columns ``date``, ``close``), written by
-``scripts/fetch_vix_history.py`` and ``scripts/fetch_index_rule_inputs.py``.
+``<data-dir>/market_index/`` (columns ``date``, ``close``). The daily ``vol_term`` job keeps
+VIX and VIX3M current (E32.4); ``scripts/fetch_vix_history.py`` and
+``scripts/fetch_index_rule_inputs.py`` write a file from scratch.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ __all__ = [
     "index_path",
     "load_closes",
     "read_index_closes",
+    "update_index_closes",
     "write_index_closes",
 ]
 
@@ -151,8 +153,21 @@ def write_index_closes(data_dir: Path | str, index: str, closes: Mapping[dt.date
     p = index_path(data_dir, index)
     p.parent.mkdir(parents=True, exist_ok=True)
     rows = sorted((d, float(v)) for d, v in closes.items() if v and v > 0)
-    pd.DataFrame(rows, columns=["date", "close"]).to_parquet(p, index=False)
+    tmp = p.with_suffix(".parquet.tmp")
+    pd.DataFrame(rows, columns=["date", "close"]).to_parquet(tmp, index=False)
+    tmp.replace(p)
     return p
+
+
+def update_index_closes(data_dir: Path | str, index: str, closes: Mapping[dt.date, float]) -> int:
+    """Merge *closes* into the stored file (*closes* wins on a shared date, no date is
+    dropped); returns the number of new dates. An unchanged file is not rewritten."""
+    stored = read_index_closes(data_dir, index)
+    old = {} if stored is None else stored.to_dict()
+    merged = {**old, **{d: float(v) for d, v in closes.items() if v and v > 0}}
+    if merged != old:
+        write_index_closes(data_dir, index, merged)
+    return len(merged) - len(old)
 
 
 def read_index_closes(data_dir: Path | str, index: str) -> pd.Series | None:
