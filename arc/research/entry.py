@@ -12,23 +12,22 @@ Inputs at the close of the entry session, all known then:
 * Cboe's VIX and VIX3M closes (``market_index/``, ``scripts/fetch_index_rule_inputs.py``).
 * The underlying's 30-day at-the-money IV, from the same quotes, forward and rate the
   trades are priced with, interpolated as live does (:mod:`arc.features.vol`).
-* FOMC decision and CPI release days, from the static macro calendar.
+* Fed decision and CPI release days as published on the entry day (:mod:`arc.research.event_days`).
 """
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
 from arc.features.vol import CHAIN_DTE_MAX, CHAIN_DTE_MIN, TARGET_DTE, constant_maturity_iv
 from arc.research.data import IndexData, check_entry_window
+from arc.research.event_days import load_event_days
 from arc.research.quotes import term_points
 from arc.research.simulate import IndexSpec, _EntryDay
 from arc.rules.backtest import BacktestRules
 from arc.rules.inputs import RawInputs, close_point
-from arc.utils.yamlload import safe_load
 
 if TYPE_CHECKING:
     import datetime as dt
@@ -36,11 +35,7 @@ if TYPE_CHECKING:
 
     from arc.rules.inputs import Point
 
-__all__ = ["MACRO_CALENDAR", "atm_iv_30d", "decide_entries", "filtered_strategy", "with_rules"]
-
-MACRO_CALENDAR = (
-    Path(__file__).resolve().parents[2] / "config" / "backtest" / "macro_calendar_2020_2026.yaml"
-)
+__all__ = ["atm_iv_30d", "decide_entries", "filtered_strategy", "with_rules"]
 
 
 def atm_iv_30d(ed: _EntryDay) -> float | None:
@@ -81,7 +76,7 @@ def decide_entries(data: IndexData, spec: IndexSpec, entries: Sequence[dt.date])
     spy = data.closes("SPY")
     before = data.index_closes("SPY")
     spy = pd.concat([before[pd.Index(before.index) < min(spy.index)], spy])
-    macro = safe_load(MACRO_CALENDAR.read_text())
+    events = load_event_days()
     rules = BacktestRules(spec.entry_rules)
     rows: list[dict[str, Any]] = []
     for ticker in spec.underlyings:
@@ -93,8 +88,8 @@ def decide_entries(data: IndexData, spec: IndexSpec, entries: Sequence[dt.date])
                 vix=_index_point(data, "VIX", day),
                 vix3m=_index_point(data, "VIX3M", day),
                 atm_iv_30d=None if iv is None else close_point(iv, day),
-                fomc_days=tuple(macro["fomc"]),
-                cpi_days=tuple(macro["cpi"]),
+                fomc_days=events.known("fomc", day),
+                cpi_days=events.known("cpi", day),
             )
             for name in spec.entry_rules.rules:
                 d = rules.decide(name, raw, day, subject=ticker)
