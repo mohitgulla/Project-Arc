@@ -24,6 +24,9 @@ it survives process restarts. This module owns the *policy*:
   :meth:`HaltSwitch.expire_stale_session_halts` (``cleared_by = arc:session-rollover``),
   and a switch built with ``now`` already ignores it on any later calendar day
   (:func:`daily_loss_expired`). Every other halt kind still needs the owner's resume.
+- E34.4 (D221): a reconcile mismatch halts scope ``opens`` and *freezes* the positions
+  whose holdings are in doubt. A frozen position sends no exit while its halt is active
+  (:meth:`HaltSwitch.frozen_reason`); every other exit keeps running.
 
 The gate itself stays pure: callers stamp the halt flag onto the
 :class:`~arc.gate.inputs.AccountSnapshot` with :meth:`HaltSwitch.apply` before
@@ -44,7 +47,7 @@ from arc.gate.rules import check_daily_loss, daily_loss_threshold, evaluate
 from arc.utils.calendar import ET, is_session
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
     from arc.config import ArcSettings
     from arc.gate.band import PriceBand
@@ -280,6 +283,14 @@ class HaltSwitch:
         """True while any halt is active: new opens stop (E11.4: also opens-only halts)."""
         return self.state().opens_blocked
 
+    def frozen_reason(self, structure_id: str) -> str | None:
+        """D221: why this position may not be closed now, or ``None``. Fails closed."""
+        try:
+            return self._repo.frozen().get(structure_id)
+        except Exception as exc:  # noqa: BLE001 - unreadable: the position may be in doubt
+            log.error("halt.frozen_unreadable", error=str(exc))
+            return f"frozen positions unreadable, failing closed ({type(exc).__name__}: {exc})"
+
     def apply(self, account: AccountSnapshot) -> AccountSnapshot:
         """Return ``account`` with ``halted`` / ``opens_halted`` set from the store.
 
@@ -304,10 +315,14 @@ class HaltSwitch:
         kind: HaltKind = HaltKind.MANUAL,
         run_id: str | None = None,
         scope: HaltScope = HaltScope.ALL,
+        freeze: Mapping[str, str] | None = None,
+        origin_id: str | None = None,
     ) -> HaltRecord:
         """Raise a halt immediately. Anyone may halt; repeated halts stack (all must clear).
 
-        ``scope=HaltScope.OPENS`` (E11.4, D73) stops new opens only.
+        ``scope=HaltScope.OPENS`` (E11.4, D73) stops new opens only. *freeze* (D221):
+        ``structure id -> why`` for the positions whose exits stop too. *origin_id*: the
+        audit store's id of the same halt (engine store only).
         """
         at = _to_store(now)
         session = now.astimezone(ET).date()
@@ -319,6 +334,8 @@ class HaltSwitch:
             at=at,
             run_id=run_id,
             scope=scope.value,
+            freeze=freeze,
+            origin_id=origin_id,
         )
         return HaltRecord(
             id=halt_id,
@@ -329,6 +346,17 @@ class HaltSwitch:
             session_date=session,
             scope=scope,
         )
+
+    def freeze(
+        self,
+        halt_id: str,
+        positions: Mapping[str, str],
+        *,
+        now: dt.datetime,
+        run_id: str | None = None,
+    ) -> None:
+        """D221: freeze more positions under an active halt (a later mismatch joins it)."""
+        self._repo.freeze(halt_id, positions, at=_to_store(now), run_id=run_id)
 
     def halt_opens_once(
         self, *, actor: str, reason: str, now: dt.datetime, run_id: str | None = None
@@ -342,15 +370,20 @@ class HaltSwitch:
             return None
         return self.halt(actor=actor, reason=reason, now=now, run_id=run_id, scope=HaltScope.OPENS)
 
+    @staticmethod
+    def require_owner(actor: str, config: ArcSettings) -> None:
+        """Raise :class:`ResumeNotAuthorizedError` unless *actor* is the owner."""
+        if actor != config.owner_slack_user_id:
+            log.warning("halt.resume_denied", actor=actor)
+            msg = f"only the owner may resume trading (got {actor!r})"
+            raise ResumeNotAuthorizedError(msg)
+
     def resume(self, *, actor: str, config: ArcSettings, now: dt.datetime) -> list[HaltRecord]:
         """Clear every active halt. Only ``config.owner_slack_user_id`` may resume.
 
         Returns the halts that were cleared (empty if trading was not halted).
         """
-        if actor != config.owner_slack_user_id:
-            log.warning("halt.resume_denied", actor=actor)
-            msg = f"only the owner may resume trading (got {actor!r})"
-            raise ResumeNotAuthorizedError(msg)
+        self.require_owner(actor, config)
         active = self.state().active
         self._repo.clear_all(actor=actor, at=_to_store(now))
         return active

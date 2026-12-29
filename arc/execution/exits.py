@@ -101,7 +101,7 @@ class CloseOutcome:
     was minted, and ``violations`` holds the quote problems. Try again in a minute
     (:data:`RETRY_SECONDS`). ``alert`` is the owner's line for a blocked close, or for one
     that went out on an old account read. ``warnings`` (D218) are the problems a close
-    passes with.
+    passes with. ``frozen`` (E34.4): nothing was proposed because a halt froze the position.
     """
 
     proposal_hash: str | None
@@ -110,6 +110,7 @@ class CloseOutcome:
     line: str
     alert: str = ""
     warnings: list[str] = field(default_factory=list)
+    frozen: bool = False
 
 
 #: D218: a close without a usable quote is tried again after this long; it never becomes a
@@ -132,13 +133,17 @@ def clear_quote_block(conn: sqlite3.Connection, structure_id: str) -> None:
 
 
 def quote_blocked(conn: sqlite3.Connection) -> list[str]:
-    """D218: open structures whose last close or review had no usable quote."""
+    """D218: open structures whose last close or review had no usable quote.
+
+    A frozen position (E34.4) is left out: no quote would let it close.
+    """
     from arc.store.execution import OpenStructureRepo
+    from arc.store.repos import HaltRepo
     from arc.store.state import RoutineStateRepo
 
-    state = RoutineStateRepo(conn)
+    state, frozen = RoutineStateRepo(conn), HaltRepo(conn).frozen()
     ids = [str(r["id"]) for r in OpenStructureRepo(conn).list_open()]
-    return [sid for sid in ids if state.get(_fail_key(sid)) is not None]
+    return [s for s in ids if s not in frozen and state.get(_fail_key(s)) is not None]
 
 
 def _quote_blocked(
@@ -399,6 +404,11 @@ def propose_close(
     from arc.store.repos import GateDecisionRepo, ProposalRepo
 
     t = str(row["ticker"])
+    frozen = switch.frozen_reason(str(row["id"]))
+    if frozen is not None:  # E34.4: its holdings are in doubt; the owner decides
+        line = f"{t} exit {reason} not proposed: frozen until !resume ({frozen})"
+        log.warning("exits.frozen", ticker=t, structure_id=row["id"], fired=reason)
+        return CloseOutcome(None, False, [frozen], line, frozen=True)
     problems, alert = check_close_quotes(
         conn,
         row=row,
@@ -575,6 +585,10 @@ def propose_exits(
         t = row["ticker"]
         allowed, window = close_allowed(row, guard, now)
         if exit_pending(conn, row) or not allowed:
+            continue
+        frozen = switch.frozen_reason(str(row["id"]))
+        if frozen is not None:
+            out.lines.append(f"{t} exits frozen until !resume ({frozen})")
             continue
         out.evaluated += 1
         st = Structure.model_validate_json(row["structure_json"])
