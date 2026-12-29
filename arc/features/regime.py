@@ -1,6 +1,6 @@
 """Markov 3-state market regime (bear / sideways / bull).
 
-Method (PLAN.md §4 E4.3, §7 "Markov regime"):
+Method (docs/archive/2026-12/PLAN.md §4 E4.3, §7 "Markov regime"):
 
 1. **Labelling.** Day *t* is labelled from the trailing 20-session return
    ``r_t = close_t / close_{t-20} - 1``: ``bull`` if ``r_t >= +5%``,

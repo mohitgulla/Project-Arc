@@ -1,4 +1,4 @@
-# Trigger watcher (PLAN D146, card E31.2; docs/OPS.md E31.2). Validated by arc.watcher.config.
+# Trigger watcher (PLAN D146, card E31.2; docs/RUNBOOK.md §8). Validated by arc.watcher.config.
 # Log only: it records would-be triggers and never proposes or orders.
 # Rules and their freshness limits live in config/rules.yaml.
 

@@ -1,6 +1,6 @@
 """Hermes cron script: one ``arc routines tick`` of the LIVE store (E29.6b, D142).
 
-Installed only by an owner session (``hermes/routines/install_live.sh``, docs/OPS.md) as
+Installed only by an owner session (``hermes/routines/install_live.sh``, docs/RUNBOOK.md §11) as
 the cron job ``arc-routines-tick-live``. Everything is ``arc_routines_tick.py`` (installed
 next to this file) except: ``ARC_ENV=live`` and the live store path are set after
 ``~/.hermes/.env`` is read, so no value there can point this tick at paper; the cron job

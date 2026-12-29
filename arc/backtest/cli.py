@@ -256,11 +256,11 @@ def add_backtest_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]
     rc.add_argument("--arm", choices=["control", "all"], default="control")
     rc.add_argument("--data-dir", type=Path, default=Path("data"))
     rc.add_argument("--out", type=Path, default=Path("data/backtest/recon"))
-    rc.add_argument("--report", type=Path, default=Path("docs/RESEARCH/live-sim-recon.md"))
+    rc.add_argument("--report", type=Path, default=Path("data/reports/live-sim-recon.md"))
     rc.add_argument(
         "--reconciliation",
         type=Path,
-        default=Path("docs/RESEARCH/studies/reconciliation.json"),
+        default=Path("data/reports/reconciliation.json"),
         help="The Analyst's drift slot (E7.14/E7.15) the summary is written to",
     )
     rc.add_argument("--config", type=Path, default=None, help="Ranking config file")

@@ -12,7 +12,7 @@
 # tick heartbeat freshness, missed routine windows, stuck runs, `hermes gateway status`
 # and `hermes cron status`. New/resolved problems are posted to #project-arc once each.
 # Each run also pings ARC_HEARTBEAT_URL from ~/.hermes/.env, so an outside service alerts
-# the owner's phone when this Mac or Arc stops (docs/OPS.md 5.1).
+# the owner's phone when this Mac or Arc stops (docs/RUNBOOK.md §4).
 set -euo pipefail
 
 LABEL="com.projectarc.health-check"

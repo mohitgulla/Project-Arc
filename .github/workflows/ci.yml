@@ -159,7 +159,7 @@ jobs:
       - name: make test-heavy (one shard)
         run: make test-heavy
 
-  # Required status check on main (docs/OPS.md §7). Keep the job id and name `check`
+  # Required status check on main (docs/RUNBOOK.md §12). Keep the job id and name `check`
   # stable: branch protection matches it by name, and renaming it silently drops the rule.
   # `if: always()` so a failed or cancelled part reports a red `check`, never a skipped one.
   # `heavy` and `audit` may be skipped only when `changes` succeeded and said so.
@@ -194,7 +194,7 @@ jobs:
   # open experiment (spec in config/experiments/live/ without a verdict) tests, unless it
   # is that experiment's promotion (`Experiment: XP-<n>` + `win` verdict + winner arm's
   # values). A PR touching a strategy path (config/strategy_lane.yaml) gets a job summary
-  # and an annotation asking for `XP-advisory: none | <reason>` (docs/OPS.md 5.20).
+  # and an annotation asking for `XP-advisory: none | <reason>` (docs/archive/2026-12/OPS.md 5.20).
   # Deterministic: git diff + YAML, no LLM. The body is read at run time (not from the
   # event payload), so after editing the PR body you re-run this job and it sees the
   # new text.
@@ -257,7 +257,7 @@ jobs:
   # Control tower v2 web app (E8.7): lint, typecheck, unit tests, production build.
   # Independent of `check` (no `needs:`): the Python suite never needs the built SPA.
   # The build (arc/tower/static/) is uploaded as an artifact; deploy builds it locally
-  # with `make web` (docs/OPS.md §5.6).
+  # with `make web` (docs/RUNBOOK.md §2).
   web:
     runs-on: ubuntu-latest
     defaults:

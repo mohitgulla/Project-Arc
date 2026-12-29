@@ -1,4 +1,4 @@
-"""E30.6 (D146): tables for ``docs/RESEARCH/index-spread-cost.md`` from the spread log.
+"""E30.6 (D146): tables for the index spread-cost study, from the spread log.
 
 ``spread`` is the sum of both legs' quoted bid/ask spreads. An order filled at mid
 plus or minus ``x`` times each leg's spread costs ``x * spread`` one way, which is what

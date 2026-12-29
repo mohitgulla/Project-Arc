@@ -67,7 +67,7 @@ OUTPUTS = ("p_win", "p_stop", "e_r", "r_q10", "r_q50", "r_q90", "e_days")
 
 
 def load_lightgbm() -> Any:
-    """``lightgbm`` (``ml`` extra; on macOS it needs ``libomp``, OPS.md).
+    """``lightgbm`` (``ml`` extra; on macOS it needs ``libomp``, docs/archive/2026-12/OPS.md).
 
     ``lib_lightgbm.dylib`` finds ``libomp`` only through its Homebrew/MacPorts rpaths or
     ``DYLD_LIBRARY_PATH``, which must be set before the process starts. Without either,

@@ -1,7 +1,7 @@
 # Live-only hard caps (E29.5, PLAN D142). Read only when ARC_ENV=live; paper never
 # reads this file. Owner decisions 2026-12-24 (#project-arc thread 1798130386.279119,
 # option B). Each key is a D26 registry key `live.<key>` (Slack `!arc set`), bounded by
-# the code ceilings in arc/live_limits.py:HARD_LIMITS. See docs/OPS.md § Live runbook.
+# the code ceilings in arc/live_limits.py:HARD_LIMITS. See docs/RUNBOOK.md §11.
 
 per_trade_max_loss: 500        # $ worst-case max loss per live open (sizing clamps, gate rejects above)
 max_open_positions: 4          # simultaneous live positions (opens + this one)
