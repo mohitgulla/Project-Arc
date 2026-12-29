@@ -186,3 +186,47 @@ def test_fundamentals_skips_null_rows(tmp_path: Path) -> None:
     out = cap.fundamentals()
     assert out["rh_coverage_pct"] == 50.0
     assert out["financials_coverage_pct"] == 0.0
+
+
+def test_unchanged_finds_values_that_are_stuck() -> None:
+    before = {"SPY": "0.15870236", "IWM": "0.1557", "NEW": None, "GONE": "0.2"}
+    after = {"SPY": "0.15870236", "IWM": "0.1579", "NEW": "0.3"}
+    assert ev.unchanged(before, after) == (["SPY"], 2)
+    assert ev.unchanged({}, after) == ([], 0)
+
+
+def test_summary_names_the_stuck_volatilities(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for day, spy, iwm in (("2026-12-28", "0.158", "0.155"), ("2026-12-29", "0.158", "0.157")):
+        raw = tmp_path / day / "raw"
+        raw.mkdir(parents=True)
+        (tmp_path / day / "metrics.json").write_text("{}")
+        rows = [
+            {"ticker": t, "columns": {"Implied volatility": v}}
+            for t, v in (("SPY", spy), ("IWM", iwm))
+        ]
+        (raw / "scan.json").write_text(json.dumps({"result": {"results": rows}}))
+    assert ev.main(["summary", "--out", str(tmp_path)]) == 0
+    assert "2026-12-28 -> 2026-12-29: 1 of 2: ['SPY']" in capsys.readouterr().out
+
+
+def test_alpaca_reads_use_the_test_keys_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[str] = []
+    sent: dict[str, Any] = {}
+
+    class Answer:
+        def raise_for_status(self) -> None: ...
+
+        def json(self) -> dict[str, Any]:
+            return {"bars": {"SPY": [{"t": "2026-12-28T05:00:00Z", "c": 1.0}]}}
+
+    def get(url: str, **kw: Any) -> Answer:
+        sent.update(kw["headers"], url=url)
+        return Answer()
+
+    monkeypatch.setattr(ev, "env_keys", lambda *n: asked.extend(n) or {k: k for k in n})
+    monkeypatch.setattr(ev.requests, "get", get)
+    assert ev.alpaca_bars(["SPY"], "2026-12-01", "sip")["SPY"]["2026-12-28"]["c"] == 1.0
+    assert asked and all(k.startswith("ALPACA_TEST_") for k in asked)
+    assert sent["url"].startswith("https://data.alpaca.markets/")

@@ -5,19 +5,22 @@
 
 ``capture`` makes one read-only pass (Robinhood, plus the incumbent source for the same
 tickers) and writes ``<out>/<ET date>/raw/*.json`` and ``metrics.json``. Run it once on
-each trading session, outside 09:40-15:50 ET. ``summary`` prints every captured day.
+each trading session, outside 09:40-15:50 ET. ``summary`` prints every captured day, then
+the scanner volatilities that did not change from one capture to the next.
 
 Safety: only :data:`CANDIDATE_READS` can be called, each with a typed argument model.
 The list is separate from the live ``ALLOWED_TOOLS`` and schema lock (the E29.5 drift
 kill switch), and a test pins it to ``readOnlyHint: true`` tools. It reuses the one
 ``McpClient`` / ``TokenProvider``. The store is opened ``mode=ro``. Account-scoped reads
 take the pinned account only, and output is masked before it is printed or written.
+Alpaca is read for market data only, with the ``ALPACA_TEST_*`` keys.
 """
 
 from __future__ import annotations
 
 import argparse
 import datetime as dt
+import itertools
 import json
 import os
 import sqlite3
@@ -36,6 +39,7 @@ from pydantic import BaseModel, ConfigDict, Field
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from robinhood_spike_common import client, data_of, redact, write_json  # noqa: E402
 
+from arc.book.gate_inputs import ETF_UNDERLYINGS  # noqa: E402
 from arc.config import ArcSettings  # noqa: E402
 from arc.ingest.edgar import FORM_TYPES, _company_tickers, _fetch_submissions  # noqa: E402
 from arc.ingest.finnhub import FinnhubClient, MemoryRateLimiter  # noqa: E402
@@ -45,7 +49,6 @@ from arc.ingest.options_data import (  # noqa: E402
     http_get,
     parse_cboe_history,
 )
-from arc.pipeline.market import ETF_UNDERLYINGS  # noqa: E402
 from arc.utils.calendar import now_et  # noqa: E402
 
 if TYPE_CHECKING:
@@ -55,7 +58,7 @@ if TYPE_CHECKING:
     from arc.broker.robinhood.mcp_client import McpClient
 
 DEFAULT_DB = Path.home() / "GitHub/Project-Arc/data/arc.db"
-DEFAULT_OUT = Path.home() / ".hermes/cache/scratch/e2910/eval"
+DEFAULT_OUT = Path.home() / ".hermes/data/e2910-eval"  # scratch is pruned after a day
 MARKET = ("SPY", "QQQ", "IWM")
 MIN_INTERVAL_S = 0.25  # at most 4 calls/s, far below the live loop's own traffic
 GATE_LEADS = (1, 7, 21)  # days before the real report at which the gate is replayed
@@ -308,6 +311,23 @@ def nearest_gap(day: str, truth: Iterable[str]) -> int | None:
     return min(gaps, key=abs) if gaps else None
 
 
+def unchanged(before: dict[str, Any], after: dict[str, Any]) -> tuple[list[str], int]:
+    """Names whose value is the same to the last digit in two captures, and how many have both.
+
+    A live volatility does not repeat to eight digits a session later, so these are stuck.
+    """
+    both = [t for t in after if num(after[t]) is not None and num(before.get(t)) is not None]
+    return sorted(t for t in both if num(before[t]) == num(after[t])), len(both)
+
+
+def scan_iv30(day: Path) -> dict[str, Any]:
+    """``{ticker: IV30}`` as the scanner gave it in one captured day."""
+    path = day / "raw/scan.json"
+    raw = json.loads(path.read_text()) if path.is_file() else {}
+    rows = (raw.get("result") or {}).get("results") or []
+    return {r["ticker"]: r["columns"].get("Implied volatility") for r in rows}
+
+
 # ---------------------------------------------------------------------------
 # Incumbent sources
 # ---------------------------------------------------------------------------
@@ -326,8 +346,11 @@ def env_keys(*names: str) -> dict[str, str]:
 
 def alpaca_bars(tickers: list[str], start: str, feed: str) -> dict[str, dict[str, dict]]:
     """``{ticker: {day: bar}}`` of split-adjusted daily bars."""
-    k = env_keys("ALPACA_API_KEY", "ALPACA_SECRET_KEY")
-    head = {"APCA-API-KEY-ID": k["ALPACA_API_KEY"], "APCA-API-SECRET-KEY": k["ALPACA_SECRET_KEY"]}
+    k = env_keys("ALPACA_TEST_API_KEY", "ALPACA_TEST_SECRET_KEY")
+    head = {
+        "APCA-API-KEY-ID": k["ALPACA_TEST_API_KEY"],
+        "APCA-API-SECRET-KEY": k["ALPACA_TEST_SECRET_KEY"],
+    }
     # The free plan serves SIP only for windows that ended at least 15 minutes ago.
     end = (dt.datetime.now(dt.UTC) - dt.timedelta(minutes=20)).isoformat()
     q = {"symbols": ",".join(tickers), "timeframe": "1Day", "start": start, "end": end}
@@ -909,9 +932,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--force", action="store_true", help="allow a capture in the loop window")
     a = ap.parse_args(argv)
     if a.command == "summary":
-        for p in sorted(a.out.glob("*/metrics.json")):
-            print(p.parent.name)
-            print(p.read_text())
+        days = sorted(p.parent for p in a.out.glob("*/metrics.json"))
+        for day in days:
+            print(day.name)
+            print((day / "metrics.json").read_text())
+        for d0, d1 in itertools.pairwise(days):
+            same, n = unchanged(scan_iv30(d0), scan_iv30(d1))
+            print(f"scanner IV30 unchanged {d0.name} -> {d1.name}: {len(same)} of {n}: {same}")
         return 0
     now = now_et()
     if LOOP_WINDOW[0] <= now.time() <= LOOP_WINDOW[1] and not a.force:
