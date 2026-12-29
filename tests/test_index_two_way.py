@@ -11,10 +11,11 @@ import pytest
 
 from arc.research.account import account_stats, spy_account, strategy_account
 from arc.research.data import IndexData
-from arc.research.report import n_cells, pass_rule, run_index_study
+from arc.research.report import n_cells, pass_rule
 from arc.research.simulate import read_index_spec, spec_hash
 from arc.utils.calendar import sessions_between
-from tests.test_index_study import COST, DAY, DIVIDEND, NOW, RATE, _spec, _write
+from tests.research_log import run_study
+from tests.test_index_study import COST, DAY, DIVIDEND, RATE, _spec, _write
 
 SPECS = Path(__file__).resolve().parent.parent / "config" / "index_studies"
 END = DAY + dt.timedelta(days=11)  # Friday of the next week
@@ -73,7 +74,7 @@ def test_a_year_without_trades_is_not_positive() -> None:
 def test_the_report_names_a_cell_with_too_few_trades(tmp_path: Path) -> None:
     spec = _spec(dev_start=DAY, dev_end=DAY, min_trades=30)
     root = _write(tmp_path / "d")
-    run = run_index_study(spec, root, tmp_path / "o", cost=COST, now=NOW, git_sha="x")
+    run = run_study(spec, root, tmp_path / "o", cost=COST)
     report = (run / "report.md").read_text()
     assert "At least 30 trades." in report
     assert "too few trades" in report

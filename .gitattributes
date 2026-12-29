@@ -1,0 +1,2 @@
+# The trial log only grows: keep the lines of both sides (E33.2).
+docs/RESEARCH/trials.jsonl merge=union

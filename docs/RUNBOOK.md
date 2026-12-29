@@ -220,12 +220,18 @@ hermes/watcher/install.sh                    # after a change to arc/watcher, ar
 
 ```
 .venv/bin/arc research index --spec config/index_studies/<name>.yaml
+.venv/bin/arc research trials                                 # versions counted, per study
 .venv/bin/python scripts/index_study_reprice.py <run-dir>     # independent price check
 ```
 
 - Commit the spec, the rules and the pass rule **before** the run.
-- Set `prior_cells` to the count of versions already tested, in `docs/RESEARCH.md`. The harness does not add it up. Update that count after the run.
-- **Never pass `--holdout`.** Only E30.7 may, after the owner writes "holdout ok".
+- **Trial log** (D216): `docs/RESEARCH/trials.jsonl` gets one line per version before the study runs, and one line that locks its result. Commit it with the report. The correction uses its count, so leave `prior_cells` out of new specs.
+  - A run is refused when the spec, `arc/` or `config/` is not committed, when the log lacks a line of `HEAD` or `origin/main`, or when the same spec gave another result before.
+  - A rerun adds nothing and keeps the correction of its first run.
+  - Two branches do not see each other's versions. Merge `origin/main` before a study.
+  - A script that shows a new version's outcome must log it too (`TrialLog.register`).
+- **Sealed years** (D200): `--validation` reads 2010-2019 and `--holdout` 2024+. Both need `sealed_read` in the spec (years, strategy, the owner's approval), and the spec must be on `origin/main`. At most three strategies read 2010-2019, one spec each. `descriptive: true` is counted, cannot pass and takes none of the three.
+- **Never pass `--holdout`.** Only E30.7 may, once, after the owner writes "holdout ok".
 - Results go to `data/backtest/index/`. Keep `trades.parquet` out of git, because it holds derived prices.
 - Write the result in `docs/RESEARCH/<study>.md` and add one paragraph to `docs/RESEARCH.md`.
 

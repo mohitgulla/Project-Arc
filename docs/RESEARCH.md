@@ -2,7 +2,7 @@
 
 One paragraph per study. Keep it under 10 KB. Full reports are in `docs/RESEARCH/`.
 
-**Versions of the index strategy tested so far: 350.** A new study sets `prior_cells` to this number and then updates it here. E33.2 replaces it with a trial log. Stock-era studies below are not in this count.
+**Versions of the index strategy tested so far: 350.** The count comes from the trial log, `docs/RESEARCH/trials.jsonl` (D216); `arc research trials` prints it. Update this number after a study. Stock-era studies below are not in this count.
 
 **How to read the numbers.** Unless it says otherwise, a return is the average per trade as a % of max loss, after costs, with the market's move removed. "Corrected" ranges allow for every version tested. A pass needs a corrected range above 0, a positive result at double the cost, at least 3 of 4 years positive, and drawdown within 20%.
 

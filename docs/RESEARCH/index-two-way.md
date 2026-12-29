@@ -181,7 +181,7 @@ Trade P&L by leg and entry year (number of trades), 0.25 fill:
 - **No bearish cell goes to a holdout,** and neither does the pullback rule.
 - **Not shown:** that bearish spreads can never work. The data hold one crash and one bear market,
   and the intervals are wide. They give no reason to trade them.
-- **Any later dev study** starts its `prior_cells` from 328.
+- **Any later dev study** takes its count from the trial log (E33.2): 328 after this study.
 
 ## 10. Limits
 

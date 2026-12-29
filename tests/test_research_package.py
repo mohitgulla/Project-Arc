@@ -56,5 +56,5 @@ def test_backtest_index_is_an_alias_of_research_index() -> None:
     args = ["index", "--spec", "s.yaml", "--out", "o"]
     old = vars(_make_parser().parse_args(["backtest", *args]))
     new = vars(_make_parser().parse_args(["research", *args]))
-    keys = ("spec", "data_dir", "out", "holdout")
+    keys = ("spec", "data_dir", "out", "holdout", "validation")
     assert {k: old[k] for k in keys} == {k: new[k] for k in keys}

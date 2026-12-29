@@ -147,7 +147,7 @@ about 0.2 points, and they are not extra cells.
 - **If the drawdown limit matters more than return,** 21 DTE is the exit that meets it. It had no
   edge here, so trading fewer positions is the simpler way to cut risk: E30.3 found a 12%
   drawdown at one open position.
-- **Any later dev study** starts its `prior_cells` from 293.
+- **Any later dev study** takes its count from the trial log (E33.2): 293 after this study.
 
 ## 7. Limits
 

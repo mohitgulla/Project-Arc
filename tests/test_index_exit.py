@@ -12,9 +12,10 @@ from pydantic import ValidationError
 
 from arc.costs import load_cost_model
 from arc.research.data import IndexData
-from arc.research.report import compare_exits, run_index_study, worst_month
+from arc.research.report import compare_exits, worst_month
 from arc.research.simulate import read_index_spec, simulate, spec_hash
-from tests.test_index_study import COST, DAY, NOW, _edit_quotes, _position, _spec, _write
+from tests.research_log import run_study
+from tests.test_index_study import COST, DAY, _edit_quotes, _position, _spec, _write
 
 REPO = Path(__file__).resolve().parent.parent
 FRESH = {"daily_close_sessions": 0, "minute_1": "3m", "quote": "1m"}
@@ -78,13 +79,13 @@ def test_the_stop_closes_at_the_quotes_of_the_first_day_it_is_hit(tmp_path: Path
 def test_compare_exits_pairs_the_same_trades(tmp_path: Path) -> None:
     spec = _spec(dte_tol=3, exits=[HOLD], exit_rules=_rules(days="dte <= 9"))
     trades, _ = simulate(IndexData(_write(tmp_path, marked=4)), spec, [DAY], cost=COST)
-    row = compare_exits(trades, spec).iloc[0]
+    row = compare_exits(trades, spec, 1).iloc[0]
     r = trades[trades["x"] == 0.25].set_index("strategy")
     r = 100 * r["pnl_net"] / r["max_loss"]
     assert (row["n"], row["early"], row["reasons"]) == (1, 1, {"dte <= 9": 1})
     assert row["net_gap"] == pytest.approx(r.iloc[1] - r.iloc[0])
     assert row["better_when_early"] == float(r.iloc[1] > r.iloc[0])
-    assert compare_exits(trades, _spec()).empty
+    assert compare_exits(trades, _spec(), 1).empty
 
 
 def test_worst_month_marks_open_trades() -> None:
@@ -133,7 +134,7 @@ def test_the_run_reports_exits_and_the_hand_check_agrees(tmp_path: Path) -> None
         dev_start=DAY,
         dev_end=DAY,
     )
-    run = run_index_study(spec, root, tmp_path / "o", cost=load_cost_model(), now=NOW, git_sha="x")
+    run = run_study(spec, root, tmp_path / "o", cost=load_cost_model())
     report = (run / "report.md").read_text()
     assert "**Cells: 3**" in report
     assert "## Exits" in report
