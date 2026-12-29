@@ -141,7 +141,7 @@ def issue_intent_token(
         raise TokenError(TokenErrorCode.PROPOSAL_MISMATCH, "decision is for another payload")
     intent_order(intent)  # more than four legs, or no quantity: never sendable
     _, expires_at = _terms(intent)
-    if expires_at <= now:
+    if expires_at.timestamp() <= now.timestamp():
         raise TokenError(TokenErrorCode.BAD_EXPIRY, "expiry is not in the future")
     code = intent.strategy_code
     if len(code) > MAX_STRATEGY_CODE or re.fullmatch(_CODE, code, re.ASCII) is None:
@@ -181,7 +181,7 @@ def verify_intent_order_id(
     sent = f"{intent.strategy_code}.{_hash_prefix(intent.payload_hash)}"
     if not hmac.compare_digest(signed_for.encode(), sent.encode()):
         raise TokenError(TokenErrorCode.PROPOSAL_MISMATCH, "token is for another payload")
-    if now >= expires_at:
+    if now.timestamp() >= expires_at.timestamp():
         raise TokenError(TokenErrorCode.EXPIRED, f"token expired at {expires_at.isoformat()}")
     if not band.contains(limit_price):
         msg = f"limit {limit_price} outside band [{band.lo}, {band.hi}]"

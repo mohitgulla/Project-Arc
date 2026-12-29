@@ -59,7 +59,9 @@ __all__ = [
 
 
 def _to_et(value: dt.datetime) -> dt.datetime:
-    return require_aware(value).astimezone(ET)
+    # Through UTC: an ET time in the hour that March skips gets its one real name, so it reads
+    # back, and hashes, as it was stored.
+    return require_aware(value).astimezone(dt.UTC).astimezone(ET)
 
 
 Time = Annotated[dt.datetime, AfterValidator(_to_et)]
@@ -330,8 +332,9 @@ class Intent(_OfStrategy):
             "a fired paper or live intent needs its price band and expiry": self.outcome == "fired"
             and self.kind is not TradeKind.SHADOW
             and (self.band is None or self.expires_at is None),
+            # instants, not ET wall clocks: those repeat an hour in November
             "it expires before it was made": self.expires_at is not None
-            and self.expires_at <= self.created_at,
+            and self.expires_at.timestamp() <= self.created_at.timestamp(),
         }
         if bad := [text for text, wrong in problems.items() if wrong]:
             raise ValueError("; ".join(bad))

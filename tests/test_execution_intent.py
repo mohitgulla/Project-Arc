@@ -413,10 +413,7 @@ def intents(draw: st.DrawFn) -> Intent:
 STORE = _engine_store()
 
 
-@given(drawn=intents())
-def test_hash_and_token_survive_the_store(drawn: Intent) -> None:
-    # hypothesis may replay a draw, and a strategy opens once per window
-    i = Intent(**{**dict(drawn), "id": new_id(), "window": new_id()})
+def _round_trip(i: Intent) -> None:
     order = _order(STORE, i)
     back = r.IntentRepo(STORE).get(i.id)
     (gate,) = r.GateResultRepo(STORE).for_intent(i.id)
@@ -429,3 +426,27 @@ def test_hash_and_token_survive_the_store(drawn: Intent) -> None:
         now=i.created_at,
     )  # fmt: skip
     assert (token.encode(), step) == (gate.token, 0)
+
+
+@given(drawn=intents())
+def test_hash_and_token_survive_the_store(drawn: Intent) -> None:
+    # hypothesis may replay a draw, and a strategy opens once per window
+    _round_trip(Intent(**{**dict(drawn), "id": new_id(), "window": new_id()}))
+
+
+@pytest.mark.parametrize(
+    "made",
+    [
+        dt.datetime(2026, 3, 8, 2, 0, tzinfo=ET),  # the hour March skips
+        dt.datetime(2026, 11, 1, 1, 59, 59, tzinfo=ET),  # the hour November repeats
+        dt.datetime(2026, 11, 1, 1, 30, tzinfo=ET, fold=1),
+    ],
+)
+def test_a_clock_change_does_not_break_the_hash_or_the_expiry(made: dt.datetime) -> None:
+    later = made.astimezone(dt.UTC) + dt.timedelta(seconds=1)
+    i = intent(id=new_id(), window=new_id(), created_at=made, expires_at=later)
+    _round_trip(i)
+    with pytest.raises(TokenError, match="expiry"):
+        signed(i, now=later)
+    with pytest.raises(ValueError, match="expires before"):
+        intent(created_at=later, expires_at=made)
