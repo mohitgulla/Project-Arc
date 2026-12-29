@@ -967,6 +967,7 @@
      "kind": "manual",
      "reason": "reconciliation mismatch",
      "run_id": null,
+     "scope": "all",
      "trades": 0,
      "trades_route": "/trades?date=custom&date_from=2026-09-28&date_to=2026-09-28"
     },
@@ -980,6 +981,7 @@
      "kind": "manual",
      "reason": "manual",
      "run_id": null,
+     "scope": "all",
      "trades": 0,
      "trades_route": "/trades?date=custom&date_from=2026-09-26&date_to=2026-09-27"
     }
@@ -1638,6 +1640,19 @@
      "scope": "all"
     },
     "halted": true,
+    "halts": [
+     {
+      "active": true,
+      "actor": "arc:reconcile",
+      "at": "2026-09-28T14:00:00-04:00",
+      "cleared_at": null,
+      "cleared_by": null,
+      "id": "<id>",
+      "kind": "manual",
+      "reason": "reconciliation mismatch",
+      "scope": "all"
+     }
+    ],
     "health_at": null,
     "health_status": null,
     "opens_only": false,

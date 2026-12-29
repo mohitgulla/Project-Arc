@@ -1,4 +1,4 @@
-"""Stop, resume and status over both databases of one environment (E34.4, D221).
+"""Stop, resume and status over both databases of one environment (E34.4, D219).
 
 Until the old audit store is retired, a halt lives in two files: ``data/arc.db`` and
 ``data/engine-paper.db`` (or the two live ones). The owner has one command for both:

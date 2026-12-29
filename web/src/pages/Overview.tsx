@@ -35,6 +35,7 @@ import {
   directionView,
   equityView,
   greekRiskLabel,
+  haltLines,
   marginSplitView,
   parseOverviewRange,
   pnlSplit,
@@ -170,6 +171,11 @@ function StatusStrip({ o, cad, now }: { o: Overview; cad: ReturnType<typeof useC
                   {slot.value && <> · {slot.value}</>}
                   {s.active_halts > 1 && <> · {s.active_halts} active</>}
                 </span>
+                {haltLines(s).map((h) => (
+                  <span key={h.id} className="w-full text-secondary [overflow-wrap:anywhere]" data-testid="halt-line">
+                    {h.text}
+                  </span>
+                ))}
               </li>
             );
           if (slot.key === "alerts")

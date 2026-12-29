@@ -70,13 +70,15 @@ def stop_reply(result: BothResult, *, scope: HaltScope, by: str, reason: str) ->
     if not done:
         head = f"⚠️ *STOP FAILED* (`!stop {what}` by {by}): no halt was written."
     elif result.failed:
-        head = f"⚠️ *ONLY PARTLY STOPPED* (`!stop {what}` by {by}): see the failed database."
+        missed = " and the ".join(s.label for s in result.failed)
+        head = f"⚠️ *ONLY PARTLY STOPPED* (`!stop {what}` by {by}): the {missed} is NOT stopped."
     else:
         name = "OPENS HALTED" if scope is HaltScope.OPENS else "HALTED: EVERYTHING STOPPED"
         head = f"🛑 *{name}* by {by}"
     lines = [head, f"Reason: {reason}"]
     if done:
-        lines.append(_exits_sentence(result, scope))
+        where = f"In the {done[0].label} only: " if result.failed else ""
+        lines.append(where + _exits_sentence(result, scope))
     for s in result.stores:
         lines.append(f"• {s.name}: " + (f"NOT STOPPED: {s.error}" if s.error else s.effect))
     lines.append("Only the owner can `!resume`.")
@@ -85,7 +87,7 @@ def stop_reply(result: BothResult, *, scope: HaltScope, by: str, reason: str) ->
 
 def _exits_sentence(result: BothResult, scope: HaltScope) -> str:
     if scope is HaltScope.ALL:
-        return "New trades and exits are stopped: no order goes out, closing orders included."
+        return "New trades and exits are stopped: no new order goes out, closing orders included."
     if not result.exits_stopped:
         return "New trades are stopped. Exits still run."
     where = " and the ".join(s.label for s in result.exits_stopped)

@@ -44,7 +44,7 @@ cancelled locally (``reconcile:resolved``).
 
 Any mismatch (or a broker read failure: we can't prove the books agree) raises an
 opens-only halt (``actor = arc:reconcile``) so no new entry is gated until the owner
-``!resume``s; the caller posts the alert. E34.4 (D221): the halt also freezes the
+``!resume``s; the caller posts the alert. E34.4 (D219): the halt also freezes the
 positions *in doubt*: one whose legs the broker does not hold in full, one that shares a
 contract with it, or one whose own order has an unknown result. They send no exit until
 the owner decides. A position the broker holds in full keeps its exits, whatever else is
@@ -1377,7 +1377,7 @@ def halt_on_mismatch(
 ) -> None:
     """Raise (or join) the ``arc:reconcile`` halt for *report*'s mismatches.
 
-    E34.4 (D221): the halt stops new opens and freezes only the positions in doubt
+    E34.4 (D219): the halt stops new opens and freezes only the positions in doubt
     (``report.in_doubt``); every other exit keeps running. One active reconcile halt at a
     time: a second call records the existing one and freezes its own positions under it.
     An existing halt keeps its scope.

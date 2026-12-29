@@ -1180,6 +1180,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command in HALT_COMMANDS:
+        _log_to_stderr()  # the gateway plugin posts stdout to Slack as it is
         return _run_halt_command(args)
     if args.command == "scan":
         return _scan(args)

@@ -347,7 +347,7 @@ function HaltsSection({ h }: { h?: Halts }) {
                         </Link>
                       </div>
                       <div className="text-secondary [overflow-wrap:anywhere]">
-                        {r.reason} · {r.actor}
+                        {r.scope === "opens" ? "Opens only" : "Everything"} · {r.reason} · {r.actor}
                       </div>
                     </li>
                   ))}
